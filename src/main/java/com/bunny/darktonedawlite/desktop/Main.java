@@ -2,422 +2,1333 @@ package com.bunny.darktonedawlite.desktop;
 import com.bunny.darktonedawlite.engine.*;
 import javax.sound.sampled.*;
 import javax.swing.*;
+import javax.swing.border.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.List;
+import java.util.function.*;
+import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux). Free DAW for goth/industrial/
- *  hellektro/aggrotech/EBM/emo metal. Same music brain + project files as phone. */
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.3.2 — full parity with phone
+ *  v2.3.1: Pattern, Keys, Piano Roll, Playlist, Instruments, Effects, Vocals,
+ *  Loops, Mixer, Project. Same music brain + project files as the phone.
+ *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal. No synth
+ *  (that is the paid CryptWave), no keyboard-target switch: the computer
+ *  keyboard plays the keys. */
 public class Main {
-    static final String VERSION = "2.3.1";
+    static final String VERSION = "2.3.2";
+    static final String[] TAB_NAMES = {"Pattern","Keys","Piano Roll","Playlist","Instruments","Effects","Vocals","Loops","Mixer","Project"};
     Project project = DemoProject.INSTANCE.create();
     RenderSession session;
     volatile boolean playing = false;
     Thread audioThread;
-    int selRow = 0, octave = 4;
-    boolean recordKeys = false; long recordStartMs = 0;
-    final Map<String, FloatArrayBox> vocalAudio = new HashMap<>();
-    JFrame frame; JPanel gridPanel, rowsPanel, vocalPanel, keysPanel;
-    JLabel status = new JLabel("Ready");
-    JComboBox<String> patternBox, gridLenBox, loopBox, vocalPresetBox;
+    int selRow = 5, octave = 4, selPattern = 0, selTrack = 0, selClip = -1, selAudioClip = -1;
+    final Map<String,float[]> vocalAudio = new LinkedHashMap<>();
+    final Map<String,float[]> clipAudio = new LinkedHashMap<>();
+    final Map<String,float[]> sampleAudio = new LinkedHashMap<>();
+    JFrame frame; JTabbedPane tabs; JLabel status = new JLabel("Ready — tap Pattern, Keys, Loops or Vocals to start.");
+    JComboBox<String> patternBox, gridLenBox;
     JSpinner bpmSpin;
     final Map<Character,Integer> keyMap = new HashMap<>();
     final Set<Character> held = new HashSet<>();
-    // Bunny mapping: asdfghjkl white keys, qwertyuiop black keys
     static final String WHITE = "asdfghjkl;'";
     static final String BLACK = "qwertyuiop";
     static final int[] WHITE_OFF = {0,2,4,5,7,9,11,12,14,16,17};
-    static final int[] BLACK_OFF = {1,3,-1,6,8,10,-1,13,15,-1}; // -1 = no black key there
+    static final int[] BLACK_OFF = {1,3,-1,6,8,10,-1,13,15,-1};
+    // record state
+    SimpleRecordSession simpleSession; TakeResult lastTake;
+    TakeMode takeMode = TakeMode.LAYER; QuantizeStrength quantize = QuantizeStrength.LIGHT;
+    boolean countIn = true, metronome = false, recordArm = false;
+    int overdubLayer = -1;
+    StepInputState stepInput = new StepInputState(); boolean stepInputOn = false;
+    NoteEvent carryBlock; String carrySetting = "Whole block sound";
+    UserSoundPreset shapeClipboard; NoteEvent blockClipboard;
+    // vocal record state
+    volatile boolean micRecording = false; String micKind = ""; Thread micThread;
+    boolean vocalAloneCountIn = false, vocalAloneMetronome = false, vocalOverCountIn = true;
+    int beatboxBars = 1; boolean beatboxKeepClip = true, beatboxMetronome = true;
+    final Map<BeatboxKind,InstrumentId> beatboxRows = new EnumMap<>(BeatboxKind.class);
+    MixCapture mixCapture; volatile boolean capturingMix = false;
+    // keys state
+    boolean sustainOn = false, scaleLock = false, showLabels = true;
+    int rootPc = 0, keyHeight = 190, visibleWhites = 11;
+    String scaleName = "Minor";
+    final Set<Integer> sustained = new HashSet<>();
+    // piano roll
+    int pianoTop = 83, pianoLen = 2;
+    // undo
+    final Deque<String> undoStack = new ArrayDeque<>(), redoStack = new ArrayDeque<>();
+    // theme
+    Color bg = new Color(18,14,22), panel = new Color(34,24,48), accent = new Color(255,60,90), fg = new Color(240,235,245);
+    String themeName = "Violet Dark";
+    final Map<Integer,Point> scrollPos = new HashMap<>();
+    boolean refreshing = false;
 
-    static class FloatArrayBox { float[] a; FloatArrayBox(float[] a){this.a=a;} }
-
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         if (args.length>0 && args[0].equals("--selftest")) { selftest(); return; }
+        if (args.length>2 && args[0].equals("--screenshot")) {
+            Main m = new Main(); m.build();
+            int tab = Integer.parseInt(args[1]);
+            SwingUtilities.invokeAndWait(() -> { m.tabs.setSelectedIndex(tab); m.frame.setSize(1600,1000); m.frame.validate(); });
+            Thread.sleep(600);
+            BufferedImage img = new BufferedImage(1600,1000,BufferedImage.TYPE_INT_RGB);
+            SwingUtilities.invokeAndWait(() -> m.frame.getContentPane().paintAll(img.createGraphics()));
+            javax.imageio.ImageIO.write(img,"png",new File(args[2]));
+            System.out.println("SHOT_OK "+args[2]); System.exit(0);
+        }
         SwingUtilities.invokeLater(() -> new Main().build());
     }
     static void selftest() {
         Project p = DemoProject.INSTANCE.create();
         float[] audio = Engine.INSTANCE.renderProject(p, Map.of(), Map.of(), Map.of(), Map.of());
         double peak=0; for(float f:audio) peak=Math.max(peak,Math.abs(f));
-        String json = ProjectIO.INSTANCE.save(p);
-        Project p2 = ProjectIO.INSTANCE.load(json);
-        System.out.println("SELFTEST instruments="+InstrumentId.values().length
-          +" vocalPresets="+VocalPreset.values().length
-          +" renderSamples="+audio.length+" peak="+peak
-          +" roundtripPatterns="+p2.getPatterns().size()
-          +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length
-          +" loops="+Loops.INSTANCE.library().size());
-        if (peak<=0.01 || p2.getPatterns().isEmpty()) System.exit(1);
+        Project p2 = ProjectIO.INSTANCE.load(ProjectIO.INSTANCE.save(p));
+        System.out.println("SELFTEST version="+VERSION+" instruments="+InstrumentId.values().length
+          +" vocalPresets="+VocalPreset.values().length+" loops="+Loops.INSTANCE.library().size()
+          +" renderSamples="+audio.length+" peak="+peak+" roundtripPatterns="+p2.getPatterns().size()
+          +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length+" tabs="+TAB_NAMES.length);
+        if (peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
-
-    Pattern pattern(){ return project.getPatterns().get(Math.min(session.getPatternIndex(), project.getPatterns().size()-1)); }
-    Map<String,float[]> vocalMap(){ Map<String,float[]> m=new HashMap<>(); vocalAudio.forEach((k,v)->m.put(k,v.a)); return m; }
-    void newSession(){ session = new RenderSession(project, vocalMap(), Map.of(), Map.of()); }
-
+    Pattern pattern(){ selPattern=Math.max(0,Math.min(selPattern,project.getPatterns().size()-1)); return project.getPatterns().get(selPattern); }
+    Channel channel(){ Pattern p=pattern(); selRow=Math.max(0,Math.min(selRow,p.getChannels().size()-1)); return p.getChannels().get(selRow); }
+    VocalTrack track(){ TrackMix.INSTANCE.ensureTracks(project); selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1)); return project.getVocalTracks().get(selTrack); }
+    Path homeDir(){ return Paths.get(System.getProperty("user.home"),"DarkToneDAWLite"); }
+    void newSession(){ session = new RenderSession(project, vocalAudio, clipAudio, sampleAudio); session.setPatternIndex(selPattern); }
+    void status(String s){ SwingUtilities.invokeLater(()->status.setText(s)); }
+    void pushUndo(){ try{ undoStack.push(ProjectIO.INSTANCE.save(project)); while(undoStack.size()>60) undoStack.removeLast(); redoStack.clear(); }catch(Exception ignored){} }
+    void autosave(){ try{ Files.createDirectories(homeDir()); Files.writeString(homeDir().resolve("autosave.json"), ProjectIO.INSTANCE.save(project)); }catch(Exception ignored){} }
+    void changed(){ autosave(); refreshAll(); }
+    void loadSavedAudio(){
+        for (String sub : new String[]{"vocals","clips","samples"}) {
+            Path dir = homeDir().resolve(sub); if(!Files.isDirectory(dir)) continue;
+            try (var stream = Files.list(dir)) { stream.filter(f->f.toString().toLowerCase().endsWith(".wav")).forEach(f->{
+                try{ byte[] b=Files.readAllBytes(f); String n=f.getFileName().toString();
+                    if(sub.equals("vocals")) vocalAudio.put(n, AudioTools.INSTANCE.decodeWavToMono48k(b));
+                    else if(sub.equals("clips")) clipAudio.put(n, AudioTools.INSTANCE.decodeWavToStereo48k(b));
+                    else sampleAudio.put(n, AudioTools.INSTANCE.decodeWavToStereo48k(b));
+                }catch(Exception ignored){}
+            }); } catch(Exception ignored){}
+        }
+    }
     void build() {
-        if (project.getVocalTracks().isEmpty()) project.getVocalTracks().add(new VocalTrack(1,"Vocal Track 1",0.9f,0f,false,false,VocalPreset.CLASSIC_HELLEKTRO,VocalChain.INSTANCE.paramsFor(VocalPreset.CLASSIC_HELLEKTRO),0.0,1.0));
+        loadSavedAudio();
+        try{ Path auto=homeDir().resolve("autosave.json");
+            if(Files.exists(auto)){ Project p=ProjectIO.INSTANCE.load(Files.readString(auto)); if(!p.getPatterns().isEmpty()) project=p; }
+        }catch(Exception ignored){}
+        TrackMix.INSTANCE.ensureTracks(project);
         newSession();
         for(int i=0;i<WHITE.length();i++) keyMap.put(WHITE.charAt(i), WHITE_OFF[i]);
         for(int i=0;i<BLACK.length();i++) if(BLACK_OFF[i]>=0) keyMap.put(BLACK.charAt(i), BLACK_OFF[i]);
-        frame = new JFrame("DarkToneDAW Lite "+VERSION+" — Free DAW");
+        for(BeatboxKind k:BeatboxKind.values()) beatboxRows.put(k,k.getInstrument());
+        frame = new JFrame("DarkToneDAW Lite "+VERSION+" — Free DAW for PC and Linux");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(1280, 820);
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(new Color(18,14,22));
+        frame.setSize(1440,900);
+        JPanel root = new JPanel(new BorderLayout()); root.setBackground(bg);
         root.add(transport(), BorderLayout.NORTH);
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel(), centerPanel());
-        split.setDividerLocation(300);
-        root.add(split, BorderLayout.CENTER);
-        root.add(bottomPanel(), BorderLayout.SOUTH);
+        tabs = new JTabbedPane(); tabs.setFont(new Font("SansSerif",Font.BOLD,16));
+        for(String t:TAB_NAMES) tabs.addTab(t, new JPanel());
+        tabs.addChangeListener(e->{ if(!refreshing) refreshAll(); });
+        root.add(tabs, BorderLayout.CENTER);
+        JPanel south = new JPanel(new BorderLayout()); south.setBackground(panel);
+        status.setForeground(fg); status.setFont(new Font("SansSerif",Font.PLAIN,14));
+        south.add(status, BorderLayout.CENTER);
+        JPanel donate = new JPanel(new FlowLayout(FlowLayout.RIGHT)); donate.setBackground(panel);
+        donate.add(btn("Donate: Cash App $Zoeflapjacks", e->about()));
+        JLabel fb=new JLabel("You can find me Bunny Xoii on Facebook"); fb.setForeground(fg); donate.add(fb);
+        south.add(donate, BorderLayout.EAST);
+        root.add(south, BorderLayout.SOUTH);
         frame.setContentPane(root);
         frame.setJMenuBar(menuBar());
         installKeys();
         refreshAll();
         frame.setVisible(true);
     }
+    // ---------- small helpers ----------
+    JButton btn(String t, ActionListener a){ JButton b=new JButton(t); b.addActionListener(a); b.setFocusable(false);
+        b.setFont(new Font("SansSerif",Font.BOLD,14)); b.setMargin(new Insets(6,10,6,10)); return b; }
+    JToggleButton tog(String t, boolean on, Consumer<Boolean> c){ JToggleButton b=new JToggleButton(t,on); b.setFocusable(false);
+        b.setFont(new Font("SansSerif",Font.BOLD,14)); b.addActionListener(e->c.accept(b.isSelected())); return b; }
+    JLabel lab(String t){ JLabel l=new JLabel(t); l.setForeground(fg); l.setFont(new Font("SansSerif",Font.PLAIN,14)); return l; }
+    JLabel head(String t){ JLabel l=new JLabel(t); l.setForeground(accent); l.setFont(new Font("SansSerif",Font.BOLD,18)); return l; }
+    JPanel flow(Component... cs){ JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,6,4)); p.setBackground(bg); for(Component c:cs)p.add(c); return p; }
+    JPanel vbox(){ JPanel p=new JPanel(); p.setLayout(new BoxLayout(p,BoxLayout.Y_AXIS)); p.setBackground(bg); return p; }
+    JPanel section(String title){ JPanel p=vbox(); p.setBorder(new TitledBorder(new LineBorder(accent),title,TitledBorder.LEFT,TitledBorder.TOP,new Font("SansSerif",Font.BOLD,15),accent)); return p; }
+    JScrollPane scroll(JPanel p){ JScrollPane s=new JScrollPane(p); s.getVerticalScrollBar().setUnitIncrement(24); s.setBorder(null); return s; }
+    JPanel sliderRow(String label,double min,double max,double val,DoubleConsumer c){
+        JPanel p=new JPanel(new BorderLayout(6,0)); p.setBackground(bg); p.setMaximumSize(new Dimension(900,34));
+        JLabel l=lab(label); l.setPreferredSize(new Dimension(210,26)); p.add(l,BorderLayout.WEST);
+        JSlider s=new JSlider(0,1000,(int)Math.round((val-min)/(max-min)*1000)); s.setFocusable(false); s.setBackground(bg);
+        JLabel v=lab(String.format("%.2f",val)); v.setPreferredSize(new Dimension(64,26));
+        s.addChangeListener(e->{ double x=min+(max-min)*s.getValue()/1000.0; v.setText(String.format("%.2f",x)); c.accept(x); autosave(); });
+        p.add(s,BorderLayout.CENTER); p.add(v,BorderLayout.EAST); return p;
+    }
+    JComboBox<String> combo(String[] items,int sel,IntConsumer c){ JComboBox<String> b=new JComboBox<>(items);
+        b.setSelectedIndex(Math.max(0,Math.min(sel,items.length-1))); b.setFocusable(false); b.setFont(new Font("SansSerif",Font.PLAIN,14));
+        b.addActionListener(e->{ if(!refreshing) c.accept(b.getSelectedIndex()); }); return b; }
+    String ask(String title,String initial){ String s=JOptionPane.showInputDialog(frame,title,initial); return (s==null||s.isBlank())?null:s.trim(); }
+    boolean confirm(String msg){ return JOptionPane.showConfirmDialog(frame,msg,"Are you sure?",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION; }
+    void info(String msg){ JOptionPane.showMessageDialog(frame,msg); }
+    JMenuItem item(String t, ActionListener a){ JMenuItem i=new JMenuItem(t); i.addActionListener(a); return i; }
     JMenuBar menuBar(){
         JMenuBar mb=new JMenuBar();
         JMenu file=new JMenu("File");
-        file.add(item("Save Project…", e->saveProject()));
-        file.add(item("Open Project…", e->openProject()));
-        file.add(item("Export WAV…", e->exportWav()));
-        file.add(item("Export MIDI…", e->exportMidi()));
-        file.add(item("Report a problem (email)", e->reportProblem()));
-        mb.add(file);
+        file.add(item("Save Project…",e->saveProject())); file.add(item("Open Project…",e->openProject()));
+        file.add(item("Load From Other Places (audio / MIDI / sample / vocal / zip)…",e->importAny("any")));
+        file.add(item("Export Mix WAV…",e->exportWav())); file.add(item("Export Stems ZIP…",e->exportStems()));
+        file.add(item("Export MIDI (song)…",e->exportMidi(true))); file.add(item("Export MIDI (pattern)…",e->exportMidi(false)));
+        file.add(item("Report a problem (email)",e->reportProblem())); mb.add(file);
+        JMenu edit=new JMenu("Edit");
+        edit.add(item("Undo",e->undo())); edit.add(item("Redo",e->redo()));
+        edit.add(item("Beatbox It — mouth beat to blocks",e->{tabs.setSelectedIndex(0); startMic("beatbox");}));
+        edit.add(item("Performance Pads",e->performancePads())); mb.add(edit);
+        JMenu view=new JMenu("View");
+        for(int i=0;i<TAB_NAMES.length;i++){ final int t=i; view.add(item(TAB_NAMES[i],e->tabs.setSelectedIndex(t))); }
+        mb.add(view);
         JMenu help=new JMenu("Help");
-        help.add(item("Keyboard: A S D F G H J K L = white keys, Q W E R T Y U I O P = black keys, Z/X octave", e->{}));
-        help.add(item("About / Donate", e->about()));
-        mb.add(help);
+        help.add(item("Guided Tour",e->guidedTour()));
+        help.add(item("Keyboard: A S D F G H J K L ; ' = white keys, Q W E R T Y U I O P = black keys, Z/X octave",e->{}));
+        help.add(item("Voice safety — read before screaming",e->voiceSafety()));
+        help.add(item("About / Donate",e->about())); mb.add(help);
         return mb;
     }
-    JMenuItem item(String t, ActionListener a){ JMenuItem i=new JMenuItem(t); i.addActionListener(a); return i; }
-    JButton btn(String t, ActionListener a){ JButton b=new JButton(t); b.addActionListener(a); b.setFocusable(false); return b; }
-
+    void undo(){ if(undoStack.isEmpty()){status("Nothing to undo.");return;} redoStack.push(ProjectIO.INSTANCE.save(project));
+        project=ProjectIO.INSTANCE.load(undoStack.pop()); TrackMix.INSTANCE.ensureTracks(project); newSession(); changed(); status("Undone."); }
+    void redo(){ if(redoStack.isEmpty()){status("Nothing to redo.");return;} undoStack.push(ProjectIO.INSTANCE.save(project));
+        project=ProjectIO.INSTANCE.load(redoStack.pop()); TrackMix.INSTANCE.ensureTracks(project); newSession(); changed(); status("Redone."); }
     JPanel transport(){
-        JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT));
-        p.setBackground(new Color(30,20,40));
-        p.add(btn("▶ Play Pattern", e->{session.setMode(PlayMode.PATTERN); startAudio();}));
-        p.add(btn("▶ Play Song", e->{session.setMode(PlayMode.SONG); startAudio();}));
-        p.add(btn("■ Stop", e->stopAudio()));
-        p.add(btn("■ Stop Vocals", e->{session.stopVocalPlaybacks(); status.setText("Vocals stopped — music keeps playing");}));
-        p.add(new JLabel("BPM")); bpmSpin=new JSpinner(new SpinnerNumberModel(project.getBpm(),30,300,1));
-        bpmSpin.addChangeListener(e->{project.setBpm(((Number)bpmSpin.getValue()).doubleValue()); autosave();});
-        p.add(bpmSpin);
-        patternBox=new JComboBox<>(); patternBox.addActionListener(e->{session.setPatternIndex(Math.max(0,patternBox.getSelectedIndex())); refreshAll();});
+        JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,6,4)); p.setBackground(panel);
+        p.add(btn("▶ Play Pattern",e->playPattern(false)));
+        p.add(btn("▶ Play Vocals + Grid",e->playPattern(true)));
+        p.add(btn("▶ Play Song",e->playSong()));
+        p.add(btn("▶ Play Both",e->playBoth()));
+        p.add(btn("▶ Just Vocals",e->playJustVocals()));
+        p.add(btn("▶ Just Music",e->playJustMusic()));
+        p.add(btn("■ Stop",e->stopAll()));
+        p.add(btn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped — music keeps playing. Your pattern did not change.");}));
+        p.add(btn("■ Stop Vocals + Grid Music",e->stopAll()));
+        p.add(lab("BPM")); bpmSpin=new JSpinner(new SpinnerNumberModel(project.getBpm(),30,300,1));
+        bpmSpin.addChangeListener(e->{project.setBpm(((Number)bpmSpin.getValue()).doubleValue()); autosave();}); p.add(bpmSpin);
+        p.add(btn("Tap Tempo",e->tapTempo()));
+        patternBox=new JComboBox<>(); patternBox.setFocusable(false);
+        patternBox.addActionListener(e->{ if(!refreshing && patternBox.getSelectedIndex()>=0){ selPattern=patternBox.getSelectedIndex(); session.setPatternIndex(selPattern); refreshAll(); }});
         p.add(patternBox);
-        p.add(btn("+ Pattern", e->{project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),32,Channel.Companion.defaultChannels()));
-            project.getBlocks().add(new Block(project.getPatterns().size()-1, project.songLengthBars())); refreshAll(); autosave();}));
-        p.add(new JLabel("Grid")); gridLenBox=new JComboBox<>(new String[]{"16","32","64"});
-        gridLenBox.setSelectedItem("32");
-        gridLenBox.addActionListener(e->{pattern().setLengthSteps(Integer.parseInt((String)gridLenBox.getSelectedItem())); refreshAll(); autosave();});
+        p.add(btn("+ Pattern",e->{pushUndo(); project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),pattern().getLengthSteps(),Channel.Companion.defaultChannels()));
+            project.getBlocks().add(new Block(project.getPatterns().size()-1,project.songLengthBars())); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); changed();}));
+        p.add(lab("Grid")); gridLenBox=new JComboBox<>(new String[]{"16","32","64"}); gridLenBox.setFocusable(false);
+        gridLenBox.addActionListener(e->{ if(!refreshing){ pushUndo(); pattern().setLengthSteps(Integer.parseInt((String)gridLenBox.getSelectedItem())); changed(); }});
         p.add(gridLenBox);
-        loopBox=new JComboBox<>(); for(Pattern lp:Loops.INSTANCE.library()) loopBox.addItem(lp.getName());
-        p.add(loopBox);
-        p.add(btn("Load Loop", e->{Pattern lp=Loops.INSTANCE.library().get(loopBox.getSelectedIndex());
-            project.getPatterns().set(session.getPatternIndex(), lp); refreshAll(); autosave();}));
-        p.add(status);
+        p.add(btn("↩ Undo",e->undo())); p.add(btn("↪ Redo",e->redo()));
+        p.add(tog("● Record (overdub keys)",recordArm,on->{recordArm=on; if(on){overdubLayer=Overdub.INSTANCE.beginPass(project,"Keys pass"); playPattern(true);} status(on?"Record ON — play keys over the loop, each pass is a layer.":"Record off.");}));
         return p;
     }
-    JPanel leftPanel(){
-        JPanel p=new JPanel(new BorderLayout());
-        rowsPanel=new JPanel(); rowsPanel.setLayout(new BoxLayout(rowsPanel,BoxLayout.Y_AXIS));
-        p.add(new JScrollPane(rowsPanel), BorderLayout.CENTER);
-        JPanel south=new JPanel(new GridLayout(0,1));
-        south.add(btn("+ Add Row (109 instruments)", e->addRow()));
-        south.add(btn("● Record My Keys into selected row", e->toggleRecordKeys()));
-        south.add(btn("Undo Last Take", e->{Channel c=pattern().getChannels().get(selRow);
-            if(!c.getNotes().isEmpty()) c.getNotes().remove(c.getNotes().size()-1); refreshAll(); autosave();}));
-        p.add(south, BorderLayout.SOUTH);
-        return p;
-    }
-    JPanel centerPanel(){
-        JPanel p=new JPanel(new BorderLayout());
-        gridPanel=new JPanel(){ protected void paintComponent(Graphics g){ super.paintComponent(g); paintGrid(g);} };
-        gridPanel.setBackground(new Color(24,18,32));
-        gridPanel.addMouseListener(new MouseAdapter(){ public void mouseClicked(MouseEvent e){ gridClick(e);} });
-        p.add(new JScrollPane(gridPanel), BorderLayout.CENTER);
-        vocalPanel=new JPanel(new FlowLayout(FlowLayout.LEFT));
-        p.add(vocalPanel, BorderLayout.SOUTH);
-        return p;
-    }
-    JPanel bottomPanel(){
-        JPanel p=new JPanel(new BorderLayout());
-        keysPanel=new JPanel(){ protected void paintComponent(Graphics g){ super.paintComponent(g); paintKeys(g);} };
-        keysPanel.setPreferredSize(new Dimension(1200,150));
-        keysPanel.addMouseListener(new MouseAdapter(){
-            public void mousePressed(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keysPanel.getWidth(),keysPanel.getHeight()); if(m>=0) noteOn(m); }
-            public void mouseReleased(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keysPanel.getWidth(),keysPanel.getHeight()); if(m>=0) noteOff(m); }
-        });
-        p.add(keysPanel, BorderLayout.CENTER);
-        JPanel south=new JPanel(new FlowLayout(FlowLayout.LEFT));
-        south.add(btn("Octave − (Z)", e->{octave=Math.max(1,octave-1); keysPanel.repaint();}));
-        south.add(btn("Octave + (X)", e->{octave=Math.min(7,octave+1); keysPanel.repaint();}));
-        south.add(new JLabel("White keys: A S D F G H J K L ; '   Black keys: Q W E R T Y U I O P   (labels on keys)"));
-        JButton donate=btn("Donate: Cash App $Zoeflapjacks", e->about());
-        south.add(donate);
-        south.add(new JLabel("You can find me Bunny Xoii on Facebook"));
-        p.add(south, BorderLayout.SOUTH);
-        return p;
-    }
-    int baseMidi(){ return 12*(octave+1); } // octave 4 -> C4=60
-    int keyAt(int x,int y,int w,int h){
-        int whites=WHITE.length(); int kw=w/whites;
-        if(y<h*0.55){ // black key zone
-            for(int i=0;i<BLACK.length();i++){ if(BLACK_OFF[i]<0) continue;
-                // black key sits between white i and i+1 roughly
-                int bx=(i+1)*kw-kw/3; if(x>=bx && x<bx+kw*2/3) return baseMidi()+BLACK_OFF[i]; }
-        }
-        int wi=Math.min(whites-1, Math.max(0,x/kw));
-        return baseMidi()+WHITE_OFF[wi];
-    }
-    void paintKeys(Graphics g){
-        int w=keysPanel.getWidth(), h=keysPanel.getHeight(), whites=WHITE.length(), kw=w/whites;
-        g.setFont(new Font("SansSerif",Font.BOLD,16));
-        for(int i=0;i<whites;i++){
-            g.setColor(Color.WHITE); g.fillRect(i*kw,0,kw-2,h);
-            g.setColor(Color.BLACK); g.drawRect(i*kw,0,kw-2,h-1);
-            String lab=String.valueOf(Character.toUpperCase(WHITE.charAt(i)));
-            g.drawString(lab, i*kw+kw/2-5, h-14);
-            g.setFont(new Font("SansSerif",Font.PLAIN,11));
-            g.drawString(noteName(baseMidi()+WHITE_OFF[i]), i*kw+4, h-34);
-            g.setFont(new Font("SansSerif",Font.BOLD,16));
-        }
-        for(int i=0;i<BLACK.length();i++){ if(BLACK_OFF[i]<0) continue;
-            int bx=(i+1)*kw-kw/3;
-            g.setColor(Color.BLACK); g.fillRect(bx,0,kw*2/3,(int)(h*0.55));
-            g.setColor(Color.WHITE);
-            g.drawString(String.valueOf(Character.toUpperCase(BLACK.charAt(i))), bx+kw/3-5, (int)(h*0.55)-10);
-        }
-    }
-    String noteName(int m){ String[] n={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"}; return n[m%12]+(m/12-1); }
-    void paintGrid(Graphics g){
-        Pattern pat=pattern(); int steps=pat.getLengthSteps(), rows=pat.getChannels().size();
-        int cw=Math.max(18, gridPanel.getWidth()/Math.max(1,steps)), ch=30;
-        gridPanel.setPreferredSize(new Dimension(cw*steps, ch*rows+4));
-        for(int r=0;r<rows;r++){
-            Channel c=pat.getChannels().get(r);
-            for(int s=0;s<steps;s++){
-                g.setColor(r==selRow? new Color(70,40,90): (s%16<8? new Color(38,28,52):new Color(30,22,44)));
-                g.fillRect(s*cw+1,r*ch+1,cw-2,ch-2);
-            }
-            g.setColor(new Color(255,60,90));
-            for(NoteEvent n: c.getNotes()){
-                int s=(int)Math.round(n.getStartStep());
-                if(s>=0&&s<steps) g.fillRoundRect(s*cw+2,r*ch+4,cw-4,ch-8,6,6);
-            }
-        }
-    }
-    void gridClick(MouseEvent e){
-        Pattern pat=pattern(); int steps=pat.getLengthSteps();
-        int cw=Math.max(18, gridPanel.getWidth()/Math.max(1,steps)), ch=30;
-        int s=e.getX()/cw, r=e.getY()/ch;
-        if(r<0||r>=pat.getChannels().size()||s<0||s>=steps) return;
-        selRow=r; Channel c=pat.getChannels().get(r);
-        NoteEvent found=null;
-        for(NoteEvent n:c.getNotes()) if(Math.round(n.getStartStep())==s) found=n;
-        if(found!=null) c.getNotes().remove(found);
-        else { int midi=c.getInstrument().name().contains("KICK")||c.getInstrument().name().contains("SNARE")?36:60;
-               c.getNotes().add(new NoteEvent(s,1.0,midi,0.9f,-1.0,0,0.0,0f,-1f,1.0,0f,null)); }
-        refreshAll(); autosave();
-    }
+    long lastTap=0; int tapCount=0; long tapStart=0;
+    void tapTempo(){ long now=System.currentTimeMillis(); if(now-lastTap>2000){tapCount=0;tapStart=now;}
+        tapCount++; lastTap=now; if(tapCount>1){ double bpm=60000.0*(tapCount-1)/(now-tapStart); bpm=Math.max(30,Math.min(300,bpm));
+            project.setBpm(bpm); bpmSpin.setValue(bpm); autosave(); status("Tempo "+Math.round(bpm)+" BPM"); } }
+    // ---------- refresh / tabs ----------
     void refreshAll(){
-        patternBox.removeAllItems();
-        for(Pattern p:project.getPatterns()) patternBox.addItem(p.getName());
-        patternBox.setSelectedIndex(Math.min(session.getPatternIndex(),project.getPatterns().size()-1));
-        rowsPanel.removeAll();
+        if(tabs==null) return; refreshing=true;
+        try{
+            int sel=tabs.getSelectedIndex();
+            patternBox.removeAllItems(); for(Pattern p:project.getPatterns()) patternBox.addItem(p.getName());
+            patternBox.setSelectedIndex(Math.min(selPattern,project.getPatterns().size()-1));
+            gridLenBox.setSelectedItem(String.valueOf(pattern().getLengthSteps()));
+            if(bpmSpin!=null && Math.abs(((Number)bpmSpin.getValue()).doubleValue()-project.getBpm())>0.01) bpmSpin.setValue(project.getBpm());
+            JPanel content = switch(sel){
+                case 0->patternTab(); case 1->keysTab(); case 2->pianoTab(); case 3->playlistTab();
+                case 4->instrumentsTab(); case 5->effectsTab(); case 6->vocalsTab(); case 7->loopsTab();
+                case 8->mixerTab(); default->projectTab();
+            };
+            JScrollPane sp=scroll(content);
+            tabs.setComponentAt(sel,sp); tabs.setSelectedIndex(sel);
+            Point pt=scrollPos.get(sel); if(pt!=null) SwingUtilities.invokeLater(()->sp.getViewport().setViewPosition(pt));
+            sp.getViewport().addChangeListener(e->scrollPos.put(sel,sp.getViewport().getViewPosition()));
+        } finally { refreshing=false; }
+    }
+    JPanel recordKeysBar(){
+        JPanel p=flow();
+        if(simpleSession==null) p.add(btn("● Record My Keys",e->startSimpleRecord()));
+        else p.add(btn("■ Done — Put It In The Chart ("+simpleSession.noteCount()+" notes)",e->finishSimpleRecord()));
+        p.add(btn("Undo Last Take",e->{ if(lastTake!=null){pushUndo(); int n=SimpleRecord.INSTANCE.undoTake(project,lastTake); lastTake=null; changed(); status("Took back "+n+" notes.");} else status("No take to undo yet."); }));
+        p.add(lab("Take:")); p.add(combo(new String[]{"Add on top","Replace the row"},takeMode.ordinal(),i->takeMode=TakeMode.values()[i]));
+        p.add(lab("Timing:")); p.add(combo(new String[]{"Off (exactly as played)","Light (halfway to the grid)","Full (snap to blocks)"},quantize.ordinal(),i->quantize=QuantizeStrength.values()[i]));
+        p.add(tog("Count-in",countIn,on->countIn=on));
+        p.add(tog("Metronome clicks",metronome,on->metronome=on));
+        p.add(lab("Row to fill: "+channel().displayName()));
+        return p;
+    }
+    void startSimpleRecord(){
+        long now=System.currentTimeMillis();
+        simpleSession=new SimpleRecordSession(project.getBpm(),selPattern,selRow,now,countIn?SimpleRecord.INSTANCE.countInMs(project.getBpm()):0);
+        playPattern(true); status(countIn?"Count-in… get ready, play the keys (computer keyboard or mouse). Tap Done when finished.":"● Recording keys into "+channel().displayName()+" — play! Tap Done when finished.");
+        refreshAll();
+    }
+    void finishSimpleRecord(){
+        if(simpleSession==null) return; pushUndo();
+        List<PlayedKey> played=simpleSession.finish(System.currentTimeMillis());
+        lastTake=SimpleRecord.INSTANCE.applyTake(project,selPattern,played,simpleSession.getStartOffsetSteps(),takeMode,quantize,project.getBpm(),"Keys take");
+        simpleSession=null; changed(); status("Chart filled with "+lastTake.getNotesWritten()+" notes. Press Play to hear it.");
+    }
+    JPanel patternTab(){
+        JPanel root=vbox();
+        root.add(head("Pattern — "+pattern().getName()+"  ("+pattern().getLengthSteps()+" steps, only changes when YOU change it)"));
+        root.add(recordKeysBar());
+        JPanel tools=flow(
+            btn("Beatbox It — mouth beat to blocks",e->startMic("beatbox")),
+            btn("Step Input — keys fill blocks",e->stepInputDialog()),
+            btn("Layers / Overdub",e->layersDialog()),
+            btn("Chord Stamp",e->chordDialog()), btn("Arpeggiator",e->arpDialog()),
+            btn("Fill / Roll",e->fillDialog()), btn("Velocity Paint",e->velocityDialog()),
+            btn("Groove: swing + humanize",e->{tabs.setSelectedIndex(5);}),
+            btn("Clear Row",e->{if(confirm("Clear every block in "+channel().displayName()+"?")){pushUndo(); channel().getNotes().clear(); changed();}}),
+            btn("Clear Pattern",e->{if(confirm("Clear every block in this pattern?")){pushUndo(); for(Channel c:pattern().getChannels())c.getNotes().clear(); changed();}}));
+        root.add(tools);
+        JPanel main=new JPanel(new BorderLayout()); main.setBackground(bg);
+        JPanel rows=vbox(); rows.setPreferredSize(new Dimension(430,600));
         Pattern pat=pattern();
         for(int i=0;i<pat.getChannels().size();i++){
             final int idx=i; Channel c=pat.getChannels().get(i);
-            JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT));
-            row.setBackground(i==selRow? new Color(70,40,90): new Color(36,26,50));
-            JButton name=btn(c.displayName(), e->{selRow=idx; refreshAll();});
-            row.add(name);
-            JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setPreferredSize(new Dimension(80,24));
+            JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,4,2));
+            row.setBackground(i==selRow?new Color(80,44,105):panel); row.setMaximumSize(new Dimension(430,44));
+            JButton name=btn((i+1)+". "+c.displayName(),e->{selRow=idx; refreshAll(); status("Row chosen: "+c.displayName()+". Keys sound like this row.");});
+            name.setPreferredSize(new Dimension(170,34)); row.add(name);
+            JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(80,26));
             vol.addChangeListener(e->{c.setVolume(vol.getValue()/100f); autosave();});
-            row.add(new JLabel("Vol")); row.add(vol);
-            JToggleButton mute=new JToggleButton("Mute",c.getMute()); mute.setFocusable(false);
-            mute.addActionListener(e->{c.setMute(mute.isSelected()); autosave();}); row.add(mute);
-            JToggleButton solo=new JToggleButton("Solo",c.getSolo()); solo.setFocusable(false);
-            solo.addActionListener(e->{c.setSolo(solo.isSelected()); autosave();}); row.add(solo);
-            rowsPanel.add(row);
+            row.add(lab("Vol")); row.add(vol);
+            row.add(tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}));
+            row.add(tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}));
+            rows.add(row);
         }
-        rowsPanel.revalidate(); rowsPanel.repaint();
-        vocalPanel.removeAll();
-        vocalPanel.add(btn("● Record Vocals Alone", e->recordVocal(false)));
-        vocalPanel.add(btn("● Record Vocals Over Music", e->recordVocal(true)));
-        vocalPanel.add(btn("▶ Play Vocals + Grid", e->{session.setPatternVocals(true); session.setMode(PlayMode.PATTERN); startAudio();}));
-        vocalPanel.add(btn("■ Stop Vocals", e->session.stopVocalPlaybacks()));
-        vocalPresetBox=new JComboBox<>();
-        for(VocalPreset vp:VocalPreset.values()) vocalPresetBox.addItem(vp.getDisplayName());
-        vocalPanel.add(vocalPresetBox);
-        vocalPanel.add(new JLabel("Pitch")); JSlider pitch=new JSlider(-12,12,0);
-        pitch.addChangeListener(e->applyVocal(pitch.getValue(),null)); vocalPanel.add(pitch);
-        vocalPanel.add(new JLabel("Tone")); JSlider tone=new JSlider(-100,100,0);
-        tone.addChangeListener(e->applyVocal(null,tone.getValue()/100f)); vocalPanel.add(tone);
-        for(VocalTrack t:project.getVocalTracks()){
-            vocalPanel.add(btn("▶ "+t.getName(), e->{session.setPatternVocalTrackId(t.getId());
-                session.setPatternVocals(true); session.setMode(PlayMode.PATTERN); startAudio();}));
-        }
-        vocalPanel.revalidate(); vocalPanel.repaint();
-        if(gridPanel!=null) gridPanel.repaint();
-        if(keysPanel!=null) keysPanel.repaint();
-    }
-    void applyVocal(Integer pitch, Float tone){
-        for(VocalTrack t:project.getVocalTracks()){
-            if(pitch!=null) t.getParams().setPitchShift(pitch.doubleValue());
-            if(tone!=null) t.getParams().setToneEq(tone);
-        }
-        autosave();
-    }
-    void addRow(){
-        String[] names=Arrays.stream(InstrumentId.values()).map(InstrumentId::getDisplayName).toArray(String[]::new);
-        String pick=(String)JOptionPane.showInputDialog(frame,"Instrument","Add Row",JOptionPane.PLAIN_MESSAGE,null,names,names[0]);
-        if(pick==null) return;
-        for(InstrumentId id:InstrumentId.values()) if(id.getDisplayName().equals(pick)){
-            if(pattern().getChannels().size()>=24){ status.setText("24 rows max"); return; }
-            Channel nc=Channel.Companion.defaultChannels().get(0).copy(); nc.setInstrument(id); nc.getNotes().clear(); pattern().getChannels().add(nc); selRow=pattern().getChannels().size()-1;
-        }
-        refreshAll(); autosave();
-    }
-    void toggleRecordKeys(){
-        recordKeys=!recordKeys; recordStartMs=System.currentTimeMillis();
-        status.setText(recordKeys? "● Recording keys into row "+(selRow+1)+" — play! (click again to stop)"
-                                  : "Record done — chart filled, press Play");
-        if(recordKeys && !playing){ session.setMode(PlayMode.PATTERN); startAudio(); }
-    }
-    void noteOn(int midi){
-        Channel c=pattern().getChannels().get(selRow);
-        session.liveNoteOn(c.getInstrument(), midi, 0.9f, selRow);
-        if(!playing) startAudio();
-        if(recordKeys){
-            double stepMs=60000.0/project.getBpm()/4.0;
-            double step=Math.round((System.currentTimeMillis()-recordStartMs)/stepMs)%pattern().getLengthSteps();
-            c.getNotes().add(new NoteEvent(step,1.0,midi,0.9f,-1.0,0,0.0,0f,-1f,1.0,0f,null));
-            gridPanel.repaint(); autosave();
-        }
-    }
-    void noteOff(int midi){
-        Channel c=pattern().getChannels().get(selRow);
-        session.liveNoteOff(c.getInstrument(), midi);
-    }
-    void installKeys(){
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e->{
-            if(e.getID()==KeyEvent.KEY_PRESSED){
-                char ch=Character.toLowerCase(e.getKeyChar());
-                if(ch=='z'){octave=Math.max(1,octave-1); keysPanel.repaint(); return true;}
-                if(ch=='x'){octave=Math.min(7,octave+1); keysPanel.repaint(); return true;}
-                if(keyMap.containsKey(ch) && !held.contains(ch)){ held.add(ch); noteOn(baseMidi()+keyMap.get(ch)); return true; }
-            } else if(e.getID()==KeyEvent.KEY_RELEASED){
-                char ch=Character.toLowerCase(e.getKeyChar());
-                if(keyMap.containsKey(ch)){ held.remove(ch); noteOff(baseMidi()+keyMap.get(ch)); return true; }
-            }
-            return false;
+        rows.add(flow(btn("+ Add Row (109 instruments)",e->addRowDialog()),
+            btn("Sound ▾",e->instrumentPicker(selRow,false)),
+            btn("Shape Sound",e->{tabs.setSelectedIndex(4);}),
+            btn("Rename Row",e->{String n=ask("Name for this row:",channel().displayName()); if(n!=null){pushUndo(); channel().setName(n); changed();}}),
+            btn("Duplicate Row",e->{if(pat.getChannels().size()>=24){status("24 rows max.");return;} pushUndo(); pat.getChannels().add(channel().copy()); changed();}),
+            btn("Remove Row",e->{if(pat.getChannels().size()<=1){status("A song needs at least one row.");return;}
+                if(confirm("Remove "+channel().displayName()+" from every pattern?")){pushUndo(); for(Pattern p:project.getPatterns()) if(selRow<p.getChannels().size()) p.getChannels().remove(selRow); selRow=0; changed();}})));
+        main.add(scroll(rows),BorderLayout.WEST);
+        JPanel grid=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintGrid(g);} };
+        grid.setBackground(new Color(24,18,32)); grid.setPreferredSize(new Dimension(980,Math.max(420,pat.getChannels().size()*34)));
+        grid.addMouseListener(new MouseAdapter(){
+            public void mouseClicked(MouseEvent e){ gridClick(e,grid); }
         });
+        main.add(scroll(grid),BorderLayout.CENTER);
+        root.add(main);
+        root.add(head("Play a vocal track with the grid"));
+        JPanel vt=flow();
+        TrackMix.INSTANCE.ensureTracks(project);
+        for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack t=project.getVocalTracks().get(i); final int id=t.getId();
+            int takes=TrackMix.INSTANCE.takesOn(project,id).size();
+            vt.add(btn("▶ Play Vocal Track "+(i+1)+" — "+t.getName()+" ("+takes+" takes)",e->{
+                session.setPatternVocalTrackId(id); session.setPatternVocals(true); session.setMode(PlayMode.PATTERN);
+                session.clearAuditionOverrides(); session.seekStep(0); startAudio();
+                status("Playing "+t.getName()+" with the grid music. ■ Stop Vocals stops just the vocals.");}));
+        }
+        vt.add(btn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped — grid keeps playing.");}));
+        vt.add(btn("● Record Whole Mix (bounce)",e->startWholeMix()));
+        if(capturingMix) vt.add(btn("■ Stop — Save Whole Mix",e->stopWholeMix()));
+        root.add(vt);
+        root.add(lab("Click a square to add/remove a block. Right-click a block to adjust just that block (pitch, tone, distortion, length, pan, volume). ★ = block has its own tweak."));
+        return root;
     }
+    void paintGrid(Graphics g){
+        Pattern pat=pattern(); int steps=pat.getLengthSteps(), rows=pat.getChannels().size();
+        int cw=Math.max(16,980/Math.max(1,steps)), ch=34;
+        for(int r=0;r<rows;r++){ Channel c=pat.getChannels().get(r);
+            for(int s=0;s<steps;s++){ g.setColor(r==selRow?new Color(70,40,90):(s%16<8?new Color(38,28,52):new Color(30,22,44)));
+                g.fillRect(s*cw+1,r*ch+1,cw-2,ch-2); }
+            for(NoteEvent n:c.getNotes()){ int s=(int)Math.round(n.getStartStep()); if(s<0||s>=steps)continue;
+                g.setColor(n.hasBlockAdjustments()?new Color(255,180,60):accent);
+                g.fillRoundRect(s*cw+2,r*ch+5,cw-4,ch-10,6,6);
+                if(n.hasBlockAdjustments()){g.setColor(Color.BLACK); g.setFont(new Font("SansSerif",Font.BOLD,11)); g.drawString("★",s*cw+3,r*ch+16);} }
+            if(stepInputOn && r==stepInput.getChannelIndex()){ g.setColor(Color.CYAN); g.drawRect(stepInput.getStep()*cw+1,r*ch+1,cw-2,ch-2); }
+        }
+        if(playing){ int s=(int)Math.floor(session.getPlayheadStep())%steps; g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }
+    }
+    void gridClick(MouseEvent e,JPanel grid){
+        Pattern pat=pattern(); int steps=pat.getLengthSteps();
+        int cw=Math.max(16,980/Math.max(1,steps)), ch=34;
+        int s=e.getX()/cw, r=e.getY()/ch;
+        if(r<0||r>=pat.getChannels().size()||s<0||s>=steps) return;
+        selRow=r; Channel c=pat.getChannels().get(r);
+        NoteEvent found=null; for(NoteEvent n:c.getNotes()) if(Math.round(n.getStartStep())==s) found=n;
+        if(SwingUtilities.isRightMouseButton(e)){ if(found!=null) blockAdjustDialog(r,found); else status("Right-click a filled block to adjust it."); return; }
+        pushUndo();
+        if(carryBlock!=null && found!=null){ paintCarry(found); changed(); status("Painted "+carrySetting+" onto that block."); return; }
+        if(found!=null) c.getNotes().remove(found);
+        else { int midi=c.getInstrument().getDefaultMidi();
+            c.getNotes().add(new NoteEvent(s,c.getInstrument().getDefaultLengthSteps(),midi,0.9f,-1.0,0,0.0,0f,-1f,1.0,0f,null));
+            session.liveNoteOn(c.getInstrument(),midi,0.9f,r); startAudio(); }
+        changed();
+    }
+    void paintCarry(NoteEvent target){
+        if(carryBlock==null) return;
+        switch(carrySetting){
+            case "Pitch only"->target.setBlockPitch(carryBlock.getBlockPitch());
+            case "Tone only"->target.setBlockTone(carryBlock.getBlockTone());
+            case "Distortion only"->{target.setBlockDistortion(carryBlock.getBlockDistortion()); target.setBlockDistortionType(carryBlock.getBlockDistortionType());}
+            case "Length only"->target.setBlockLength(carryBlock.getBlockLength());
+            case "Pan only"->target.setBlockPan(carryBlock.getBlockPan());
+            case "Volume only"->target.setVelocity(carryBlock.getVelocity());
+            default->{target.setBlockPitch(carryBlock.getBlockPitch()); target.setBlockTone(carryBlock.getBlockTone());
+                target.setBlockDistortion(carryBlock.getBlockDistortion()); target.setBlockDistortionType(carryBlock.getBlockDistortionType());
+                target.setBlockLength(carryBlock.getBlockLength()); target.setBlockPan(carryBlock.getBlockPan()); target.setVelocity(carryBlock.getVelocity());}
+        }
+    }
+    void blockAdjustDialog(int row,NoteEvent n){
+        JPanel p=vbox(); p.add(head("Adjust this block — "+pattern().getChannels().get(row).displayName()));
+        p.add(lab("These tweaks are only for this block (★). The main sound and other blocks do not change."));
+        p.add(sliderRow("Volume",0,1,n.getVelocity(),v->n.setVelocity((float)v)));
+        p.add(sliderRow("Pitch (semitones)",-24,24,n.getBlockPitch(),v->n.setBlockPitch(v)));
+        p.add(sliderRow("Tone (dark–bright)",-1,1,n.getBlockTone(),v->n.setBlockTone((float)v)));
+        p.add(sliderRow("Distortion (-1 = main)",-1,1,n.getBlockDistortion(),v->n.setBlockDistortion((float)v)));
+        p.add(flow(lab("Distortion kind:"),combo(Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            n.getBlockDistortionType()==null?0:n.getBlockDistortionType().ordinal(),i->n.setBlockDistortionType(DistortionType.values()[i]))));
+        p.add(sliderRow("Length ×",0.1,4,n.getBlockLength(),v->n.setBlockLength(v)));
+        p.add(sliderRow("Pan",-1,1,n.getBlockPan(),v->n.setBlockPan((float)v)));
+        p.add(flow(btn("Copy This Block Sound",e->{blockClipboard=n.copy(n.getStartStep(),n.getLengthSteps(),n.getMidi(),n.getVelocity(),n.getSampleOffsetSec(),n.getLayerId(),n.getBlockPitch(),n.getBlockTone(),n.getBlockDistortion(),n.getBlockLength(),n.getBlockPan(),n.getBlockDistortionType()); status("Block sound copied.");}),
+            btn("Paste Block Sound",e->{if(blockClipboard!=null){carryBlock=blockClipboard; carrySetting="Whole block sound"; paintCarry(n); changed();}}),
+            btn("Reset This Block",e->{pushUndo(); n.clearBlockAdjustments(); changed();}),
+            btn("Carry / Paint This Sound…",e->{carryBlock=n; String[] opts={"Whole block sound","Pitch only","Tone only","Distortion only","Length only","Pan only","Volume only"};
+                String pick=(String)JOptionPane.showInputDialog(frame,"Paint which setting onto blocks you click?","Carry a sound",JOptionPane.PLAIN_MESSAGE,null,opts,opts[0]);
+                if(pick!=null){carrySetting=pick; status("Carry ON: click blocks to paint "+pick+". Right-click a block and choose Stop Carry to end.");}}),
+            btn("Stop Carry",e->{carryBlock=null; status("Carry off.");})));
+        JOptionPane.showMessageDialog(frame,scroll(p),"Block Adjust",JOptionPane.PLAIN_MESSAGE); changed();
+    }
+    void stepInputDialog(){
+        JPanel p=vbox(); p.add(head("Step Input — keys fill blocks"));
+        p.add(tog("Step Input ON",stepInputOn,on->{stepInputOn=on; stepInput.setChannelIndex(selRow); status(on?"Step Input ON: play keys, blocks fill in and advance.":"Step Input off."); refreshAll();}));
+        p.add(flow(lab("Mode:"),combo(Arrays.stream(StepInputMode.values()).map(StepInputMode::getDisplayName).toArray(String[]::new),stepInput.getMode().ordinal(),i->stepInput.setMode(StepInputMode.values()[i]))));
+        p.add(flow(btn("◀ Back",e->{stepInput.back(pattern()); refreshAll();}),
+            btn("Rest (skip step)",e->{stepInput.rest(pattern()); refreshAll();}),
+            btn("Erase Selected",e->{pushUndo(); stepInput.eraseSelected(pattern()); changed();}),
+            btn("Erase Row",e->{pushUndo(); stepInput.eraseRow(pattern()); changed();}),
+            btn("Erase Column",e->{pushUndo(); stepInput.eraseColumn(pattern()); changed();}),
+            btn("Fill Row",e->{pushUndo(); stepInput.fillRow(pattern(),channel().getInstrument().getDefaultMidi(),0.9f); changed();}),
+            btn("Fill Column",e->{pushUndo(); stepInput.fillColumn(pattern(),channel().getInstrument().getDefaultMidi(),0.9f); changed();})));
+        JOptionPane.showMessageDialog(frame,p,"Step Input",JOptionPane.PLAIN_MESSAGE); refreshAll();
+    }
+    void layersDialog(){
+        JPanel p=vbox(); p.add(head("Layers / Overdub"));
+        p.add(lab("Record passes over the loop. Each pass is its own layer — mute, solo, or undo a pass without touching the rest."));
+        for(BeatboxLayer l:project.getBeatboxLayers()){
+            p.add(flow(lab(l.getName()+" ("+Overdub.INSTANCE.layerNoteCount(project,l.getId())+" notes)"),
+                tog("Mute",l.getMute(),on->{l.setMute(on); autosave();}),
+                tog("Solo",l.getSolo(),on->{l.setSolo(on); autosave();}),
+                btn("Remove Layer",e->{pushUndo(); Overdub.INSTANCE.removeLayer(project,l.getId()); changed();})));
+        }
+        p.add(flow(btn("Undo Last Pass",e->{pushUndo(); String n=Overdub.INSTANCE.undoLastPass(project); changed(); status(n==null?"No pass to undo.":"Undid pass: "+n);}),
+            btn("Undo Last Beatbox",e->{pushUndo(); String n=Overdub.INSTANCE.undoLastPass(project); changed(); status(n==null?"Nothing to undo.":"Undid: "+n);})));
+        JOptionPane.showMessageDialog(frame,scroll(p),"Layers / Overdub",JOptionPane.PLAIN_MESSAGE); refreshAll();
+    }
+    void chordDialog(){
+        String[] chords=StudioTools.INSTANCE.getCHORDS().keySet().toArray(new String[0]);
+        String pick=(String)JOptionPane.showInputDialog(frame,"Chord to stamp at step 1 of "+channel().displayName(),"Chord Stamp",JOptionPane.PLAIN_MESSAGE,null,chords,chords[0]);
+        if(pick==null) return; pushUndo();
+        int n=StudioTools.INSTANCE.chordStamp(pattern(),selRow,0,60,StudioTools.INSTANCE.getCHORDS().get(pick),0.85f);
+        changed(); status("Stamped "+pick+" ("+n+" notes).");
+    }
+    void arpDialog(){
+        String[] modes={"Up","Down","Up-Down","Random"};
+        String pick=(String)JOptionPane.showInputDialog(frame,"Arp pattern over one bar of "+channel().displayName(),"Arpeggiator",JOptionPane.PLAIN_MESSAGE,null,modes,modes[0]);
+        if(pick==null) return; pushUndo();
+        int n=StudioTools.INSTANCE.arpeggiate(pattern(),selRow,List.of(60,63,67,72),pick.toLowerCase(),1.0,16);
+        changed(); status("Arp written ("+n+" notes).");
+    }
+    void fillDialog(){
+        JPanel p=flow(btn("Add Fill (end of pattern)",e->{pushUndo(); int n=StudioTools.INSTANCE.addFill(pattern(),selRow,2); changed(); status("Fill added ("+n+" hits).");}),
+            btn("Make Roll (last step)",e->{pushUndo(); int n=StudioTools.INSTANCE.makeRoll(pattern(),selRow,pattern().getLengthSteps()-1,4); changed(); status("Roll added ("+n+" hits).");}));
+        JOptionPane.showMessageDialog(frame,p,"Fill / Roll",JOptionPane.PLAIN_MESSAGE);
+    }
+    void velocityDialog(){
+        JPanel p=vbox(); double[] from={0.4},to={1.0};
+        p.add(sliderRow("Start volume",0,1,0.4,v->from[0]=v)); p.add(sliderRow("End volume",0,1,1.0,v->to[0]=v));
+        p.add(btn("Paint Velocity Across Row",e->{pushUndo(); int n=StudioTools.INSTANCE.velocityPaint(pattern(),selRow,0,pattern().getLengthSteps()-1,(float)from[0],(float)to[0]); changed(); status("Velocity painted on "+n+" notes.");}));
+        JOptionPane.showMessageDialog(frame,p,"Velocity Paint",JOptionPane.PLAIN_MESSAGE);
+    }
+    void addRowDialog(){ instrumentPicker(-1,true); }
+    void instrumentPicker(int row,boolean add){
+        JPanel p=vbox(); p.add(head(add?"Add a channel — tap a sound to add it":"Choose the sound for "+channel().displayName()+" (notes stay the same)"));
+        JTextField search=new JTextField(28); p.add(flow(lab("Search sounds:"),search));
+        JPanel list=vbox(); JScrollPane sp=scroll(list); sp.setPreferredSize(new Dimension(760,520)); p.add(sp);
+        Runnable fill=()->{ list.removeAll(); String q=search.getText().toLowerCase();
+            for(InstrumentCategory cat:InstrumentCategory.values()){
+                boolean any=false; for(InstrumentId id:InstrumentId.values()) if(id.getCategory()==cat && id.getDisplayName().toLowerCase().contains(q)) any=true;
+                if(!any) continue; list.add(head(cat.getDisplayName()));
+                JPanel grid=new JPanel(new GridLayout(0,3,6,6)); grid.setBackground(bg);
+                for(InstrumentId id:InstrumentId.values()) if(id.getCategory()==cat && id.getDisplayName().toLowerCase().contains(q)){
+                    grid.add(btn(id.getDisplayName(),e->{ pushUndo();
+                        if(add){ if(pattern().getChannels().size()>=24){status("24 rows max.");return;}
+                            Channel nc=Channel.Companion.defaultFor(id); for(Pattern pp:project.getPatterns()) pp.getChannels().add(nc.copy());
+                            selRow=pattern().getChannels().size()-1; }
+                        else { for(Pattern pp:project.getPatterns()) if(row<pp.getChannels().size()) pp.getChannels().get(row).setInstrument(id); selRow=row; }
+                        session.liveNoteOn(id,id.getDefaultMidi(),0.9f,selRow); startAudio(); changed();
+                        status(id.getDisplayName()+" chosen. Notes did not change."); }));
+                }
+                list.add(grid);
+            }
+            list.revalidate(); list.repaint(); };
+        search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){
+            public void insertUpdate(javax.swing.event.DocumentEvent e){fill.run();}
+            public void removeUpdate(javax.swing.event.DocumentEvent e){fill.run();}
+            public void changedUpdate(javax.swing.event.DocumentEvent e){fill.run();}});
+        fill.run();
+        JOptionPane.showMessageDialog(frame,p,add?"Add Row":"Sound",JOptionPane.PLAIN_MESSAGE);
+    }
+    // ---------- Keys / Piano Roll / Playlist ----------
+    JPanel keysPanel(int height){
+        JPanel keys=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintKeys(g,getWidth(),getHeight());} };
+        keys.setPreferredSize(new Dimension(1380,height)); keys.setBackground(Color.BLACK);
+        keys.addMouseListener(new MouseAdapter(){
+            public void mousePressed(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight()); if(m>=0) noteOn(m,0.55f+0.45f*e.getY()/Math.max(1,keys.getHeight())); }
+            public void mouseReleased(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight()); if(m>=0) noteOff(m); }
+        });
+        return keys;
+    }
+    int baseMidi(){ return 12*(octave+1); }
+    int keyAt(int x,int y,int w,int h){
+        int kw=Math.max(20,w/visibleWhites);
+        if(y<h*0.55){ for(int i=0;i<BLACK.length();i++){ if(BLACK_OFF[i]<0||i>=visibleWhites)continue;
+            int bx=(i+1)*kw-kw/3; if(x>=bx&&x<bx+kw*2/3) return baseMidi()+BLACK_OFF[i]; } }
+        int wi=Math.min(visibleWhites-1,Math.max(0,x/kw));
+        int[] offs={0,2,4,5,7,9,11}; return baseMidi()+offs[wi%7]+12*(wi/7);
+    }
+    void paintKeys(Graphics g,int w,int h){
+        int kw=Math.max(20,w/visibleWhites); int[] offs={0,2,4,5,7,9,11};
+        for(int i=0;i<visibleWhites;i++){ g.setColor(Color.WHITE); g.fillRect(i*kw,0,kw-2,h);
+            g.setColor(Color.BLACK); g.drawRect(i*kw,0,kw-2,h-1);
+            if(showLabels){ g.setFont(new Font("SansSerif",Font.BOLD,17));
+                if(i<WHITE.length()) g.drawString(String.valueOf(Character.toUpperCase(WHITE.charAt(i))),i*kw+kw/2-6,h-16);
+                g.setFont(new Font("SansSerif",Font.PLAIN,12)); g.drawString(noteName(baseMidi()+offs[i%7]+12*(i/7)),i*kw+5,h-40); } }
+        for(int i=0;i<BLACK.length()&&i<visibleWhites;i++){ if(BLACK_OFF[i]<0)continue; int bx=(i+1)*kw-kw/3;
+            g.setColor(Color.BLACK); g.fillRect(bx,0,kw*2/3,(int)(h*0.55)); g.setColor(Color.WHITE);
+            if(showLabels){ g.setFont(new Font("SansSerif",Font.BOLD,15));
+                g.drawString(String.valueOf(Character.toUpperCase(BLACK.charAt(i))),bx+kw/3-5,(int)(h*0.55)-12); } }
+    }
+    String noteName(int m){ String[] n={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"}; return n[Math.floorMod(m,12)]+(m/12-1); }
+    JPanel keysTab(){
+        JPanel root=vbox(); root.add(head("Keys — playing "+channel().displayName()));
+        root.add(recordKeysBar());
+        root.add(flow(btn("Octave − (Z)",e->{octave=Math.max(1,octave-1); refreshAll();}),
+            lab("Octave "+octave), btn("Octave + (X)",e->{octave=Math.min(7,octave+1); refreshAll();}),
+            lab("Key size:"), combo(new String[]{"Widest keys (7 white)","Wide keys (11 white)","More keys (15 white)","Most keys (22 white)"},
+                visibleWhites==7?0:visibleWhites==11?1:visibleWhites==15?2:3,i->{visibleWhites=new int[]{7,11,15,22}[i]; refreshAll();}),
+            lab("Key height:"), combo(new String[]{"Short","Medium","Tall","Full"},keyHeight==130?0:keyHeight==190?1:keyHeight==260?2:3,
+                i->{keyHeight=new int[]{130,190,260,360}[i]; refreshAll();}),
+            tog("Sustain",sustainOn,on->{sustainOn=on; if(!on){for(int m:sustained)session.liveNoteOff(channel().getInstrument(),m); sustained.clear();}}),
+            tog("Scale lock",scaleLock,on->scaleLock=on),
+            lab("Root:"), combo(new String[]{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},rootPc,i->rootPc=i),
+            lab("Scale:"), combo(new String[]{"Minor","Major","Harmonic Minor","Dorian","Phrygian","Pentatonic Minor"},0,i->scaleName=new String[]{"Minor","Major","Harmonic Minor","Dorian","Phrygian","Pentatonic Minor"}[i]),
+            tog("Key labels",showLabels,on->{showLabels=on; refreshAll();})));
+        root.add(flow(lab("Row the keys play:")));
+        JPanel rowBtns=flow(); for(int i=0;i<pattern().getChannels().size();i++){ final int idx=i;
+            rowBtns.add(btn((i==selRow?"▶ ":"")+(i+1)+". "+pattern().getChannels().get(i).displayName(),e->{selRow=idx; refreshAll();})); }
+        root.add(rowBtns);
+        root.add(keysPanel(keyHeight));
+        root.add(lab("Computer keyboard: A S D F G H J K L ; ' are the white keys, Q W E R T Y U I O P are the black keys, Z/X shift octave. Labels are on the keys. Touch higher on a key = softer, lower = louder."));
+        root.add(flow(btn("🎹 Make Music Over Vocal",e->makeMusicOverVocal()),
+            btn("Step Input — keys fill blocks",e->stepInputDialog()),
+            btn("Performance Pads",e->performancePads())));
+        return root;
+    }
+    void makeMusicOverVocal(){
+        JPanel p=flow(btn("Play Vocal + Keys (record keys over it)",e->{playPattern(true); tabs.setSelectedIndex(1); startSimpleRecord();}),
+            btn("Play Vocal + Grid (build beat under it)",e->{playPattern(true); tabs.setSelectedIndex(0);}));
+        JOptionPane.showMessageDialog(frame,p,"Make Music Over Vocal",JOptionPane.PLAIN_MESSAGE);
+    }
+    void performancePads(){
+        JPanel p=new JPanel(new GridLayout(0,4,8,8)); p.setBackground(bg);
+        for(int i=0;i<pattern().getChannels().size();i++){ Channel c=pattern().getChannels().get(i); final int idx=i;
+            JButton b=btn(c.displayName(),e->{selRow=idx; noteOn(c.getInstrument().getDefaultMidi(),0.95f);});
+            b.setPreferredSize(new Dimension(180,90)); p.add(b); }
+        JOptionPane.showMessageDialog(frame,scroll(p),"Performance Pads — tap to play",JOptionPane.PLAIN_MESSAGE);
+    }
+    JPanel pianoTab(){
+        JPanel root=vbox(); root.add(head("Piano Roll — "+channel().displayName()));
+        root.add(flow(lab("Note length:"),combo(new String[]{"1 step","2 steps","4 steps","8 steps","16 steps"},pianoLen==1?0:pianoLen==2?1:pianoLen==4?2:pianoLen==8?3:4,
+                i->pianoLen=new int[]{1,2,4,8,16}[i]),
+            btn("Higher Notes ▲",e->{pianoTop=Math.min(108,pianoTop+12); refreshAll();}),
+            btn("Lower Notes ▼",e->{pianoTop=Math.max(36,pianoTop-12); refreshAll();}),
+            btn("▶ Hear This Row",e->{session.setSoloChannelIndex(selRow); playPattern(false);}),
+            btn("Hear Everything",e->{session.setSoloChannelIndex(null); playPattern(true);}),
+            btn("Clear Row",e->{if(confirm("Clear this row?")){pushUndo(); channel().getNotes().clear(); changed();}})));
+        JPanel roll=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintRoll(g);} };
+        roll.setBackground(new Color(22,16,32)); roll.setPreferredSize(new Dimension(1380,640));
+        roll.addMouseListener(new MouseAdapter(){ public void mouseClicked(MouseEvent e){ rollClick(e); }});
+        root.add(scroll(roll));
+        root.add(lab("Click to add a note, click a note to remove it. Right-click a note to adjust just that note. Notes from every row show faint; the chosen row is bright."));
+        return root;
+    }
+    void paintRoll(Graphics g){
+        int steps=pattern().getLengthSteps(), cw=Math.max(16,1320/steps), rh=26, rows=25;
+        for(int r=0;r<rows;r++){ int midi=pianoTop-r; boolean black=new boolean[]{false,true,false,true,false,false,true,false,true,false,true,false}[Math.floorMod(midi,12)];
+            g.setColor(black?new Color(28,20,40):new Color(36,26,52)); g.fillRect(60,r*rh,steps*cw,rh-1);
+            g.setColor(fg); g.setFont(new Font("SansSerif",Font.PLAIN,12)); g.drawString(noteName(midi),8,r*rh+17); }
+        for(int ci=0;ci<pattern().getChannels().size();ci++){ Channel c=pattern().getChannels().get(ci);
+            for(NoteEvent n:c.getNotes()){ int r=pianoTop-n.getMidi(); if(r<0||r>=rows)continue;
+                g.setColor(ci==selRow?accent:new Color(120,100,150));
+                g.fillRoundRect(60+(int)(n.getStartStep()*cw)+1,r*rh+3,Math.max(8,(int)(n.getLengthSteps()*cw)-2),rh-6,5,5); } }
+        if(playing){ int s=(int)Math.floor(session.getPlayheadStep())%steps; g.setColor(new Color(120,255,180)); g.fillRect(60+s*cw,0,2,rows*rh); }
+    }
+    void rollClick(MouseEvent e){
+        int steps=pattern().getLengthSteps(), cw=Math.max(16,1320/steps), rh=26;
+        int s=(e.getX()-60)/cw, r=e.getY()/rh; if(s<0||s>=steps||r<0||r>=25) return;
+        int midi=pianoTop-r; Channel c=channel(); NoteEvent found=null;
+        for(NoteEvent n:c.getNotes()) if(n.getMidi()==midi && s>=n.getStartStep() && s<n.getStartStep()+n.getLengthSteps()) found=n;
+        if(SwingUtilities.isRightMouseButton(e)){ if(found!=null) blockAdjustDialog(selRow,found); return; }
+        pushUndo(); if(found!=null) c.getNotes().remove(found);
+        else { c.getNotes().add(new NoteEvent(s,pianoLen,midi,0.9f,-1.0,0,0.0,0f,-1f,1.0,0f,null));
+            session.liveNoteOn(c.getInstrument(),midi,0.9f,selRow); startAudio(); }
+        changed();
+    }
+    JPanel playlistTab(){
+        JPanel root=vbox(); root.add(head("Playlist — arrange patterns into the song"));
+        root.add(flow(btn("▶ Play Song",e->playSong()), btn("■ Stop",e->stopAll()),
+            lab("Time signature:"), combo(new String[]{"4/4","3/4","6/8"},project.getStepsPerBar()==16?0:project.getStepsPerBar()==12?1:2,
+                i->{pushUndo(); project.setStepsPerBar(new int[]{16,12,12}[i]); changed();}),
+            btn("Sections",e->sectionsDialog()),
+            btn("+ Pattern",e->{pushUndo(); project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),32,Channel.Companion.defaultChannels())); changed();})));
+        int bars=Math.max(16,project.songLengthBars()+4);
+        JPanel grid=new JPanel(new GridLayout(0,bars+1,3,3)); grid.setBackground(bg);
+        grid.add(lab("Pattern \\ Bar")); for(int b=0;b<bars;b++) grid.add(lab(String.valueOf(b+1)));
+        for(int pi=0;pi<project.getPatterns().size();pi++){ final int pidx=pi; Pattern pat=project.getPatterns().get(pi);
+            grid.add(btn(pat.getName(),e->{selPattern=pidx; session.setPatternIndex(pidx); tabs.setSelectedIndex(0);}));
+            for(int b=0;b<bars;b++){ final int bar=b; boolean on=false;
+                for(Block bl:project.getBlocks()) if(bl.getPatternIndex()==pi&&bl.getStartBar()==b) on=true;
+                JButton cell=btn(on?"█":"·",e->{pushUndo(); Block found=null;
+                    for(Block bl:project.getBlocks()) if(bl.getPatternIndex()==pidx&&bl.getStartBar()==bar) found=bl;
+                    if(found!=null) project.getBlocks().remove(found); else project.getBlocks().add(new Block(pidx,bar));
+                    changed();});
+                if(on) cell.setBackground(accent); grid.add(cell); } }
+        root.add(scroll(grid));
+        root.add(head("Vocal tracks and loaded clips in the song"));
+        TrackMix.INSTANCE.ensureTracks(project);
+        for(VocalTrack t:project.getVocalTracks())
+            root.add(flow(lab(t.getName()+" — "+TrackMix.INSTANCE.takesOn(project,t.getId()).size()+" takes"),
+                btn("▶ Play With Grid",e->{session.setPatternVocalTrackId(t.getId()); playPattern(true);}),
+                btn("Open Vocals",e->tabs.setSelectedIndex(6))));
+        for(int i=0;i<project.getAudioClips().size();i++){ AudioClip c=project.getAudioClips().get(i); final int idx=i;
+            root.add(flow(lab(c.getDisplayName()+" — bar "+(c.getStartBar()+1)),
+                btn("Edit Clip",e->{selAudioClip=idx; clipEditorDialog(c);}),
+                btn("Remove Clip",e->{pushUndo(); project.getAudioClips().remove(idx); changed();}))); }
+        root.add(flow(btn("Load Audio Clip…",e->importAny("clip")), btn("Load Vocal Audio…",e->importAny("vocal")),
+            btn("Chop Audio Into Steps…",e->importAny("chop"))));
+        return root;
+    }
+    void sectionsDialog(){
+        JPanel p=vbox(); p.add(head("Sections + time signature"));
+        String[] names={"Intro","Verse","Pre-Chorus","Drop","Breakdown","Bridge","Outro"};
+        for(SectionLabel s:project.getSections())
+            p.add(flow(lab("Bar "+(s.getBar()+1)+": "+s.getName()),btn("Remove",e->{pushUndo(); project.getSections().remove(s); changed();})));
+        p.add(flow(combo(names,0,i->{}),btn("Add Section At Bar 1",e->{pushUndo(); project.getSections().add(new SectionLabel(0,names[0])); changed();})));
+        p.add(lab("Pick a name above, add it, then remove/re-add to move it. Sections label the song for arranging."));
+        JOptionPane.showMessageDialog(frame,p,"Sections",JOptionPane.PLAIN_MESSAGE); refreshAll();
+    }
+    void clipEditorDialog(AudioClip c){
+        JPanel p=vbox(); p.add(head("Clip — "+c.getDisplayName()));
+        p.add(sliderRow("Start bar",0,63,c.getStartBar(),v->c.setStartBar((int)Math.round(v))));
+        p.add(sliderRow("Trim start (sec)",0,30,c.getTrimStartSec(),v->c.setTrimStartSec(v)));
+        p.add(sliderRow("Trim end (sec, -1 = end)",-1,60,c.getTrimEndSec(),v->c.setTrimEndSec(v)));
+        p.add(sliderRow("Loop count",1,16,c.getLoopCount(),v->c.setLoopCount((int)Math.round(v))));
+        p.add(sliderRow("Volume",0,1.5,c.getVolume(),v->c.setVolume((float)v)));
+        p.add(sliderRow("Pan",-1,1,c.getPan(),v->c.setPan((float)v)));
+        p.add(sliderRow("Pitch (semitones)",-12,12,c.getPitchSemitones(),v->c.setPitchSemitones(v)));
+        p.add(sliderRow("Speed ×",0.5,2,c.getSpeed(),v->c.setSpeed(v)));
+        p.add(sliderRow("Stretch ×",0.5,2,c.getStretch(),v->c.setStretch(v)));
+        p.add(sliderRow("Fade in (sec)",0,5,c.getFadeInSec(),v->c.setFadeInSec(v)));
+        p.add(sliderRow("Fade out (sec)",0,5,c.getFadeOutSec(),v->c.setFadeOutSec(v)));
+        p.add(sliderRow("Delay send",0,1,c.getDelaySend(),v->c.setDelaySend((float)v)));
+        p.add(sliderRow("Reverb send",0,1,c.getReverbSend(),v->c.setReverbSend((float)v)));
+        p.add(sliderRow("Chorus send",0,1,c.getChorusSend(),v->c.setChorusSend((float)v)));
+        p.add(flow(tog("Reverse clip",c.getReversed(),on->c.setReversed(on)),
+            tog("Use vocal preset on clip",c.getUseVocalPreset(),on->c.setUseVocalPreset(on)),
+            combo(Arrays.stream(VocalPreset.values()).map(VocalPreset::getDisplayName).toArray(String[]::new),c.getPreset().ordinal(),
+                i->{c.setPreset(VocalPreset.values()[i]); c.setParams(VocalChain.INSTANCE.paramsFor(c.getPreset()));})));
+        JOptionPane.showMessageDialog(frame,scroll(p),"Edit Clip",JOptionPane.PLAIN_MESSAGE); session.invalidateProcessed(); changed();
+    }
+    // ---------- Instruments / Effects ----------
+    JPanel shapePanel(Channel c){
+        JPanel p=vbox(); SoundShape sh=c.getShape();
+        p.add(lab("Main sound = how every new block on this row starts. Blocks with their own tweak (★) keep their tweak on top."));
+        p.add(head("One-tap shaping"));
+        JPanel macros=new JPanel(new GridLayout(0,3,6,6)); macros.setBackground(bg);
+        for(DarkTools.Macro m:DarkTools.INSTANCE.getMACROS())
+            macros.add(btn("✦ "+m.getName(),e->{pushUndo(); m.getApply().invoke(c); changed(); status(m.getName()+" shaping applied — "+m.getBlurb());}));
+        p.add(macros);
+        p.add(sliderRow("Volume",0,1.5,c.getVolume(),v->c.setVolume((float)v)));
+        p.add(sliderRow("Pan",-1,1,c.getPan(),v->c.setPan((float)v)));
+        p.add(sliderRow("Distortion",0,1,sh.getDistortion(),v->sh.setDistortion((float)v)));
+        p.add(flow(lab("Distortion kind:"),combo(Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            sh.getDistortionType().ordinal(),i->sh.setDistortionType(DistortionType.values()[i]))));
+        p.add(sliderRow("Pitch (semitones)",-24,24,sh.getPitchSemitones(),v->sh.setPitchSemitones(v)));
+        p.add(sliderRow("Fine pitch (cents)",-100,100,sh.getFineCents(),v->sh.setFineCents(v)));
+        p.add(flow(lab("Octave shift:"),combo(new String[]{"-2 octaves","-1 octave","Normal","+1 octave","+2 octaves"},sh.getOctave()+2,i->sh.setOctave(i-2))));
+        p.add(sliderRow("Tone (dark–bright)",-1,1,sh.getTone(),v->sh.setTone((float)v)));
+        p.add(sliderRow("Filter cutoff",0,1,c.getCutoff(),v->c.setCutoff((float)v)));
+        p.add(sliderRow("Resonance",0,1,sh.getResonance(),v->sh.setResonance((float)v)));
+        p.add(sliderRow("Drive",0,1,c.getDrive(),v->c.setDrive((float)v)));
+        p.add(sliderRow("Attack ×",0.1,6,sh.getAttackScale(),v->sh.setAttackScale((float)v)));
+        p.add(sliderRow("Length ×",0.08,5,sh.getLengthScale(),v->sh.setLengthScale((float)v)));
+        p.add(sliderRow("Warmth",0,1,sh.getWarmth(),v->sh.setWarmth((float)v)));
+        p.add(sliderRow("Glide (portamento)",0,1,sh.getGlide(),v->sh.setGlide((float)v)));
+        p.add(sliderRow("Detune width",0,2.5,sh.getDetuneWidth(),v->sh.setDetuneWidth((float)v)));
+        p.add(sliderRow("Sidechain pump",0,1,sh.getSidechain(),v->sh.setSidechain((float)v)));
+        p.add(sliderRow("Sustain (-1 = instrument's own)",-1,1,sh.getSustain(),v->sh.setSustain((float)v)));
+        p.add(sliderRow("LFO wobble",0,1,sh.getLfoAmount(),v->sh.setLfoAmount((float)v)));
+        p.add(sliderRow("LFO speed",0,1,sh.getLfoRate(),v->sh.setLfoRate((float)v)));
+        p.add(sliderRow("Trance gate",0,1,sh.getGateAmount(),v->sh.setGateAmount((float)v)));
+        p.add(sliderRow("Stutter",0,1,sh.getStutterAmount(),v->sh.setStutterAmount((float)v)));
+        p.add(sliderRow("Delay echo send",0,1,c.getDelaySend(),v->c.setDelaySend((float)v)));
+        p.add(sliderRow("Reverb send",0,1,c.getReverbSend(),v->c.setReverbSend((float)v)));
+        p.add(sliderRow("Chorus send",0,1,c.getChorusSend(),v->c.setChorusSend((float)v)));
+        return p;
+    }
+    JPanel instrumentsTab(){
+        JPanel root=vbox(); Channel c=channel();
+        root.add(head("Instruments — 109 sounds, row: "+c.displayName()));
+        root.add(flow(btn("Sound ▾ (all 109)",e->instrumentPicker(selRow,false)),
+            btn("+ Add Row",e->addRowDialog()),
+            btn("▶ Hear This Sound",e->{session.liveNoteOn(c.getInstrument(),c.getInstrument().getDefaultMidi(),0.9f,selRow); startAudio();}),
+            btn("Load My Own Sample For This Row…",e->importAny("sample"))));
+        JPanel cats=new JPanel(new GridLayout(0,3,6,6)); cats.setBackground(bg);
+        for(InstrumentCategory cat:InstrumentCategory.values()){
+            long n=Arrays.stream(InstrumentId.values()).filter(i->i.getCategory()==cat).count();
+            cats.add(btn(cat.getDisplayName()+" ("+n+")",e->instrumentPicker(selRow,false)));
+        }
+        root.add(cats);
+        root.add(head("Shape Sound — "+c.displayName()));
+        root.add(shapePanel(c));
+        root.add(head("Sound presets"));
+        JPanel presets=flow();
+        for(UserSoundPreset preset:SoundPresets.INSTANCE.forInstrument(c.getInstrument()))
+            presets.add(btn(preset.getName(),e->{pushUndo(); preset.applyTo(c); changed(); status(preset.getName()+" on "+c.displayName()+".");}));
+        root.add(presets);
+        root.add(head("My Sounds"));
+        JPanel mine=flow();
+        for(UserSoundPreset preset:project.getUserSoundPresets())
+            mine.add(btn(preset.getName()+" — "+preset.getInstrument().getDisplayName(),e->{pushUndo(); preset.applyTo(c); changed();}));
+        if(project.getUserSoundPresets().isEmpty()) mine.add(lab("No saved sounds yet. Shape a sound you love, then Save This Sound."));
+        root.add(mine);
+        root.add(flow(btn("Save This Sound (My Sounds)",e->{String n=ask("Name this sound:",c.displayName()+" sound"); if(n!=null){pushUndo();
+                project.getUserSoundPresets().add(UserSoundPreset.Companion.fromChannel(n,c)); changed(); status(n+" saved in My Sounds.");}}),
+            btn("Copy This Sound",e->{shapeClipboard=UserSoundPreset.Companion.fromChannel("copied",c); status("Sound copied.");}),
+            btn("Paste Sound",e->{if(shapeClipboard!=null){pushUndo(); shapeClipboard.applyTo(c); changed();}}),
+            btn("Reset Sound",e->{pushUndo(); c.setShape(new SoundShape()); changed();}),
+            btn("Apply Main Sound To All Blocks (clear ★)",e->{if(confirm("Clear every block tweak on this row so all blocks follow the main sound?")){
+                pushUndo(); for(NoteEvent n:c.getNotes()) n.clearBlockAdjustments(); changed();}})));
+        return root;
+    }
+    JPanel effectsTab(){
+        JPanel root=vbox(); Channel c=channel();
+        root.add(head("Effects — "+c.displayName()));
+        root.add(sliderRow("Drive",0,1,c.getDrive(),v->c.setDrive((float)v)));
+        root.add(sliderRow("Filter cutoff",0,1,c.getCutoff(),v->c.setCutoff((float)v)));
+        root.add(sliderRow("Delay send",0,1,c.getDelaySend(),v->c.setDelaySend((float)v)));
+        root.add(sliderRow("Reverb send",0,1,c.getReverbSend(),v->c.setReverbSend((float)v)));
+        root.add(sliderRow("Chorus send",0,1,c.getChorusSend(),v->c.setChorusSend((float)v)));
+        root.add(head("EQ + compressor (this channel)"));
+        root.add(sliderRow("EQ low",-1,1,c.getEqLow(),v->c.setEqLow((float)v)));
+        root.add(sliderRow("EQ mid",-1,1,c.getEqMid(),v->c.setEqMid((float)v)));
+        root.add(sliderRow("EQ high",-1,1,c.getEqHigh(),v->c.setEqHigh((float)v)));
+        root.add(sliderRow("Compressor",0,1,c.getCompAmount(),v->c.setCompAmount((float)v)));
+        root.add(flow(lab("Bus:"),combo(new String[]{"(none)","Drums","Bass","Music","Vocals","FX"},busIndex(c.getBus()),
+            i->{c.setBus(new String[]{"","Drums","Bass","Music","Vocals","FX"}[i]); autosave();})));
+        root.add(head("Groove: swing + humanize"));
+        root.add(sliderRow("Swing",0,0.6,project.getSwing(),v->project.setSwing((float)v)));
+        root.add(sliderRow("Humanize",0,0.5,project.getHumanize(),v->project.setHumanize((float)v)));
+        root.add(btn("Apply Groove To Pattern Notes",e->{pushUndo(); int n=StudioTools.INSTANCE.applyGroove(pattern(),project.getSwing(),project.getHumanize(),42); changed(); status("Groove applied to "+n+" notes.");}));
+        root.add(head("Mastering"));
+        root.add(flow(lab("Master preset:"),combo(new String[]{"Club Loud","Streaming","Raw"},masterIndex(),i->{project.setMasterPreset(new String[]{"Club Loud","Streaming","Raw"}[i]); autosave();})));
+        root.add(sliderRow("Master volume",0,1.5,project.getMasterVolume(),v->project.setMasterVolume((float)v)));
+        root.add(flow(tog("Normalize on export",project.getExportNormalize(),on->{project.setExportNormalize(on); autosave();}),
+            tog("Fade out at song end",project.getExportFadeOut(),on->{project.setExportFadeOut(on); autosave();})));
+        root.add(head("Automation lanes (draw curves)"));
+        for(AutomationLane lane:project.getAutomation())
+            root.add(flow(lab("Row "+(lane.getChannelIndex()+1)+" "+lane.getParam()+" — "+lane.getPoints().size()+" points"),
+                btn("Add Point (step 0, 0.5)",e->{pushUndo(); lane.getPoints().add(new AutoPoint(0,0.5f)); changed();}),
+                btn("Clear Lane",e->{pushUndo(); project.getAutomation().remove(lane); changed();})));
+        root.add(flow(combo(new String[]{"volume","pan","cutoff","drive","delaySend","reverbSend","chorusSend"},0,i->{}),
+            btn("Add Automation Lane For This Row",e->{pushUndo(); project.getAutomation().add(new AutomationLane(selRow,"volume",new ArrayList<>())); changed();})));
+        root.add(head("Dark tools (one-tap, on a rendered row)"));
+        root.add(lab("Ring mod, comb resonance, formant shaping, de-esser, gate, stutter, telephone, multiband distortion and convolution rooms are built into the vocal rack and shaping macros — open Vocals for the full rack."));
+        root.add(btn("Open Vocal Rack",e->tabs.setSelectedIndex(6)));
+        return root;
+    }
+    int busIndex(String b){ String[] all={"","Drums","Bass","Music","Vocals","FX"}; for(int i=0;i<all.length;i++) if(all[i].equals(b)) return i; return 0; }
+    int masterIndex(){ String[] all={"Club Loud","Streaming","Raw"}; for(int i=0;i<all.length;i++) if(all[i].equals(project.getMasterPreset())) return i; return 1; }
+    // ---------- Vocals ----------
+    JPanel vocalsTab(){
+        JPanel root=vbox(); VocalTrack t=track();
+        root.add(head("Vocals — record, monster presets, adjust while listening"));
+        JPanel rec=section("Record");
+        rec.add(flow(btn("● Record Vocals Alone (NO music)",e->startMic("vocalAlone")),
+            btn("● Record Over Music",e->startMic("vocalOver")),
+            btn("● Record Whole Mix (bounce)",e->startWholeMix()),
+            micRecording?btn("■ Stop — Keep This Take",e->stopMic()):lab(""),
+            capturingMix?btn("■ Stop — Save Whole Mix",e->stopWholeMix()):lab("")));
+        rec.add(flow(tog("Alone count-in clicks",vocalAloneCountIn,on->vocalAloneCountIn=on),
+            tog("Alone metronome clicks",vocalAloneMetronome,on->vocalAloneMetronome=on),
+            tog("Over-music count-in",vocalOverCountIn,on->vocalOverCountIn=on),
+            lab("Record onto:"),combo(trackNames(),selTrack,i->{selTrack=i; refreshAll();}),
+            btn("＋ Add Vocal Track",e->{pushUndo(); TrackMix.INSTANCE.addTrack(project,null); selTrack=project.getVocalTracks().size()-1; changed();})));
+        root.add(rec);
+        JPanel play=section("Play");
+        play.add(flow(btn("▶ Play Both",e->playBoth()),btn("▶ Just Vocals",e->playJustVocals()),btn("▶ Just Music",e->playJustMusic()),
+            btn("▶ Play Vocals (with grid music)",e->playPattern(true)),
+            btn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped. Music keeps playing; pattern unchanged.");}),
+            btn("■ Stop Vocals + Grid Music",e->stopAll()),
+            btn("🎹 Make Music Over Vocal",e->makeMusicOverVocal())));
+        root.add(play);
+        JPanel tracks=section("Vocal tracks — stack them, each with its own volume");
+        for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack vt=project.getVocalTracks().get(i); final int idx=i;
+            JPanel row=flow(btn((i==selTrack?"▶ ":"")+(i+1)+". "+vt.getName(),e->{selTrack=idx; refreshAll();}),
+                btn("▶ Play Track "+(i+1),e->{session.setPatternVocalTrackId(vt.getId()); playPattern(true);}),
+                tog("Mute",vt.getMute(),on->{vt.setMute(on); autosave();}),
+                tog("Solo",vt.getSolo(),on->{vt.setSolo(on); autosave();}),
+                btn("✏ Rename",e->{String n=ask("Rename vocal track:",vt.getName()); if(n!=null){pushUndo(); vt.setName(n); changed();}}),
+                btn("Delete Track",e->{if(confirm("Delete "+vt.getName()+" and its takes?")){pushUndo(); TrackMix.INSTANCE.deleteTrack(project,vt.getId()); selTrack=0; changed();}}));
+            tracks.add(row);
+            tracks.add(sliderRow(vt.getName()+" volume",0,1.5,vt.getVolume(),v->vt.setVolume((float)v)));
+            tracks.add(sliderRow(vt.getName()+" pan",-1,1,vt.getPan(),v->vt.setPan((float)v)));
+            tracks.add(sliderRow(vt.getName()+" timing offset ms",-2000,2000,vt.getOffsetMs(),v->vt.setOffsetMs(v)));
+            tracks.add(sliderRow(vt.getName()+" speed ×",0.5,2,vt.getSpeed(),v->vt.setSpeed(v)));
+        }
+        tracks.add(flow(btn("Sync — Align All Tracks",e->{pushUndo(); int n=TrackMix.INSTANCE.alignAll(project); changed(); status("Aligned "+n+" tracks.");}),
+            btn("Layer All Takes On Chosen Track",e->{pushUndo(); int n=TrackMix.INSTANCE.layerAllTakes(project,t.getId()); changed(); status(n+" takes layered.");})));
+        root.add(tracks);
+        JPanel preset=section("Vocal preset — "+t.getName()+" (36 presets)");
+        JPanel grid=new JPanel(new GridLayout(0,4,6,6)); grid.setBackground(bg);
+        for(VocalPreset vp:VocalPreset.values())
+            grid.add(btn((vp==t.getPreset()?"▶ ":"")+vp.getDisplayName(),e->{pushUndo(); t.setPreset(vp); t.setParams(VocalChain.INSTANCE.paramsFor(vp));
+                for(VocalClip clip:TrackMix.INSTANCE.takesOn(project,t.getId())){clip.setPreset(vp); clip.setParams(t.getParams().copy());}
+                changed(); previewVocal(); status(vp.getDisplayName()+" on "+t.getName()+". Adjust Pitch + Tone below while it plays.");}));
+        preset.add(grid);
+        VocalParams pp=t.getParams();
+        preset.add(sliderRow("Pitch (semitones)",-12,12,pp.getPitchShift(),v->{pp.setPitchShift(v); syncClipParams(t);}));
+        preset.add(sliderRow("Tone (dark–bright)",-1,1,pp.getToneEq(),v->{pp.setToneEq((float)v); syncClipParams(t);}));
+        preset.add(flow(lab("Macros:")));
+        JPanel macros=flow();
+        String[][] macroDefs={{"Cluster","cluster"},{"Monster","monster"},{"Grit","grit"},{"Metal","metal"},{"Space","space"},{"Words","words"}};
+        for(String[] md:macroDefs) macros.add(btn(md[0],e->{pushUndo(); applyMacro(pp,md[1]); syncClipParams(t); changed(); previewVocal();}));
+        preset.add(macros);
+        preset.add(flow(btn("▶ Play Vocal With Effect (adjust while listening)",e->previewVocal()),
+            btn("■ Stop Vocals",e->session.stopVocalPlaybacks()),
+            btn("Save Vocals This Way",e->saveVocalsThisWay()),
+            btn("Save My Vocal Preset",e->{String n=ask("Name this vocal preset:",t.getPreset().getDisplayName()+" mine");
+                if(n!=null){pushUndo(); project.getUserVocalPresets().add(new UserVocalPreset(n,t.getPreset(),pp.copy())); changed();}}),
+            btn("Voice safety",e->voiceSafety())));
+        for(UserVocalPreset uv:project.getUserVocalPresets())
+            preset.add(flow(btn(uv.getName(),e->{pushUndo(); t.setPreset(uv.getBasePreset()); t.setParams(uv.getParams().copy()); syncClipParams(t); changed(); previewVocal();})));
+        root.add(preset);
+        root.add(vocalRackPanel(t));
+        root.add(myVocalsPanel());
+        JPanel misc=section("More vocal tools");
+        misc.add(sliderRow("Latency calibration ms",-500,500,project.getVocalLatencyMs(),v->project.setVocalLatencyMs(v)));
+        misc.add(flow(btn("Load Vocal Audio…",e->importAny("vocal")),
+            btn("Export Mix WAV",e->exportWav()),btn("Export Stems ZIP",e->exportStems())));
+        root.add(misc);
+        return root;
+    }
+    String[] trackNames(){ return project.getVocalTracks().stream().map(VocalTrack::getName).toArray(String[]::new); }
+    void syncClipParams(VocalTrack t){ for(VocalClip c:TrackMix.INSTANCE.takesOn(project,t.getId())){c.setPreset(t.getPreset()); c.setParams(t.getParams().copy());} autosave(); }
+    void applyMacro(VocalParams p,String which){
+        switch(which){ case "cluster"->p.setCluster(Math.min(1,p.getCluster()+0.25f));
+            case "monster"->{p.setMonster(Math.min(1,p.getMonster()+0.3f)); p.setPitchShift(Math.max(-12,p.getPitchShift()-2));}
+            case "grit"->p.setGrit(Math.min(1,p.getGrit()+0.3f));
+            case "metal"->p.setMetal(Math.min(1,p.getMetal()+0.3f));
+            case "space"->p.setSpace(Math.min(1,p.getSpace()+0.3f));
+            case "words"->p.setWords(Math.min(1,p.getWords()+0.3f)); }
+    }
+    JPanel vocalRackPanel(VocalTrack t){
+        JPanel p=section("Vocal rack — every adjustment, live while listening"); VocalParams q=t.getParams();
+        p.add(sliderRow("Cluster (pitch-cluster voices)",0,1,q.getCluster(),v->{q.setCluster((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Monster (octave-down layer)",0,1,q.getMonster(),v->{q.setMonster((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Grit (saturation)",0,1,q.getGrit(),v->{q.setGrit((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Metal (ring mod + crush)",0,1,q.getMetal(),v->{q.setMetal((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Space (echo + reverb)",0,1,q.getSpace(),v->{q.setSpace((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Words (clean blend)",0,1,q.getWords(),v->{q.setWords((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Formant shift",-12,12,q.getFormantShift(),v->{q.setFormantShift(v); syncClipParams(t);}));
+        p.add(sliderRow("Distortion amount",0,1,q.getDistortionAmount(),v->{q.setDistortionAmount((float)v); syncClipParams(t);}));
+        p.add(flow(lab("Distortion kind:"),combo(Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            q.getDistortionType().ordinal(),i->{q.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
+        p.add(sliderRow("Pitch Correction strength",0,1,q.getCorrectionStrength(),v->{q.setCorrectionStrength((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Pitch Correction speed",0,1,q.getCorrectionSpeed(),v->{q.setCorrectionSpeed((float)v); syncClipParams(t);}));
+        p.add(flow(lab("Correction key:"),combo(new String[]{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},q.getCorrectionKey(),i->{q.setCorrectionKey(i); syncClipParams(t);}),
+            tog("Minor",q.getCorrectionMinor(),on->{q.setCorrectionMinor(on); syncClipParams(t);})));
+        p.add(sliderRow("Harmonizer",0,1,q.getHarmonizer(),v->{q.setHarmonizer((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Flanger",0,1,q.getFlanger(),v->{q.setFlanger((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Phaser",0,1,q.getPhaser(),v->{q.setPhaser((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Noise gate",0,1,q.getGateAmount(),v->{q.setGateAmount((float)v); syncClipParams(t);}));
+        p.add(sliderRow("De-esser",0,1,q.getDeEss(),v->{q.setDeEss((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Breath reduce",0,1,q.getBreathReduce(),v->{q.setBreathReduce((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Hum remove",0,1,q.getHumRemove(),v->{q.setHumRemove((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Click reduce",0,1,q.getClickReduce(),v->{q.setClickReduce((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Telephone",0,1,q.getTelephone(),v->{q.setTelephone((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Megaphone",0,1,q.getMegaphone(),v->{q.setMegaphone((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Whisper enhance",0,1,q.getWhisperEnhance(),v->{q.setWhisperEnhance((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Growl enhance",0,1,q.getGrowlEnhance(),v->{q.setGrowlEnhance((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Stutter",0,1,q.getStutter(),v->{q.setStutter((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Vocoder",0,1,q.getVocoderAmount(),v->{q.setVocoderAmount((float)v); syncClipParams(t);}));
+        p.add(flow(tog("Reverse vocal",q.getReverse(),on->{q.setReverse(on); syncClipParams(t);}),
+            tog("Loudness normalize",q.getNormalize(),on->{q.setNormalize(on); syncClipParams(t);}),
+            btn("Reset Rack To Preset",e->{pushUndo(); t.setParams(VocalChain.INSTANCE.paramsFor(t.getPreset())); syncClipParams(t); changed();})));
+        return p;
+    }
+    JPanel myVocalsPanel(){
+        JPanel p=section("My Vocals — every saved take");
+        if(project.getVocalClips().isEmpty()) p.add(lab("No vocals saved yet. Record one first with ● Record Vocals Alone or ● Record Over Music."));
+        for(int i=0;i<project.getVocalClips().size();i++){ VocalClip c=project.getVocalClips().get(i); final int idx=i;
+            float[] a=vocalAudio.get(c.getFileName()); String len=a==null?"":String.format(" %.1fs",a.length/48000.0);
+            p.add(flow(lab(c.getFileName().replace(".wav","")+len+" — "+c.getPreset().getDisplayName()+", bar "+(c.getStartBar()+1)),
+                btn("▶ Preview",e->previewClip(c)),
+                btn("✏ Rename",e->renameClip(c)),
+                btn("Use This Take",e->{pushUndo(); TrackMix.INSTANCE.useThisTake(project,c); changed();}),
+                tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}),
+                tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}),
+                btn("Export WAV",e->exportClip(c)),
+                btn("Delete",e->{if(confirm("Delete "+c.getFileName()+"?")){pushUndo(); project.getVocalClips().remove(idx); changed();}})));
+            p.add(sliderRow(c.getFileName()+" volume",0,1.5,c.getVolume(),v->c.setVolume((float)v)));
+            p.add(sliderRow(c.getFileName()+" start bar",0,63,c.getStartBar(),v->c.setStartBar((int)Math.round(v))));
+        }
+        return p;
+    }
+    void renameClip(VocalClip c){
+        String n=ask("Rename this vocal:",c.getFileName().replace(".wav","")); if(n==null) return; pushUndo();
+        String file=n.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
+        float[] a=vocalAudio.remove(c.getFileName()); if(a!=null){ vocalAudio.put(file,a); saveAudioFile("vocals",file,a,1); }
+        c.setFileName(file); changed(); status("Renamed to "+n);
+    }
+    void previewClip(VocalClip c){
+        float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal recording could not be found on this computer.");return;}
+        playFloat(VocalChain.INSTANCE.process(a,48000,c.getPreset(),c.getParams(),project.getBpm()));
+        status("Previewing "+c.getFileName()+" with "+c.getPreset().getDisplayName()+".");
+    }
+    void previewVocal(){
+        VocalTrack t=track(); List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+        if(takes.isEmpty()){ status("Record your voice first, then you can hear it with the effect."); return; }
+        previewClip(takes.get(takes.size()-1));
+    }
+    void saveVocalsThisWay(){
+        VocalTrack t=track(); List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+        if(takes.isEmpty()){status("Record a vocal first.");return;}
+        VocalClip c=takes.get(takes.size()-1); float[] a=vocalAudio.get(c.getFileName());
+        if(a==null){status("That vocal recording could not be found.");return;}
+        String n=ask("Name the baked vocal:",c.getFileName().replace(".wav","")+" — "+t.getPreset().getDisplayName());
+        if(n==null) return; pushUndo();
+        float[] baked=LiveVocalKt.bakeAdjustedVocal(a,t.getPreset(),t.getParams(),project.getBpm(),48000);
+        // baked is stereo; store mono mix for the vocal library
+        float[] mono=new float[baked.length/2];
+        for(int i=0;i<mono.length;i++) mono[i]=(baked[i*2]+baked[i*2+1])/2f;
+        String file=n.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
+        vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
+        project.getVocalClips().add(new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),t.getId(),false,false));
+        newSession(); changed(); status("Saved baked vocal: "+n+" (original kept too).");
+    }
+    void voiceSafety(){
+        info("Voice safety — read before screaming\n\nWarm up first. Scream from your belly, not your throat.\n"
+          +"Stop if it hurts, burns, or your voice goes hoarse — rest it.\nDrink water. Short takes are fine: the pitch-cluster\n"
+          +"presets do the monster work so your throat does not have to.");
+    }
+    // ---------- Loops / Mixer / Project ----------
+    JPanel loopsTab(){
+        JPanel root=vbox(); root.add(head("Loops — editable, every note yours to change"));
+        for(Pattern lp:Loops.INSTANCE.library()){
+            int notes=lp.getChannels().stream().mapToInt(c->c.getNotes().size()).sum();
+            root.add(flow(lab(lp.getName()+" — "+lp.getLengthSteps()+" steps, "+notes+" notes"),
+                btn("▶ Preview Loop",e->{pushUndo(); Pattern keep=pattern(); project.getPatterns().set(selPattern,lp.copy(lp.getName()));
+                    playPattern(false); status("Previewing "+lp.getName()+" — Load it to keep it, Undo to go back.");}),
+                btn("Load Into This Pattern",e->{pushUndo(); project.getPatterns().set(selPattern,lp.copy(lp.getName())); changed();
+                    status(lp.getName()+" loaded. Edit any block, swap any sound."); tabs.setSelectedIndex(0);}),
+                btn("Load As New Pattern",e->{pushUndo(); project.getPatterns().add(lp.copy(lp.getName()));
+                    project.getBlocks().add(new Block(project.getPatterns().size()-1,project.songLengthBars()));
+                    selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); changed(); tabs.setSelectedIndex(0);})));
+        }
+        root.add(lab("Loops are starting points: change notes in Pattern/Piano Roll, swap sounds in Instruments, shape them in Shape Sound."));
+        return root;
+    }
+    JPanel mixerTab(){
+        JPanel root=vbox(); root.add(head("Mixer — every sound its own volume"));
+        root.add(sliderRow("Master volume",0,1.5,project.getMasterVolume(),v->project.setMasterVolume((float)v)));
+        root.add(flow(tog("Music mute",project.getMusicMute(),on->{project.setMusicMute(on); autosave();}),
+            tog("Music solo",project.getMusicSolo(),on->{project.setMusicSolo(on); autosave();}),
+            tog("Vocals mute",project.getVocalMute(),on->{project.setVocalMute(on); autosave();}),
+            tog("Vocals solo",project.getVocalSolo(),on->{project.setVocalSolo(on); autosave();})));
+        for(int i=0;i<pattern().getChannels().size();i++){ Channel c=pattern().getChannels().get(i); final int idx=i;
+            root.add(flow(btn((i+1)+". "+c.displayName(),e->{selRow=idx; tabs.setSelectedIndex(5);}),
+                tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}),
+                tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();})));
+            root.add(sliderRow(c.displayName()+" volume",0,1.5,c.getVolume(),v->c.setVolume((float)v)));
+            root.add(sliderRow(c.displayName()+" pan",-1,1,c.getPan(),v->c.setPan((float)v)));
+        }
+        root.add(head("Vocal tracks"));
+        TrackMix.INSTANCE.ensureTracks(project);
+        for(VocalTrack t:project.getVocalTracks()){
+            root.add(flow(lab(t.getName()),tog("Mute",t.getMute(),on->{t.setMute(on); autosave();}),
+                tog("Solo",t.getSolo(),on->{t.setSolo(on); autosave();})));
+            root.add(sliderRow(t.getName()+" volume",0,1.5,t.getVolume(),v->t.setVolume((float)v)));
+            root.add(sliderRow(t.getName()+" pan",-1,1,t.getPan(),v->t.setPan((float)v)));
+        }
+        root.add(head("Buses"));
+        for(String bus:new String[]{"Drums","Bass","Music","Vocals","FX"})
+            root.add(sliderRow(bus+" bus level",0,1.5,project.getBusLevels().getOrDefault(bus,1.0f),
+                v->project.getBusLevels().put(bus,(float)v)));
+        return root;
+    }
+    JPanel projectTab(){
+        JPanel root=vbox(); root.add(head("Project — "+project.getName()));
+        JTextField name=new JTextField(project.getName(),28);
+        root.add(flow(lab("Song name:"),name,btn("Rename Song",e->{pushUndo(); project.setName(name.getText()); changed();})));
+        root.add(flow(btn("New Empty Song",e->{if(confirm("Start a new empty song? Current song is autosaved first.")){autosave(); pushUndo();
+                project=new Project(); project.getPatterns().add(new Pattern("Pattern 1",32,Channel.Companion.defaultChannels()));
+                project.getBlocks().add(new Block(0,0)); TrackMix.INSTANCE.ensureTracks(project); selPattern=0; selRow=0; newSession(); changed();}}),
+            btn("New Demo Song",e->{autosave(); pushUndo(); project=DemoProject.INSTANCE.create(); TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed();}),
+            btn("Templates",e->templatesDialog()),
+            btn("Guided Tour",e->guidedTour())));
+        root.add(head("Save / open"));
+        root.add(flow(btn("Save Project…",e->saveProject()),btn("Open Project…",e->openProject()),
+            btn("Save Project Bundle ZIP (with vocals/clips)…",e->exportBundle()),
+            btn("Load From Other Places…",e->importAny("any"))));
+        root.add(head("Load from other places"));
+        root.add(flow(btn("Audio Clip…",e->importAny("clip")),btn("Vocal Audio…",e->importAny("vocal")),
+            btn("One-Shot Sample For Row…",e->importAny("sample")),btn("MIDI…",e->importAny("midi")),
+            btn("Chop Audio Into Steps…",e->importAny("chop")),btn("Project / ZIP…",e->importAny("project"))));
+        root.add(lab("Only load sounds you have the right to use."));
+        root.add(head("Export"));
+        root.add(flow(btn("Export Mix WAV…",e->exportWav()),btn("Export Stems ZIP…",e->exportStems()),
+            btn("Export MIDI (song)…",e->exportMidi(true)),btn("Export MIDI (pattern)…",e->exportMidi(false)),
+            btn("Export Pattern Loop WAV…",e->exportPatternLoop())));
+        root.add(head("Look"));
+        root.add(flow(combo(new String[]{"Violet Dark","Cathedral Gold","Ultraviolet","Blood Red"},0,i->setTheme(i)),
+            lab("Theme: "+themeName)));
+        root.add(head("About"));
+        root.add(lab("DarkToneDAW Lite "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 36 vocal presets, offline, no account, no ads."));
+        root.add(flow(btn("Donate: Cash App $Zoeflapjacks",e->about()),
+            btn("Report a problem (email)",e->reportProblem()),btn("About / Licenses",e->about())));
+        root.add(lab("You can find me Bunny Xoii on Facebook"));
+        root.add(lab("Copyright (c) 2026 Bunny Xii — MIT License. Built and tested on Ubuntu 24.04 LTS; Windows/Fedora run-proof still owed."));
+        return root;
+    }
+    void setTheme(int i){
+        switch(i){ case 1->{themeName="Cathedral Gold"; bg=new Color(24,18,8); panel=new Color(52,40,16); accent=new Color(255,190,60);}
+            case 2->{themeName="Ultraviolet"; bg=new Color(16,8,32); panel=new Color(40,20,70); accent=new Color(170,90,255);}
+            case 3->{themeName="Blood Red"; bg=new Color(24,8,10); panel=new Color(54,18,22); accent=new Color(255,50,60);}
+            default->{themeName="Violet Dark"; bg=new Color(18,14,22); panel=new Color(34,24,48); accent=new Color(255,60,90);} }
+        refreshAll(); status("Look changed to "+themeName+".");
+    }
+    void templatesDialog(){
+        JPanel p=vbox(); p.add(head("Templates — start from a loop, make it yours"));
+        for(Pattern lp:Loops.INSTANCE.library())
+            p.add(btn(lp.getName()+" template",e->{autosave(); pushUndo(); project=new Project();
+                project.setName(lp.getName()); project.getPatterns().add(lp.copy(lp.getName()));
+                project.getBlocks().add(new Block(0,0)); TrackMix.INSTANCE.ensureTracks(project);
+                selPattern=0; newSession(); changed(); tabs.setSelectedIndex(0);}));
+        JOptionPane.showMessageDialog(frame,scroll(p),"Templates",JOptionPane.PLAIN_MESSAGE);
+    }
+    void guidedTour(){
+        info("Guided Tour\n\n1. Pattern: click squares to make a beat. Each row has its own Vol.\n"
+          +"2. Keys: play with mouse or computer keyboard (A S D F… white, Q W E R… black).\n"
+          +"   ● Record My Keys fills the chosen row's chart.\n"
+          +"3. Vocals: ● Record Vocals Alone (no music) or ● Record Over Music.\n"
+          +"   Pick a monster preset, move Pitch + Tone while it plays.\n"
+          +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
+          +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
+          +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"
+          +"6. Loops: editable starting beats. Project: save, load, export.\n\n"
+          +"Your pattern only changes when YOU change it. Everything autosaves.");
+    }
+    void reportProblem(){ info("Email zoeflapjacks@gmail.com\nSubject: DarkToneDAW Lite desktop "+VERSION+" problem report\n"
+        +"Say what happened, your system, and the version. Nothing is sent automatically — you send it yourself."); }
+    void about(){ info("DarkToneDAW Lite "+VERSION+" — Free DAW for Android, Windows and Linux\n"
+        +"109 instruments · 36 vocal presets · offline · no account · no ads\n\n"
+        +"Donate: Cash App $Zoeflapjacks\nYou can find me Bunny Xoii on Facebook\n"
+        +"Report a problem: zoeflapjacks@gmail.com\nCopyright (c) 2026 Bunny Xii — MIT License"); }
+    // ---------- playback ----------
+    void playPattern(boolean vocals){ session.setMode(PlayMode.PATTERN); session.setPatternIndex(selPattern);
+        session.setPatternVocals(vocals); session.clearAuditionOverrides(); session.seekStep(0); startAudio();
+        status(vocals?"Playing vocals + grid music together. ■ Stop Vocals stops just the vocals.":"Playing pattern (repeats)."); }
+    void playSong(){ session.setMode(PlayMode.SONG); session.clearAuditionOverrides(); session.seekStep(0); startAudio(); status("Playing the whole song."); }
+    void playBoth(){ session.setMode(PlayMode.SONG); session.setMusicOverride(true); session.setVocalsOverride(true); session.seekStep(0); startAudio();
+        status("Playing music + all vocal tracks together."); }
+    void playJustVocals(){ session.setMode(PlayMode.SONG); session.setMusicOverride(false); session.setVocalsOverride(true); session.seekStep(0); startAudio();
+        status("Playing just the vocals."); }
+    void playJustMusic(){ session.setMode(PlayMode.SONG); session.setMusicOverride(true); session.setVocalsOverride(false); session.seekStep(0); startAudio();
+        status("Playing just the music."); }
+    void stopAll(){ playing=false; session.stopAllNotes(); session.stopVocalPlaybacks(); status("Stopped."); }
     synchronized void startAudio(){
         if(playing) return; playing=true;
         audioThread=new Thread(()->{
-            try{
-                AudioFormat fmt=new AudioFormat(48000,16,2,true,false);
-                SourceDataLine line=AudioSystem.getSourceDataLine(fmt);
-                line.open(fmt,8192); line.start();
-                byte[] buf=new byte[1024*4];
-                while(playing){
-                    float[] block=session.renderBlock(1024);
-                    for(int i=0;i<block.length;i++){
-                        short s=(short)(Math.max(-1,Math.min(1,block[i]))*32767);
-                        buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8);
-                    }
-                    line.write(buf,0,buf.length);
-                }
+            try{ AudioFormat fmt=new AudioFormat(48000,16,2,true,false);
+                SourceDataLine line=AudioSystem.getSourceDataLine(fmt); line.open(fmt,8192); line.start();
+                byte[] buf=new byte[1024*4]; short[] shorts=new short[2048];
+                while(playing){ float[] block=session.renderBlock(1024);
+                    for(int i=0;i<block.length;i++){ short s=(short)(Math.max(-1,Math.min(1,block[i]))*32767);
+                        shorts[i]=s; buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
+                    if(capturingMix && mixCapture!=null) mixCapture.addBlock(shorts);
+                    line.write(buf,0,buf.length); }
                 line.drain(); line.close();
             }catch(Exception ex){ SwingUtilities.invokeLater(()->status.setText("Audio: "+ex.getMessage())); playing=false; }
         },"audio"); audioThread.setDaemon(true); audioThread.start();
     }
-    void stopAudio(){ playing=false; session.stopAllNotes(); session.stopVocalPlaybacks(); }
-    void recordVocal(boolean overMusic){
-        if(overMusic){ session.setMode(PlayMode.PATTERN); startAudio(); } else stopAudio();
-        status.setText("● Recording vocals"+(overMusic?" over music":" alone")+" — click OK to stop");
-        Thread t=new Thread(()->{
+    void playFloat(float[] stereo){
+        new Thread(()->{ try{ AudioFormat fmt=new AudioFormat(48000,16,2,true,false);
+            SourceDataLine line=AudioSystem.getSourceDataLine(fmt); line.open(fmt); line.start();
+            byte[] buf=new byte[stereo.length*2];
+            for(int i=0;i<stereo.length;i++){ short s=(short)(Math.max(-1,Math.min(1,stereo[i]))*32767);
+                buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
+            line.write(buf,0,buf.length); line.drain(); line.close();
+        }catch(Exception ex){ status("Audio: "+ex.getMessage()); } }).start();
+    }
+    int scaleSnap(int midi){
+        if(!scaleLock) return midi;
+        int[] scale=switch(scaleName){ case "Major"->new int[]{0,2,4,5,7,9,11};
+            case "Harmonic Minor"->new int[]{0,2,3,5,7,8,11};
+            case "Dorian"->new int[]{0,2,3,5,7,9,10};
+            case "Phrygian"->new int[]{0,1,3,5,7,8,10};
+            case "Pentatonic Minor"->new int[]{0,3,5,7,10};
+            default->new int[]{0,2,3,5,7,8,10}; };
+        int best=midi,bd=99; for(int m=midi-6;m<=midi+6;m++){ int pc=Math.floorMod(m-rootPc,12);
+            for(int s:scale) if(pc==s && Math.abs(m-midi)<bd){bd=Math.abs(m-midi);best=m;} }
+        return best;
+    }
+    void noteOn(int midi,float vel){
+        midi=scaleSnap(midi); Channel c=channel();
+        session.liveNoteOn(c.getInstrument(),midi,vel,selRow); startAudio();
+        long now=System.currentTimeMillis();
+        if(simpleSession!=null) simpleSession.noteOn(midi,vel,selRow,now);
+        if(stepInputOn){ pushUndo(); stepInput.setChannelIndex(selRow); stepInput.writeKey(pattern(),midi,vel,false); changed(); }
+        if(recordArm && playing && overdubLayer>=0)
+            Overdub.INSTANCE.recordNote(pattern(),selRow,midi,vel,session.getPlayheadStep(),1.0,overdubLayer,quantize);
+    }
+    void noteOff(int midi){
+        midi=scaleSnap(midi);
+        if(sustainOn){ sustained.add(midi); }
+        else session.liveNoteOff(channel().getInstrument(),midi);
+        if(simpleSession!=null) simpleSession.noteOff(midi,System.currentTimeMillis());
+    }
+    void installKeys(){
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e->{
+            Component focus=KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            if(focus instanceof JTextField || focus instanceof JTextArea) return false;
+            if(e.getID()==KeyEvent.KEY_PRESSED){
+                char ch=Character.toLowerCase(e.getKeyChar());
+                if(ch=='z'){octave=Math.max(1,octave-1); refreshAll(); return true;}
+                if(ch=='x'){octave=Math.min(7,octave+1); refreshAll(); return true;}
+                if(e.isControlDown()&&ch=='z'){undo();return true;}
+                if(keyMap.containsKey(ch)&&!held.contains(ch)){held.add(ch); noteOn(baseMidi()+keyMap.get(ch),0.9f); return true;}
+            } else if(e.getID()==KeyEvent.KEY_RELEASED){
+                char ch=Character.toLowerCase(e.getKeyChar());
+                if(keyMap.containsKey(ch)){held.remove(ch); noteOff(baseMidi()+keyMap.get(ch)); return true;}
+            }
+            return false;
+        });
+    }
+    // ---------- microphone: vocals + beatbox ----------
+    void startMic(String kind){
+        if(micRecording){ status("Already recording — tap ■ Stop — Keep This Take first."); return; }
+        micKind=kind; micRecording=true;
+        boolean over=kind.equals("vocalOver");
+        if(kind.equals("vocalAlone")) stopAll();
+        if(over) playPattern(true);
+        if(kind.equals("beatbox")) playPattern(false);
+        status(kind.equals("beatbox")?"● Beatbox It — mouth beat now (boom=Kick, ka=Snare, tss=Hat). Tap ■ Stop when done."
+            :over?"● Recording vocals over music — sing! Tap ■ Stop — Keep This Take when done."
+            :"● Recording vocals alone (NO music) — sing! Tap ■ Stop — Keep This Take when done.");
+        refreshAll();
+        micThread=new Thread(()->{
             try{
+                boolean ci=kind.equals("vocalAlone")?vocalAloneCountIn:kind.equals("vocalOver")?vocalOverCountIn:beatboxMetronome;
+                if(ci){ long beatMs=(long)(60000/project.getBpm());
+                    for(int i=0;i<4&&micRecording;i++){ status("Count-in: "+(i+1)+" of 4…"); Toolkit.getDefaultToolkit().beep(); Thread.sleep(beatMs); } }
                 AudioFormat fmt=new AudioFormat(48000,16,1,true,false);
                 TargetDataLine mic=AudioSystem.getTargetDataLine(fmt); mic.open(fmt); mic.start();
-                ByteArrayOutputStream out=new ByteArrayOutputStream();
-                byte[] b=new byte[4096];
-                long end=System.currentTimeMillis()+120000;
-                while(System.currentTimeMillis()<end && status.getText().startsWith("●")){
-                    int n=mic.read(b,0,b.length); if(n>0) out.write(b,0,n);
-                }
+                ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[4096];
+                long end=System.currentTimeMillis()+300000;
+                while(micRecording&&System.currentTimeMillis()<end){ int n=mic.read(b,0,b.length); if(n>0)out.write(b,0,n); }
                 mic.stop(); mic.close();
                 byte[] raw=out.toByteArray(); float[] mono=new float[raw.length/2];
                 for(int i=0;i<mono.length;i++) mono[i]=((raw[i*2]&0xff)|(raw[i*2+1]<<8))/32768f;
-                String name=JOptionPane.showInputDialog(frame,"Name this vocal take:","Vocal "+(project.getVocalClips().size()+1));
-                if(name==null||name.isBlank()) name="Vocal "+(project.getVocalClips().size()+1);
-                String file=name.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
-                Path dir=Paths.get(System.getProperty("user.home"),"DarkToneDAWLite","vocals");
-                Files.createDirectories(dir); writeWav(dir.resolve(file), mono, 1);
-                vocalAudio.put(file,new FloatArrayBox(mono));
-                VocalPreset preset=VocalPreset.values()[Math.max(0,vocalPresetBox.getSelectedIndex())];
-                VocalClip clip=new VocalClip(file,0,preset,0.9f,VocalChain.INSTANCE.paramsFor(preset),1,false,false);
-                project.getVocalClips().add(clip);
-                newSession(); autosave();
-                final String savedName=name; SwingUtilities.invokeLater(()->{status.setText("Saved vocal: "+savedName); refreshAll();});
-            }catch(Exception ex){ SwingUtilities.invokeLater(()->status.setText("Mic: "+ex.getMessage())); }
-        },"mic"); t.setDaemon(true); t.start();
-        JOptionPane.showMessageDialog(frame,"Recording… press OK when done.");
-        status.setText("Saving vocal…");
+                SwingUtilities.invokeLater(()->finishMic(kind,mono));
+            }catch(Exception ex){ micRecording=false; SwingUtilities.invokeLater(()->{status("Microphone: "+ex.getMessage()+" — check mic permission / another app using it."); refreshAll();}); }
+        },"mic"); micThread.setDaemon(true); micThread.start();
     }
-    static void writeWav(Path path, float[] interleaved, int channels) throws IOException {
-        int frames=interleaved.length/channels;
-        try(DataOutputStream o=new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(path)))){
-            o.writeBytes("RIFF"); le32(o,36+frames*channels*2); o.writeBytes("WAVEfmt ");
-            le32(o,16); le16(o,1); le16(o,channels); le32(o,48000); le32(o,48000*channels*2);
-            le16(o,channels*2); le16(o,16); o.writeBytes("data"); le32(o,frames*channels*2);
-            for(float f:interleaved){ short s=(short)(Math.max(-1,Math.min(1,f))*32767); le16(o,s); }
+    void stopMic(){ micRecording=false; status("Saving take…"); }
+    void finishMic(String kind,float[] mono){
+        micRecording=false;
+        if(mono.length<4800){ status("That take was too short — nothing saved."); refreshAll(); return; }
+        pushUndo();
+        if(kind.equals("beatbox")){
+            BeatboxResult res=Beatbox.INSTANCE.analyse(mono);
+            if(res.getHits().isEmpty()){ status(res.getGuidance()); refreshAll(); return; }
+            BeatboxLayer layer=Beatbox.INSTANCE.applyToPattern(project,pattern(),res.getHits(),beatboxBars,1f,0f,beatboxRows,"Beatbox layer");
+            if(beatboxKeepClip){ String file="Beatbox "+System.currentTimeMillis()%100000+".wav";
+                vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
+                project.getVocalClips().add(new VocalClip(file,0,VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),track().getId(),false,false)); }
+            newSession(); changed(); tabs.setSelectedIndex(0);
+            status("Beatbox filled the blocks: "+res.getHits().size()+" hits ("+layer.getName()+"). "+res.getGuidance());
+            return;
+        }
+        VocalTrack t=track();
+        String suggested=VocalNaming.INSTANCE.suggestedTakeName(t.getName(),TrackMix.INSTANCE.takesOn(project,t.getId()).size()+1);
+        String name=ask("Name this vocal take:",suggested); if(name==null) name=suggested;
+        String file=name.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
+        vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
+        project.getVocalClips().add(new VocalClip(file,0,t.getPreset(),0.9f,t.getParams().copy(),t.getId(),false,false));
+        newSession(); changed(); tabs.setSelectedIndex(6);
+        status("Saved vocal take: "+name+" on "+t.getName()+". ▶ Play Both to hear it with the music. Your pattern did not change.");
+    }
+    void startWholeMix(){
+        if(capturingMix){ stopWholeMix(); return; }
+        mixCapture=new MixCapture(); mixCapture.start(); capturingMix=true;
+        playBoth(); status("● Recording the whole mix — grid music and ALL vocal tracks together. Tap ■ Stop — Save Whole Mix when done (up to 5 minutes).");
+        refreshAll();
+    }
+    void stopWholeMix(){
+        if(!capturingMix||mixCapture==null) return; capturingMix=false;
+        float[] stereo=mixCapture.stopToStereoFloat(); stopAll();
+        if(stereo.length<9600){ status("Nothing was recorded. Tap ● Record Whole Mix and let it play."); refreshAll(); return; }
+        pushUndo();
+        String suggested=VocalNaming.INSTANCE.suggestedMixName(project.getName());
+        String name=ask("Name this whole-mix recording ("+(stereo.length/96000)+" seconds):",suggested);
+        if(name==null) name=suggested;
+        float[] mono=new float[stereo.length/2];
+        for(int i=0;i<mono.length;i++) mono[i]=(stereo[i*2]+stereo[i*2+1])/2f;
+        String file=name.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
+        vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
+        project.getVocalClips().add(new VocalClip(file,0,VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),track().getId(),false,false));
+        newSession(); changed(); status("Whole mix saved in My Vocals: "+name);
+    }
+    // ---------- files: import / export ----------
+    File pick(boolean save){ JFileChooser fc=new JFileChooser();
+        int r=save?fc.showSaveDialog(frame):fc.showOpenDialog(frame);
+        return r==JFileChooser.APPROVE_OPTION?fc.getSelectedFile():null; }
+    void saveAudioFile(String sub,String file,float[] samples,int channels){
+        try{ Path dir=homeDir().resolve(sub); Files.createDirectories(dir); writeWav(dir.resolve(file),samples,channels); }catch(Exception ignored){}
+    }
+    static void writeWav(Path path,float[] interleaved,int channels) throws IOException {
+        Files.write(path,WavIO.INSTANCE.writeInterleaved(interleaved,48000,channels));
+    }
+    void saveProject(){ File f=pick(true); if(f==null)return;
+        try{ Files.writeString(f.toPath(),ProjectIO.INSTANCE.save(project)); status("Saved "+f.getName()); }
+        catch(Exception e){ status(e.getMessage()); } }
+    void openProject(){ File f=pick(false); if(f==null)return;
+        try{ autosave(); pushUndo(); project=ProjectIO.INSTANCE.load(Files.readString(f.toPath()));
+            TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed(); status("Opened "+f.getName()); }
+        catch(Exception e){ status("Could not open that project: "+e.getMessage()); } }
+    void importAny(String purpose){
+        File f=pick(false); if(f==null)return;
+        new Thread(()->{ try{
+            byte[] bytes=Files.readAllBytes(f.toPath()); String name=f.getName();
+            ImportKind kind=ImportDetect.INSTANCE.detect(bytes,name);
+            SwingUtilities.invokeLater(()->{ try{ handleImport(purpose,name,bytes,kind); }
+                catch(Exception e){ status("Could not load "+name+": "+e.getMessage()); } });
+        }catch(Exception e){ status("Could not read "+f.getName()+": "+e.getMessage()); } }).start();
+    }
+    float[] decodeAudioStereo(byte[] bytes,String name) throws Exception {
+        if(name.toLowerCase().endsWith(".wav")) return AudioTools.INSTANCE.decodeWavToStereo48k(bytes);
+        try(AudioInputStream in=AudioSystem.getAudioInputStream(new ByteArrayInputStream(bytes))){
+            AudioFormat base=in.getFormat();
+            AudioFormat target=new AudioFormat(AudioFormat.Encoding.PCM_SIGNED,48000,16,2,4,48000,false);
+            try(AudioInputStream conv=AudioSystem.getAudioInputStream(target,in)){
+                byte[] raw=conv.readAllBytes(); float[] out=new float[raw.length/2];
+                for(int i=0;i<out.length;i++) out[i]=((raw[i*2]&0xff)|(raw[i*2+1]<<8))/32768f;
+                return out; }
+        } catch(Exception e){ throw new Exception("That audio format is not supported here — WAV works best. ("+e.getMessage()+")"); }
+    }
+    void handleImport(String purpose,String name,byte[] bytes,ImportKind kind) throws Exception {
+        pushUndo();
+        if(kind==ImportKind.MIDI||purpose.equals("midi")){
+            MidiImportResult res=MidiImport.INSTANCE.parse(bytes);
+            Map<Integer,InstrumentId> map=new HashMap<>(); Set<Integer> skip=new HashSet<>();
+            for(int i=0;i<res.getTracks().size();i++) map.put(i,MidiImport.INSTANCE.suggestInstrument(res.getTracks().get(i)));
+            String msg=MidiImport.INSTANCE.applyToProject(project,res,map,skip,MidiImport.Destination.CURRENT_PATTERN,selPattern,true,name);
+            newSession(); changed(); status(msg); return;
+        }
+        if(kind==ImportKind.ZIP||purpose.equals("project")&&name.toLowerCase().endsWith(".zip")){
+            ZipImportResult res=ZipImport.INSTANCE.read(bytes);
+            for(ZipEntryData e:res.getMedia()){ try{
+                if(e.getName().toLowerCase().endsWith(".wav")){
+                    vocalAudio.put(e.getName(),AudioTools.INSTANCE.decodeWavToMono48k(e.getBytes()));
+                    clipAudio.put(e.getName(),AudioTools.INSTANCE.decodeWavToStereo48k(e.getBytes()));
+                    sampleAudio.put(e.getName(),AudioTools.INSTANCE.decodeWavToStereo48k(e.getBytes()));
+                    saveAudioFile("vocals",e.getName(),vocalAudio.get(e.getName()),1);
+                } }catch(Exception ignored){} }
+            if(res.getProjectJson()!=null){ project=ProjectIO.INSTANCE.load(res.getProjectJson());
+                TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed(); status("Project bundle loaded: "+name); }
+            else status("Zip loaded ("+res.getMedia().size()+" media files). "+String.join(" ",res.getWarnings()));
+            return;
+        }
+        if(kind==ImportKind.PROJECT_JSON||name.toLowerCase().endsWith(".json")){
+            project=ProjectIO.INSTANCE.load(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+            TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed(); status("Project loaded: "+name); return;
+        }
+        // audio
+        float[] stereo=decodeAudioStereo(bytes,name);
+        String file=name.replaceAll("[^A-Za-z0-9 _.-]",""); if(!file.toLowerCase().endsWith(".wav")) file=file+".wav";
+        switch(purpose){
+            case "vocal"->{ float[] mono=AudioTools.INSTANCE.toMono48k(stereo,2,48000);
+                vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
+                project.getVocalClips().add(new VocalClip(file,0,track().getPreset(),0.9f,track().getParams().copy(),track().getId(),false,false));
+                newSession(); changed(); tabs.setSelectedIndex(6); status("Vocal loaded into My Vocals: "+name); }
+            case "sample"->{ sampleAudio.put(file,stereo); saveAudioFile("samples",file,stereo,2);
+                Channel c=channel(); c.setSampleFileName(file); c.setSampleDisplayName(name); c.setSampleRootMidi(60);
+                newSession(); changed(); status(name+" is now the sample for "+c.displayName()+" (root C4)."); }
+            case "chop"->{ float[] mono=AudioTools.INSTANCE.toMono48k(stereo,2,48000);
+                Pattern chopped=AudioTools.INSTANCE.chopPattern(name,channel().getInstrument(),mono,16);
+                project.getPatterns().add(chopped); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern);
+                changed(); tabs.setSelectedIndex(0); status("Chopped "+name+" into steps in a new pattern."); }
+            default->{ clipAudio.put(file,stereo); saveAudioFile("clips",file,stereo,2);
+                AudioClip clip=new AudioClip(file,name,0,0.0,0.0,-1.0,1,0.9f,0f,0.0,1.0,false,VocalPreset.CLEAN,
+                    VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),0f,0f,0f,stereo.length/96000.0,0.0,0.0,false,1.0);
+                project.getAudioClips().add(clip); newSession(); changed(); tabs.setSelectedIndex(3);
+                status("Audio clip loaded at bar 1: "+name+". Edit Clip to trim/loop/pitch it."); }
         }
     }
-    static void le32(DataOutputStream o,int v)throws IOException{o.write(v&0xff);o.write(v>>8&0xff);o.write(v>>16&0xff);o.write(v>>24&0xff);}
-    static void le16(DataOutputStream o,int v)throws IOException{o.write(v&0xff);o.write(v>>8&0xff);}
-    File pick(boolean save,String ext){
-        JFileChooser fc=new JFileChooser();
-        if(save? fc.showSaveDialog(frame)==JFileChooser.APPROVE_OPTION
-               : fc.showOpenDialog(frame)==JFileChooser.APPROVE_OPTION) return fc.getSelectedFile();
-        return null;
-    }
-    void saveProject(){ File f=pick(true,"json"); if(f==null)return;
-        try{ Files.writeString(f.toPath(), ProjectIO.INSTANCE.save(project)); status.setText("Saved "+f.getName()); }
-        catch(Exception e){ status.setText(e.getMessage()); } }
-    void openProject(){ File f=pick(false,"json"); if(f==null)return;
-        try{ project=ProjectIO.INSTANCE.load(Files.readString(f.toPath()));
-             if(project.getVocalTracks().isEmpty()) project.getVocalTracks().add(new VocalTrack(1,"Vocal Track 1",0.9f,0f,false,false,VocalPreset.CLASSIC_HELLEKTRO,VocalChain.INSTANCE.paramsFor(VocalPreset.CLASSIC_HELLEKTRO),0.0,1.0));
-             newSession(); bpmSpin.setValue(project.getBpm()); refreshAll(); status.setText("Opened "+f.getName()); }
-        catch(Exception e){ status.setText(e.getMessage()); } }
-    void exportWav(){ File f=pick(true,"wav"); if(f==null)return;
-        new Thread(()->{ try{ float[] a=Engine.INSTANCE.renderProject(project,vocalMap(),Map.of(),Map.of(),Map.of());
-            writeWav(f.toPath(),a,2); SwingUtilities.invokeLater(()->status.setText("Exported WAV")); }
-            catch(Exception e){ SwingUtilities.invokeLater(()->status.setText(e.getMessage())); } }).start(); }
-    void exportMidi(){ File f=pick(true,"mid"); if(f==null)return;
-        try{ Files.write(f.toPath(), MidiExport.INSTANCE.exportPattern(project,session.getPatternIndex()));
-             status.setText("Exported MIDI"); }catch(Exception e){ status.setText(e.getMessage()); } }
-    void autosave(){
-        try{ Path dir=Paths.get(System.getProperty("user.home"),"DarkToneDAWLite");
-             Files.createDirectories(dir);
-             Files.writeString(dir.resolve("autosave.json"), ProjectIO.INSTANCE.save(project)); }catch(Exception ignored){}
-    }
-    void reportProblem(){
-        JOptionPane.showMessageDialog(frame,
-          "Email zoeflapjacks@gmail.com\nSubject: DarkToneDAW Lite desktop "+VERSION+" problem report\n"
-          +"Say what happened. Nothing is sent automatically — you send it yourself.");
-    }
-    void about(){
-        JOptionPane.showMessageDialog(frame,
-          "DarkToneDAW Lite "+VERSION+" — Free DAW for Android, Windows and Linux\n"
-          +"109 instruments · 36 vocal presets · offline · no account · no ads\n\n"
-          +"Donate: Cash App $Zoeflapjacks\nYou can find me Bunny Xoii on Facebook\n"
-          +"Report a problem: zoeflapjacks@gmail.com\nCopyright (c) 2026 Bunny Xii — MIT License");
-    }
+    void exportWav(){ File f=pick(true); if(f==null)return;
+        status("Exporting mix…");
+        new Thread(()->{ try{ float[] a=Engine.INSTANCE.renderProject(project,vocalAudio,clipAudio,sampleAudio,Map.of());
+            var mastered=StudioTools.INSTANCE.master(a,48000,project.getMasterPreset(),project.getExportNormalize(),project.getExportFadeOut());
+            writeWav(f.toPath(),mastered.getAudio(),2);
+            SwingUtilities.invokeLater(()->status("Exported mix WAV: "+f.getName())); }
+            catch(Exception e){ SwingUtilities.invokeLater(()->status("Export failed: "+e.getMessage())); } }).start(); }
+    void exportPatternLoop(){ File f=pick(true); if(f==null)return;
+        new Thread(()->{ try{ float[] a=Engine.INSTANCE.renderPatternLoop(project,selPattern,4,vocalAudio,clipAudio,sampleAudio);
+            writeWav(f.toPath(),a,2); SwingUtilities.invokeLater(()->status("Exported pattern loop WAV.")); }
+            catch(Exception e){ SwingUtilities.invokeLater(()->status("Export failed: "+e.getMessage())); } }).start(); }
+    void exportStems(){ File f=pick(true); if(f==null)return;
+        status("Exporting stems…");
+        new Thread(()->{ try(ZipOutputStream z=new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(f.toPath())))){
+            addZip(z,"music.wav",Engine.INSTANCE.renderMusicStem(project,vocalAudio,clipAudio,sampleAudio,Map.of()));
+            addZip(z,"vocals-all.wav",Engine.INSTANCE.renderVocalStem(project,vocalAudio,clipAudio,sampleAudio));
+            addZip(z,"clips.wav",Engine.INSTANCE.renderClipStem(project,vocalAudio,clipAudio,sampleAudio));
+            for(VocalTrack t:project.getVocalTracks())
+                addZip(z,"vocal-"+t.getName().replaceAll("[^A-Za-z0-9 _-]","")+".wav",
+                    Engine.INSTANCE.renderVocalTrackStem(project,t.getId(),vocalAudio,clipAudio,sampleAudio));
+            for(int i=0;i<pattern().getChannels().size();i++)
+                addZip(z,"row-"+(i+1)+"-"+pattern().getChannels().get(i).displayName().replaceAll("[^A-Za-z0-9 _-]","")+".wav",
+                    Engine.INSTANCE.renderStemByIndex(project,i,vocalAudio,clipAudio,sampleAudio,Map.of()));
+            SwingUtilities.invokeLater(()->status("Exported stems ZIP: "+f.getName()));
+        }catch(Exception e){ SwingUtilities.invokeLater(()->status("Stems failed: "+e.getMessage())); } }).start(); }
+    void addZip(ZipOutputStream z,String name,float[] stereo) throws IOException {
+        z.putNextEntry(new ZipEntry(name)); z.write(WavIO.INSTANCE.writeInterleaved(stereo,48000,2)); z.closeEntry(); }
+    void exportMidi(boolean song){ File f=pick(true); if(f==null)return;
+        try{ Files.write(f.toPath(),song?MidiExport.INSTANCE.exportSong(project):MidiExport.INSTANCE.exportPattern(project,selPattern));
+            status("Exported MIDI: "+f.getName()); }catch(Exception e){ status(e.getMessage()); } }
+    void exportClip(VocalClip c){ File f=pick(true); if(f==null)return;
+        float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal could not be found.");return;}
+        new Thread(()->{ try{ float[] out=VocalChain.INSTANCE.process(a,48000,c.getPreset(),c.getParams(),project.getBpm());
+            writeWav(f.toPath(),out,2); SwingUtilities.invokeLater(()->status("Exported vocal WAV.")); }
+            catch(Exception e){ SwingUtilities.invokeLater(()->status(e.getMessage())); } }).start(); }
+    void exportBundle(){ File f=pick(true); if(f==null)return;
+        new Thread(()->{ try{ Map<String,byte[]> media=new HashMap<>();
+            vocalAudio.forEach((n,a)->media.put(n,WavIO.INSTANCE.writeInterleaved(a,48000,1)));
+            clipAudio.forEach((n,a)->media.putIfAbsent(n,WavIO.INSTANCE.writeInterleaved(a,48000,2)));
+            sampleAudio.forEach((n,a)->media.putIfAbsent(n,WavIO.INSTANCE.writeInterleaved(a,48000,2)));
+            Files.write(f.toPath(),ZipImport.INSTANCE.writeProjectBundle(project,media));
+            SwingUtilities.invokeLater(()->status("Saved project bundle ZIP with vocals/clips."));
+        }catch(Exception e){ SwingUtilities.invokeLater(()->status("Bundle failed: "+e.getMessage())); } }).start(); }
 }

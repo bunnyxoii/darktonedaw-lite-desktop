@@ -25,20 +25,32 @@ Don't let the tiny size fool you, it is feature-packed, you will love it. I was 
 
 ## Screenshots
 
-![DarkToneDAW Lite PC grid and keys layout mockup](screenshots/01-desktop.png)
-*Layout mockup picture — grid and keys on PC.*
+![DarkToneDAW Lite PC vocals, record options and 36 presets](screenshots/02-pc-vocals-record-presets.png)
+*Real screenshot of the PC app — Vocals: Record Vocals Alone, Record Over Music, Record Whole Mix, Stop Vocals, stacked tracks, 36 monster presets.*
 
-![DarkToneDAW Lite PC vocals layout mockup](screenshots/02-pc-vocals.png)
-*Layout mockup picture — vocals on PC: record alone or over music, 36 presets, Pitch + Tone.*
+![DarkToneDAW Lite PC pattern grid and record options](screenshots/01-pc-pattern-grid-record.png)
+*Real screenshot — Pattern grid, Record My Keys, Beatbox It, Step Input, per-row volume.*
 
-![DarkToneDAW Lite PC instruments and grid layout mockup](screenshots/03-pc-instruments-grid.png)
-*Layout mockup picture — 109 instruments and the step grid on PC.*
+![DarkToneDAW Lite PC keys](screenshots/03-pc-keys-record.png)
+*Real screenshot — Keys: computer keyboard plays the keys, record into the chart.*
 
-![DarkToneDAW Lite PC keyboard record layout mockup](screenshots/04-pc-keyboard-record.png)
-*Layout mockup picture — computer keyboard plays the keys, record into the chart.*
+![DarkToneDAW Lite PC piano roll](screenshots/04-pc-piano-roll.png)
+*Real screenshot — Piano Roll.*
+
+![DarkToneDAW Lite PC instruments and Shape Sound](screenshots/05-pc-instruments-shape-sound.png)
+*Real screenshot — 109 instruments and Shape Sound.*
+
+![DarkToneDAW Lite PC playlist](screenshots/06-pc-playlist.png)
+*Real screenshot — Playlist: arrange patterns, vocal tracks and clips into the song.*
+
+Everything from the phone version is here: Pattern, Keys, Piano Roll,
+Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
+record vocals alone/over music, whole-mix bounce, beatbox to blocks,
+per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
+load audio/MIDI/samples, export WAV/stems/MIDI.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.3.1-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.3.2-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
