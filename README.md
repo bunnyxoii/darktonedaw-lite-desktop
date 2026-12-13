@@ -17,6 +17,12 @@ Computer keyboard plays the keys: **A S D F G H J K L ; '** are the white keys,
 **Q W E R T Y U I O P** are the black keys, **Z/X** shift octave. Labels are on
 the keys.
 
+Made specifically for.... Goth, industrial, hellektro, aggrotech, EBM, dark electro, emo, metal, hyperpop — block step sequencer, piano roll, wide pop-up keys, make a beat and it fills in the blocks, pitch-cluster monster vocal presets, editable loops, load your own sounds and MIDI, export your songs. Vocal tools.
+
+Don't let the tiny size fool you, it is feature-packed, you will love it. I was so sick of ads and online bullshit I made one.
+
+#hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #freeapp #pc #linux #daw #free #music #musicmaking #musicmaker #hyperpop #emo #scene
+
 ## Screenshots
 
 ![DarkToneDAW Lite PC grid and keys layout mockup](screenshots/01-desktop.png)
