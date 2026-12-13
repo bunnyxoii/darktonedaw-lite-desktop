@@ -21,7 +21,7 @@ Made specifically for.... Goth, industrial, hellektro, aggrotech, EBM, dark elec
 
 Don't let the tiny size fool you, it is feature-packed, you will love it. I was so sick of ads and online bullshit I made one.
 
-#hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #musicmaker #hyperpop  #emo #scene #synth
+#hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
 ## Screenshots
 
 ![DarkToneDAW Lite PC vocals, record options and 36 presets](screenshots/02-pc-vocals-record-presets.png)
