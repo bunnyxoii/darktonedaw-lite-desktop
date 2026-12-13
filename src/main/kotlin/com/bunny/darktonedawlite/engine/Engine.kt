@@ -84,6 +84,8 @@ class RenderSession(
     @Volatile var patternVocalTrackId: Int? = null
     /** When false, song mode stops scheduling at the song end (offline tail). */
     var loopSong: Boolean = true
+    /** Full whole-song pattern played through to its end (+tail). */
+    @Volatile var patternFinished: Boolean = false
 
     /**
      * Stem rendering: when set, only channels whose instrument is this one
@@ -306,6 +308,7 @@ class RenderSession(
     fun currentPattern(): Pattern? = project.patterns.getOrNull(patternIndex)
 
     fun seekStep(step: Double) {
+        patternFinished = false
         playheadStep = step.coerceAtLeast(0.0)
         voices.clear()
         liveVoices.clear()
@@ -490,7 +493,25 @@ class RenderSession(
             // (the UI normalizes on load; this keeps the engine
             // consistent even before that).
             val len = GridLength.normalize(pattern.lengthSteps).toDouble()
-            if (patternVocals && includeVocalClips && vocalsAudible()) {
+            if (GridLength.isFull(pattern.lengthSteps)) {
+                // Full: whole-song grid, plays through ONCE, no loop.
+                if (startStep < len) {
+                    collectPatternNotes(pattern, 0.0, startStep, endStep, sps)
+                    if (patternVocals && includeVocalClips && vocalsAudible()) {
+                        val fromBar = patternVocalFromBar()
+                        if (fromBar != null) for (clip in project.vocalClips) {
+                            if (!patternClipIncluded(clip)) continue
+                            val track = TrackMix.trackFor(project, clip)
+                            val clipStep = patternVocalOffsetSteps(clip, track, fromBar)
+                            if (clipStep >= startStep && clipStep < endStep) {
+                                val raw = vocalAudioFor(clip, track) ?: continue
+                                val offset = ((clipStep - startStep) * sps).roundToInt()
+                                vocalPlaybacks.add(VocalPlayback(clip, raw, -offset, track))
+                            }
+                        }
+                    }
+                }
+            } else if (patternVocals && includeVocalClips && vocalsAudible()) {
                 // Vocals + grid together: the grid repeats every
                 // [len] steps under the vocals, the vocals start
                 // once per even loop, both restart together.
@@ -828,7 +849,15 @@ class RenderSession(
                     currentPattern()?.lengthSteps ?: GridLength.DEFAULT_STEPS
                 ).toDouble()
             }
-            if (playheadStep >= len) playheadStep %= len
+            val pat = currentPattern()
+            if (pat != null && GridLength.isFull(pat.lengthSteps)) {
+                // No loop: clamp at the end, finish after the tail.
+                if (playheadStep >= len + SAMPLE_RATE * 2.0 / sps) {
+                    patternFinished = true
+                }
+                // Playhead runs past the end through the tail;
+                // the UI clamps its display column.
+            } else if (playheadStep >= len) playheadStep %= len
         } else if (loopSong) {
             val songSteps = project.songLengthBars() * project.stepsPerBar.coerceIn(4, 32).toDouble()
             if (songSteps > 0 && playheadStep >= songSteps) playheadStep %= songSteps

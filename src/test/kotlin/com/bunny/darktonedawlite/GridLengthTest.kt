@@ -122,7 +122,7 @@ class GridLengthTest {
         assertEquals(16, GridLength.normalize(8))
         assertEquals(32, GridLength.normalize(24))
         assertEquals(64, GridLength.normalize(48))
-        assertEquals(64, GridLength.normalize(128))
+        assertEquals(128, GridLength.normalize(128)) // Full preserved
     }
 
     @Test
@@ -144,6 +144,62 @@ class GridLengthTest {
         val audio = renderPatternVocals(loaded, emptyMap(), 4.5)
         assertTrue(windowRms(audio, 0.0, 0.4) > 0.03)
         assertTrue(windowRms(audio, 2.0, 2.4) > 0.03)
+    }
+
+
+    @Test
+    fun gridFullSizeAlwaysSwitchChoosesLoopPoint() {
+        // Bunny: full-size grid always; 16/32/64 only chooses
+        // where it starts over; Full = whole song, no loop.
+        assertEquals(64, GridLength.columnsShown(16))
+        assertEquals(64, GridLength.columnsShown(32))
+        assertEquals(64, GridLength.columnsShown(64))
+        assertEquals(256, GridLength.columnsShown(256))
+        assertEquals(16, GridLength.loopSteps(16))
+        assertEquals(32, GridLength.loopSteps(32))
+        assertEquals(64, GridLength.loopSteps(64))
+        assertTrue(!GridLength.isFull(64))
+        assertTrue(GridLength.isFull(128))
+        assertEquals(112, GridLength.normalize(100))
+        assertEquals(256, GridLength.normalize(256))
+        // Whole-song length covers song + notes, min 128, bar-rounded.
+        // Full fits a whole 3-minute song at the tempo.
+        assertEquals(1440, GridLength.wholeSongSteps(32, 10, 120.0))
+        assertEquals(1680, GridLength.wholeSongSteps(32, 10, 140.0))
+        assertEquals(2400, GridLength.wholeSongSteps(32, 10, 200.0))
+        assertEquals(1680, GridLength.wholeSongSteps(512, 10, 140.0))
+        assertEquals(GridLength.MAX_STEPS,
+            GridLength.wholeSongSteps(99999, 0))
+        assertTrue(GridLength.label(256).startsWith("Full"))
+        // Full vocal loop is the whole grid once, never repeats.
+        assertEquals(256, GridLength.vocalLoopSteps(256, 300.0))
+    }
+
+    @Test
+    fun fullGridPlaysWholeSongOnceNoLoop() {
+        // Note near the end of a Full grid sounds; nothing repeats
+        // back at the start after the end.
+        val (project, _) = kickOnlyProject(128, listOf(0.0, 112.0))
+        val session = com.bunny.darktonedawlite.engine.RenderSession(project)
+        session.mode = com.bunny.darktonedawlite.engine.PlayMode.PATTERN
+        session.seekStep(0.0)
+        val sps = session.samplesPerStep()
+        val total = ((128 + 40) * sps).toInt()
+        val out = FloatArray(total * 2)
+        var done = 0
+        while (done < total) {
+            val block = session.renderBlock(minOf(4096, total - done))
+            System.arraycopy(block, 0, out, done * 2, block.size)
+            done += block.size / 2
+        }
+        fun rmsAt(step: Double): Double {
+            val from = (step * sps).toInt() * 2
+            return rmsOf(out.copyOfRange(from, minOf(out.size, from + 9600)))
+        }
+        assertTrue(rmsAt(0.0) > 0.01)
+        assertTrue(rmsAt(112.0) > 0.01)
+        assertTrue(session.patternFinished)
+        assertTrue(session.playheadStep >= 128.0)
     }
 
     // ---- Even vocal loop maths --------------------------------------

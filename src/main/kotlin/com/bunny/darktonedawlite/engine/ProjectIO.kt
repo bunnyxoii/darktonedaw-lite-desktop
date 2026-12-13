@@ -360,7 +360,7 @@ object ProjectIO {
                 // A saved length is preserved exactly (old 16-step
                 // songs stay 16); a missing one is an old file, so
                 // it means the old 16-step grid, not the new default.
-                lengthSteps = p.dbl("lengthSteps", 16.0).toInt().coerceIn(1, 256),
+                lengthSteps = p.dbl("lengthSteps", 16.0).toInt().coerceIn(1, 4096),
                 channels = mutableListOf()
             )
             for (cAny in p.list("channels")) {

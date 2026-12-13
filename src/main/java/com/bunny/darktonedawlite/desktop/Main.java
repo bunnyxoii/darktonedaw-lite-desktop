@@ -20,7 +20,11 @@ import java.util.zip.*;
  *  (that is the paid CryptWave), no keyboard-target switch: the computer
  *  keyboard plays the keys. */
 public class Main {
-    static final String VERSION = "2.3.2";
+    static final String VERSION = "2.3.3";
+    // Fixed square size: the grid itself grows with 16/32/64 and
+    // scrolls sideways. Never squeeze more steps into the same
+    // width (that made the sound longer but the grid no bigger).
+    static final int GRID_CELL_W = 44, GRID_HEADER_H = 20, ROLL_CELL_W = 36;
     static final String[] TAB_NAMES = {"Pattern","Keys","Piano Roll","Playlist","Instruments","Effects","Vocals","Loops","Mixer","Project"};
     Project project = DemoProject.INSTANCE.create();
     RenderSession session;
@@ -90,11 +94,16 @@ public class Main {
         System.out.println("SELFTEST version="+VERSION+" instruments="+InstrumentId.values().length
           +" vocalPresets="+VocalPreset.values().length+" loops="+Loops.INSTANCE.library().size()
           +" renderSamples="+audio.length+" peak="+peak+" roundtripPatterns="+p2.getPatterns().size()
+          +" gridWidths16_32_64="+GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)+"/"
+          +GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)+"/"+GridLength.INSTANCE.widthUnits(64,GRID_CELL_W)
           +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length+" tabs="+TAB_NAMES.length);
-        if (peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36) System.exit(1);
+        if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     Pattern pattern(){ selPattern=Math.max(0,Math.min(selPattern,project.getPatterns().size()-1)); return project.getPatterns().get(selPattern); }
+    int wholeSongSteps(){ int furthest=0; for(Channel c:pattern().getChannels()) for(NoteEvent n:c.getNotes()) furthest=Math.max(furthest,(int)n.getStartStep());
+        int vocalEnd=0; for(VocalClip v:project.getVocalClips()) vocalEnd=Math.max(vocalEnd,(v.getStartBar()+1)*project.getStepsPerBar());
+        return GridLength.INSTANCE.wholeSongSteps(Math.max(project.songLengthBars()*project.getStepsPerBar(),vocalEnd),furthest,project.getBpm()); }
     Channel channel(){ Pattern p=pattern(); selRow=Math.max(0,Math.min(selRow,p.getChannels().size()-1)); return p.getChannels().get(selRow); }
     VocalTrack track(){ TrackMix.INSTANCE.ensureTracks(project); selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1)); return project.getVocalTracks().get(selTrack); }
     Path homeDir(){ return Paths.get(System.getProperty("user.home"),"DarkToneDAWLite"); }
@@ -219,8 +228,11 @@ public class Main {
         p.add(patternBox);
         p.add(btn("+ Pattern",e->{pushUndo(); project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),pattern().getLengthSteps(),Channel.Companion.defaultChannels()));
             project.getBlocks().add(new Block(project.getPatterns().size()-1,project.songLengthBars())); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); changed();}));
-        p.add(lab("Grid")); gridLenBox=new JComboBox<>(new String[]{"16","32","64"}); gridLenBox.setFocusable(false);
-        gridLenBox.addActionListener(e->{ if(!refreshing){ pushUndo(); pattern().setLengthSteps(Integer.parseInt((String)gridLenBox.getSelectedItem())); changed(); }});
+        p.add(lab("Grid")); gridLenBox=new JComboBox<>(new String[]{"16","32","64","Full"}); gridLenBox.setFocusable(false);
+        gridLenBox.addActionListener(e->{ if(!refreshing){ pushUndo(); String pick=(String)gridLenBox.getSelectedItem();
+            int n=pick.equals("Full")?wholeSongSteps():Integer.parseInt(pick); pattern().setLengthSteps(n); changed();
+            status(n>64?("Full whole-song grid: "+n+" steps, plays through once, no loop.")
+                :("Music now starts over every "+n+" steps. The grid always shows all 64 squares \u2014 squares past step "+n+" are dimmed and wait until the loop is longer.")); }});
         p.add(gridLenBox);
         p.add(btn("↩ Undo",e->undo())); p.add(btn("↪ Redo",e->redo()));
         p.add(tog("● Record (overdub keys)",recordArm,on->{recordArm=on; if(on){overdubLayer=Overdub.INSTANCE.beginPass(project,"Keys pass"); playPattern(true);} status(on?"Record ON — play keys over the loop, each pass is a layer.":"Record off.");}));
@@ -237,7 +249,7 @@ public class Main {
             int sel=tabs.getSelectedIndex();
             patternBox.removeAllItems(); for(Pattern p:project.getPatterns()) patternBox.addItem(p.getName());
             patternBox.setSelectedIndex(Math.min(selPattern,project.getPatterns().size()-1));
-            gridLenBox.setSelectedItem(String.valueOf(pattern().getLengthSteps()));
+            gridLenBox.setSelectedItem(pattern().getLengthSteps()>64?"Full":String.valueOf(pattern().getLengthSteps()));
             if(bpmSpin!=null && Math.abs(((Number)bpmSpin.getValue()).doubleValue()-project.getBpm())>0.01) bpmSpin.setValue(project.getBpm());
             JPanel content = switch(sel){
                 case 0->patternTab(); case 1->keysTab(); case 2->pianoTab(); case 3->playlistTab();
@@ -313,7 +325,7 @@ public class Main {
                 if(confirm("Remove "+channel().displayName()+" from every pattern?")){pushUndo(); for(Pattern p:project.getPatterns()) if(selRow<p.getChannels().size()) p.getChannels().remove(selRow); selRow=0; changed();}})));
         main.add(scroll(rows),BorderLayout.WEST);
         JPanel grid=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintGrid(g);} };
-        grid.setBackground(new Color(24,18,32)); grid.setPreferredSize(new Dimension(980,Math.max(420,pat.getChannels().size()*34)));
+        grid.setBackground(new Color(24,18,32)); grid.setPreferredSize(new Dimension(GridLength.INSTANCE.columnsShown(pat.getLengthSteps())*GRID_CELL_W,GRID_HEADER_H+Math.max(420,pat.getChannels().size()*34)));
         grid.addMouseListener(new MouseAdapter(){
             public void mouseClicked(MouseEvent e){ gridClick(e,grid); }
         });
@@ -337,23 +349,31 @@ public class Main {
         return root;
     }
     void paintGrid(Graphics g){
-        Pattern pat=pattern(); int steps=pat.getLengthSteps(), rows=pat.getChannels().size();
-        int cw=Math.max(16,980/Math.max(1,steps)), ch=34;
+        Pattern pat=pattern(); int loop=pat.getLengthSteps(), steps=GridLength.INSTANCE.columnsShown(loop), rows=pat.getChannels().size();
+        int cw=GRID_CELL_W, ch=34;
+        g.setFont(new Font("SansSerif",Font.BOLD,12));
+        java.awt.Rectangle clip=g.getClipBounds(); int s0=clip==null?0:Math.max(0,clip.x/cw-1), s1=clip==null?steps:Math.min(steps,(clip.x+clip.width)/cw+2);
+        for(int s=s0;s<s1;s++){ g.setColor(s==loop?new Color(255,80,80):s>=loop?new Color(120,100,150):s%16==0?new Color(200,140,255):fg);
+            g.drawString((s==loop?"\u21a9":"")+(s+1),s*cw+4,14); }
+        g.translate(0,GRID_HEADER_H);
         for(int r=0;r<rows;r++){ Channel c=pat.getChannels().get(r);
-            for(int s=0;s<steps;s++){ g.setColor(r==selRow?new Color(70,40,90):(s%16<8?new Color(38,28,52):new Color(30,22,44)));
+            for(int s=s0;s<s1;s++){ g.setColor(s>=loop?new Color(20,15,28):r==selRow?new Color(70,40,90):(s%16<8?new Color(38,28,52):new Color(30,22,44)));
                 g.fillRect(s*cw+1,r*ch+1,cw-2,ch-2); }
             for(NoteEvent n:c.getNotes()){ int s=(int)Math.round(n.getStartStep()); if(s<0||s>=steps)continue;
-                g.setColor(n.hasBlockAdjustments()?new Color(255,180,60):accent);
+                g.setColor(s>=loop?new Color(110,90,140):n.hasBlockAdjustments()?new Color(255,180,60):accent);
                 g.fillRoundRect(s*cw+2,r*ch+5,cw-4,ch-10,6,6);
                 if(n.hasBlockAdjustments()){g.setColor(Color.BLACK); g.setFont(new Font("SansSerif",Font.BOLD,11)); g.drawString("★",s*cw+3,r*ch+16);} }
             if(stepInputOn && r==stepInput.getChannelIndex()){ g.setColor(Color.CYAN); g.drawRect(stepInput.getStep()*cw+1,r*ch+1,cw-2,ch-2); }
         }
-        if(playing){ int s=(int)Math.floor(session.getPlayheadStep())%steps; g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }
+        g.setColor(new Color(150,90,220));
+        for(int s=0;s<=steps;s+=16) g.fillRect(s*cw-1,0,2,rows*ch);
+        g.setColor(new Color(255,60,80)); g.fillRect(loop*cw-2,0,4,rows*ch); // start-over boundary
+        if(playing){ int s=Math.min(loop-1,(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }
     }
     void gridClick(MouseEvent e,JPanel grid){
-        Pattern pat=pattern(); int steps=pat.getLengthSteps();
-        int cw=Math.max(16,980/Math.max(1,steps)), ch=34;
-        int s=e.getX()/cw, r=e.getY()/ch;
+        Pattern pat=pattern(); int steps=GridLength.INSTANCE.columnsShown(pat.getLengthSteps());
+        int cw=GRID_CELL_W, ch=34;
+        int s=e.getX()/cw, r=(e.getY()-GRID_HEADER_H)/ch;
         if(r<0||r>=pat.getChannels().size()||s<0||s>=steps) return;
         selRow=r; Channel c=pat.getChannels().get(r);
         NoteEvent found=null; for(NoteEvent n:c.getNotes()) if(Math.round(n.getStartStep())==s) found=n;
@@ -558,14 +578,14 @@ public class Main {
             btn("Hear Everything",e->{session.setSoloChannelIndex(null); playPattern(true);}),
             btn("Clear Row",e->{if(confirm("Clear this row?")){pushUndo(); channel().getNotes().clear(); changed();}})));
         JPanel roll=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintRoll(g);} };
-        roll.setBackground(new Color(22,16,32)); roll.setPreferredSize(new Dimension(1380,640));
+        roll.setBackground(new Color(22,16,32)); roll.setPreferredSize(new Dimension(60+GridLength.INSTANCE.columnsShown(pattern().getLengthSteps())*ROLL_CELL_W,640));
         roll.addMouseListener(new MouseAdapter(){ public void mouseClicked(MouseEvent e){ rollClick(e); }});
         root.add(scroll(roll));
         root.add(lab("Click to add a note, click a note to remove it. Right-click a note to adjust just that note. Notes from every row show faint; the chosen row is bright."));
         return root;
     }
     void paintRoll(Graphics g){
-        int steps=pattern().getLengthSteps(), cw=Math.max(16,1320/steps), rh=26, rows=25;
+        int loop=pattern().getLengthSteps(), steps=GridLength.INSTANCE.columnsShown(loop), cw=ROLL_CELL_W, rh=26, rows=25;
         for(int r=0;r<rows;r++){ int midi=pianoTop-r; boolean black=new boolean[]{false,true,false,true,false,false,true,false,true,false,true,false}[Math.floorMod(midi,12)];
             g.setColor(black?new Color(28,20,40):new Color(36,26,52)); g.fillRect(60,r*rh,steps*cw,rh-1);
             g.setColor(fg); g.setFont(new Font("SansSerif",Font.PLAIN,12)); g.drawString(noteName(midi),8,r*rh+17); }
@@ -573,10 +593,11 @@ public class Main {
             for(NoteEvent n:c.getNotes()){ int r=pianoTop-n.getMidi(); if(r<0||r>=rows)continue;
                 g.setColor(ci==selRow?accent:new Color(120,100,150));
                 g.fillRoundRect(60+(int)(n.getStartStep()*cw)+1,r*rh+3,Math.max(8,(int)(n.getLengthSteps()*cw)-2),rh-6,5,5); } }
-        if(playing){ int s=(int)Math.floor(session.getPlayheadStep())%steps; g.setColor(new Color(120,255,180)); g.fillRect(60+s*cw,0,2,rows*rh); }
+        g.setColor(new Color(255,60,80)); g.fillRect(60+loop*cw-1,0,3,rows*rh);
+        if(playing){ int s=Math.min(loop-1,(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(60+s*cw,0,2,rows*rh); }
     }
     void rollClick(MouseEvent e){
-        int steps=pattern().getLengthSteps(), cw=Math.max(16,1320/steps), rh=26;
+        int steps=GridLength.INSTANCE.columnsShown(pattern().getLengthSteps()), cw=ROLL_CELL_W, rh=26;
         int s=(e.getX()-60)/cw, r=e.getY()/rh; if(s<0||s>=steps||r<0||r>=25) return;
         int midi=pianoTop-r; Channel c=channel(); NoteEvent found=null;
         for(NoteEvent n:c.getNotes()) if(n.getMidi()==midi && s>=n.getStartStep() && s<n.getStartStep()+n.getLengthSteps()) found=n;
@@ -1065,7 +1086,7 @@ public class Main {
             try{ AudioFormat fmt=new AudioFormat(48000,16,2,true,false);
                 SourceDataLine line=AudioSystem.getSourceDataLine(fmt); line.open(fmt,8192); line.start();
                 byte[] buf=new byte[1024*4]; short[] shorts=new short[2048];
-                while(playing){ float[] block=session.renderBlock(1024);
+                while(playing){ float[] block=session.renderBlock(1024); if(session.getPatternFinished()){ playing=false; SwingUtilities.invokeLater(()->status.setText("Full grid finished \u2014 whole song played, no loop.")); }
                     for(int i=0;i<block.length;i++){ short s=(short)(Math.max(-1,Math.min(1,block[i]))*32767);
                         shorts[i]=s; buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
                     if(capturingMix && mixCapture!=null) mixCapture.addBlock(shorts);

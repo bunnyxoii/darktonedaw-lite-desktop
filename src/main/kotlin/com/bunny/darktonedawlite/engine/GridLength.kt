@@ -29,10 +29,37 @@ object GridLength {
     /** Bars of 4/4 in [steps] (16 steps = 1 bar). */
     fun bars(steps: Int): Int = maxOf(1, (steps + STEPS_PER_BAR - 1) / STEPS_PER_BAR)
 
-    /** Plain label, e.g. "32 steps (2 bars)". */
+    /** Plain label, e.g. "32 steps (2 bars)" / Full whole song. */
     fun label(steps: Int): String {
         val b = bars(steps)
-        return "$steps steps ($b ${if (b == 1) "bar" else "bars"})"
+        return if (isFull(steps)) {
+            "Full — whole song, no loop ($steps steps, $b bars)"
+        } else {
+            "$steps steps ($b ${if (b == 1) "bar" else "bars"})"
+        }
+    }
+
+    /** Full = longer than 64: whole-song grid, plays through, no loop. */
+    fun isFull(steps: Int): Boolean = steps > 64
+
+    /** Longest grid we build (256 bars — past a 3-minute song). */
+    const val MAX_STEPS = 4096
+
+    /**
+     * How long Full is for this song: long enough for a whole
+     * 3-minute song at [bpm] (3 min of 16th steps), the song's
+     * bars, and every note already in the pattern, with a bar of
+     * headroom — rounded up to whole bars, capped at [MAX_STEPS].
+     */
+    fun wholeSongSteps(
+        songSteps: Int, furthestNoteStep: Int, bpm: Double = 120.0
+    ): Int {
+        val threeMinutes = ceil(
+            180.0 * bpm.coerceIn(30.0, 300.0) / 60.0 * 4.0
+        ).toInt()
+        val need = maxOf(128, threeMinutes, songSteps, furthestNoteStep + 17)
+        val rounded = ((need + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
+        return rounded.coerceAtMost(MAX_STEPS)
     }
 
     /**
@@ -44,7 +71,12 @@ object GridLength {
     fun normalize(steps: Int): Int = when {
         steps <= 16 -> 16
         steps <= 32 -> 32
-        else -> 64
+        steps <= 64 -> 64
+        // Full whole-song lengths are preserved (rounded to bars).
+        else -> minOf(
+            MAX_STEPS,
+            ((steps + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
+        )
     }
 
     /**
@@ -56,8 +88,30 @@ object GridLength {
      * where the last vocal ends, in steps from where the first
      * vocal starts (0 or less = no vocals, just the grid).
      */
+    /** Minimum full-size grid shown: all 64 squares. */
+    const val FULL_STEPS = 64
+
+    /**
+     * How many step columns the grid SHOWS: always full size —
+     * at least all 64 squares, and for Full the whole-song length
+     * itself, so the grid is long enough for the whole song. The
+     * 16/32/64 switch only chooses where the music starts over
+     * (marked on the grid); Full never starts over, it plays the
+     * whole grid through and stops. Squares past a 16/32/64 loop
+     * point are dimmed but still editable. (Bunny, Dec 13.)
+     */
+    fun columnsShown(steps: Int): Int = maxOf(FULL_STEPS, normalize(steps))
+
+    /** Where the music starts over (Full: at its whole-song end). */
+    fun loopSteps(steps: Int): Int = normalize(steps)
+
+    /** On-screen grid width at a fixed [cellWidth] per step. */
+    fun widthUnits(steps: Int, cellWidth: Int): Int =
+        columnsShown(steps) * cellWidth
+
     fun vocalLoopSteps(patternSteps: Int, vocalExtentSteps: Double): Int {
         val grid = normalize(patternSteps)
+        if (isFull(patternSteps)) return grid // whole song, no loop
         if (vocalExtentSteps <= grid) return grid
         return (ceil(vocalExtentSteps / grid) * grid).toInt()
     }

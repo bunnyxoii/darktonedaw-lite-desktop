@@ -46,8 +46,16 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v2.3.3 — the grid really gets bigger
+
+The grid is always full size (all 64 squares, scroll sideways, step
+numbers + bar lines + red start-over line). Grid length 16 / 32 / 64
+only chooses where the music starts over, and **Full** makes the grid
+long enough for the whole song, played through with no loop; squares past a loop point are dimmed
+but editable. Piano roll is full size the same way.
+
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.3.2-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.3.3-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

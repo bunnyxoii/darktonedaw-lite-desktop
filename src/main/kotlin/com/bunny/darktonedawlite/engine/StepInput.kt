@@ -34,7 +34,7 @@ class StepInputState(
         chord: Boolean = false
     ): Boolean {
         val channel = pattern.channels.getOrNull(channelIndex) ?: return false
-        if (step !in 0 until pattern.lengthSteps) return false
+        if (step !in 0 until GridLength.columnsShown(pattern.lengthSteps)) return false
         // Replace same pitch at same step; other pitches stay (chords).
         channel.notes.removeAll {
             it.midi == midi && floor(it.startStep).toInt() == step
@@ -55,12 +55,23 @@ class StepInputState(
     fun advanceSelection(pattern: Pattern) {
         when (mode) {
             StepInputMode.BLOCK, StepInputMode.ROW -> {
+                // Advance within the loop in 16/32/64, across the
+                // whole grid in Full (whole 3-minute song), and
+                // across the full grid when writing past the loop.
+                val shown = if (
+                    GridLength.isFull(pattern.lengthSteps) ||
+                    step >= pattern.lengthSteps
+                ) {
+                    GridLength.columnsShown(pattern.lengthSteps)
+                } else {
+                    pattern.lengthSteps
+                }
                 var next = step + direction
-                if (next >= pattern.lengthSteps) {
-                    next = if (wrap) 0 else pattern.lengthSteps - 1
+                if (next >= shown) {
+                    next = if (wrap) 0 else shown - 1
                 }
                 if (next < 0) {
-                    next = if (wrap) pattern.lengthSteps - 1 else 0
+                    next = if (wrap) shown - 1 else 0
                 }
                 step = next
             }
@@ -133,7 +144,7 @@ class StepInputState(
 
     /** Fill the selected column: same note on every channel at this step. */
     fun fillColumn(pattern: Pattern, midi: Int, velocity: Float = 0.9f): Int {
-        if (step !in 0 until pattern.lengthSteps) return 0
+        if (step !in 0 until GridLength.columnsShown(pattern.lengthSteps)) return 0
         var written = 0
         for (channel in pattern.channels) {
             channel.notes.removeAll {

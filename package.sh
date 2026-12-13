@@ -2,7 +2,7 @@
 set -e
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=2.3.2
+V=2.3.3
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
 cd build/classes && $JAVA_HOME/bin/jar cfe ../../staging/app/DarkToneDAW-Lite.jar com.bunny.darktonedawlite.desktop.Main . >/dev/null && cd ../..
@@ -58,7 +58,8 @@ chmod +x dist/DarkToneDAW-Lite-$V-x86_64.AppImage
 mkdir -p staging/win/DarkToneDAW-Lite
 python3 - <<'PY'
 import zipfile, pathlib
-z=zipfile.ZipFile('/tmp/win-jre.zip')
+import os
+z=zipfile.ZipFile('/tmp/win-jre.zip' if os.path.exists('/tmp/win-jre.zip') else os.path.expanduser('~/workspace/toolchain/win-jre.zip'))
 out=pathlib.Path('staging/win/DarkToneDAW-Lite/runtime')
 for n in z.namelist():
     parts=n.split('/',1)
@@ -77,13 +78,13 @@ BAT
 python3 - <<'PY'
 import zipfile,pathlib
 src=pathlib.Path('staging/win/DarkToneDAW-Lite')
-with zipfile.ZipFile('dist/DarkToneDAW-Lite-2.3.2-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile('dist/DarkToneDAW-Lite-2.3.3-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
     for p in src.rglob('*'):
         if p.is_file(): z.write(p, 'DarkToneDAW-Lite/'+str(p.relative_to(src)))
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "DarkToneDAW Lite"
-OutFile "../dist/DarkToneDAW-Lite-2.3.2-Setup.exe"
+OutFile "../dist/DarkToneDAW-Lite-2.3.3-Setup.exe"
 InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
 RequestExecutionLevel admin
 Page directory
