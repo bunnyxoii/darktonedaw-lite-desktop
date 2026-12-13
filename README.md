@@ -17,6 +17,20 @@ Computer keyboard plays the keys: **A S D F G H J K L ; '** are the white keys,
 **Q W E R T Y U I O P** are the black keys, **Z/X** shift octave. Labels are on
 the keys.
 
+## Screenshots
+
+![DarkToneDAW Lite PC grid and keys layout mockup](screenshots/01-desktop.png)
+*Layout mockup picture — grid and keys on PC.*
+
+![DarkToneDAW Lite PC vocals layout mockup](screenshots/02-pc-vocals.png)
+*Layout mockup picture — vocals on PC: record alone or over music, 36 presets, Pitch + Tone.*
+
+![DarkToneDAW Lite PC instruments and grid layout mockup](screenshots/03-pc-instruments-grid.png)
+*Layout mockup picture — 109 instruments and the step grid on PC.*
+
+![DarkToneDAW Lite PC keyboard record layout mockup](screenshots/04-pc-keyboard-record.png)
+*Layout mockup picture — computer keyboard plays the keys, record into the chart.*
+
 ## Which file do I download?
 - **Windows:** `DarkToneDAW-Lite-2.3.1-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
@@ -28,9 +42,6 @@ the keys.
   `.tar.gz` portable (unpack, run `DarkToneDAW-Lite`).
 
 Nothing else to install — the runtime is bundled.
-
-![DarkToneDAW Lite desktop layout mockup](screenshots/01-desktop.png)
-*Layout mockup picture.*
 
 ## Donate
 **Donate: Cash App $Zoeflapjacks**
