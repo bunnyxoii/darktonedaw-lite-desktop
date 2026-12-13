@@ -1,0 +1,106 @@
+#!/bin/bash
+set -e
+export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
+cd "$(dirname "$0")"
+V=2.3.1
+rm -rf dist staging && mkdir -p dist staging/app
+# fat jar
+cd build/classes && $JAVA_HOME/bin/jar cfe ../../staging/app/DarkToneDAW-Lite.jar com.bunny.darktonedawlite.desktop.Main . >/dev/null && cd ../..
+cd /tmp && rm -rf stdlibx && mkdir stdlibx && cd stdlibx && $JAVA_HOME/bin/jar xf $HOME/workspace/darktonedaw-lite-desktop/build/kotlin-stdlib.jar && rm -rf META-INF && $JAVA_HOME/bin/jar uf $HOME/workspace/darktonedaw-lite-desktop/staging/app/DarkToneDAW-Lite.jar . && cd $HOME/workspace/darktonedaw-lite-desktop
+cp README.md LICENSE staging/app/ 2>/dev/null || true
+# linux runtime via jlink
+$JAVA_HOME/bin/jlink --add-modules java.base,java.desktop,java.logging --strip-debug --no-header-files --no-man-pages --compress=2 --output staging/linux-runtime
+mkdir -p staging/linux/DarkToneDAW-Lite
+cp -r staging/linux-runtime staging/linux/DarkToneDAW-Lite/runtime
+cp staging/app/DarkToneDAW-Lite.jar README.md LICENSE staging/linux/DarkToneDAW-Lite/
+cat > staging/linux/DarkToneDAW-Lite/DarkToneDAW-Lite <<'SH'
+#!/bin/sh
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/runtime/bin/java" -jar "$DIR/DarkToneDAW-Lite.jar" "$@"
+SH
+chmod +x staging/linux/DarkToneDAW-Lite/DarkToneDAW-Lite
+cp icon.png staging/linux/DarkToneDAW-Lite/ 2>/dev/null || true
+tar -czf dist/DarkToneDAW-Lite-$V-linux-x64.tar.gz -C staging/linux DarkToneDAW-Lite
+# deb + rpm via fpm
+mkdir -p staging/pkgroot/opt staging/pkgroot/usr/share/applications staging/pkgroot/usr/share/icons/hicolor/256x256/apps
+cp -r staging/linux/DarkToneDAW-Lite staging/pkgroot/opt/
+cp icon.png staging/pkgroot/usr/share/icons/hicolor/256x256/apps/darktonedaw-lite.png
+cat > staging/pkgroot/usr/share/applications/darktonedaw-lite.desktop <<'DT'
+[Desktop Entry]
+Name=DarkToneDAW Lite
+Comment=Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal
+Exec=/opt/DarkToneDAW-Lite/DarkToneDAW-Lite
+Icon=darktonedaw-lite
+Type=Application
+Categories=AudioVideo;Audio;Music;
+DT
+export PATH=$HOME/workspace/editor-build/tool-debs/bin:$PATH
+FPM=$(ls $HOME/.cache/electron-builder/fpm@2.1.4/*/fpm | head -1)
+"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 36 vocal presets, offline, no account, no ads." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
+"$FPM" -s dir -t rpm -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-x86_64.rpm opt usr
+# AppImage: AppDir + mksquashfs + runtime
+mkdir -p staging/AppDir/usr
+cp -r staging/linux/DarkToneDAW-Lite staging/AppDir/usr/
+cp staging/pkgroot/usr/share/applications/darktonedaw-lite.desktop staging/AppDir/
+cp icon.png staging/AppDir/darktonedaw-lite.png
+cat > staging/AppDir/AppRun <<'SH'
+#!/bin/sh
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/usr/DarkToneDAW-Lite/DarkToneDAW-Lite" "$@"
+SH
+chmod +x staging/AppDir/AppRun
+MKSQ=$(find $HOME/.cache/electron-builder/appimage-12.0.1 -path '*linux-x64/mksquashfs' | head -1)
+RUNTIME=$(find $HOME/.cache/electron-builder/appimage-12.0.1 -path '*runtime-x64*' -type f | head -1)
+"$MKSQ" staging/AppDir /tmp/app.squashfs -root-owned -noappend -comp gzip >/dev/null
+cat "$RUNTIME" /tmp/app.squashfs > dist/DarkToneDAW-Lite-$V-x86_64.AppImage
+chmod +x dist/DarkToneDAW-Lite-$V-x86_64.AppImage
+# Windows portable + NSIS installer with bundled JRE
+mkdir -p staging/win/DarkToneDAW-Lite
+python3 - <<'PY'
+import zipfile, pathlib
+z=zipfile.ZipFile('/tmp/win-jre.zip')
+out=pathlib.Path('staging/win/DarkToneDAW-Lite/runtime')
+for n in z.namelist():
+    parts=n.split('/',1)
+    if len(parts)<2 or not parts[1]: continue
+    dest=out/parts[1]
+    if n.endswith('/'): dest.mkdir(parents=True,exist_ok=True)
+    else:
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(z.read(n))
+PY
+cp staging/app/DarkToneDAW-Lite.jar README.md LICENSE staging/win/DarkToneDAW-Lite/
+cat > staging/win/DarkToneDAW-Lite/DarkToneDAW-Lite.bat <<'BAT'
+@echo off
+start "" "%~dp0runtime\bin\javaw.exe" -jar "%~dp0DarkToneDAW-Lite.jar"
+BAT
+python3 - <<'PY'
+import zipfile,pathlib
+src=pathlib.Path('staging/win/DarkToneDAW-Lite')
+with zipfile.ZipFile('dist/DarkToneDAW-Lite-2.3.1-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+    for p in src.rglob('*'):
+        if p.is_file(): z.write(p, 'DarkToneDAW-Lite/'+str(p.relative_to(src)))
+PY
+cat > staging/installer.nsi <<'NSI'
+Name "DarkToneDAW Lite"
+OutFile "../dist/DarkToneDAW-Lite-2.3.1-Setup.exe"
+InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
+RequestExecutionLevel admin
+Page directory
+Page instfiles
+Section
+  SetOutPath "$INSTDIR"
+  File /r "win\DarkToneDAW-Lite\*.*"
+  CreateShortcut "$DESKTOP\DarkToneDAW Lite.lnk" "$INSTDIR\runtime\bin\javaw.exe" '-jar "$INSTDIR\DarkToneDAW-Lite.jar"' "$INSTDIR\runtime\bin\javaw.exe"
+  CreateDirectory "$SMPROGRAMS\DarkToneDAW Lite"
+  CreateShortcut "$SMPROGRAMS\DarkToneDAW Lite\DarkToneDAW Lite.lnk" "$INSTDIR\runtime\bin\javaw.exe" '-jar "$INSTDIR\DarkToneDAW-Lite.jar"'
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+SectionEnd
+Section "Uninstall"
+  RMDir /r "$INSTDIR"
+  Delete "$DESKTOP\DarkToneDAW Lite.lnk"
+SectionEnd
+NSI
+MAKENSIS=$(ls $HOME/.cache/electron-builder/nsis-3.0.4.1/*/linux/makensis | head -1)
+"$MAKENSIS" staging/installer.nsi >/dev/null
+ls -lh dist/
