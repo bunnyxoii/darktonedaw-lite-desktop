@@ -22,6 +22,14 @@ Computer keyboard plays the keys: **A S D F G H J K L ; '** are the white keys,
 **Q W E R T Y U I O P** are the black keys, **Z/X** shift octave. Labels are on
 the keys.
 
+**A MIDI keyboard/controller controls DarkToneDAW Lite on PC too.** Plug in
+your USB MIDI keyboard/controller (or connect it the way your computer
+normally connects MIDI gear), open the MIDI Controller picker in the app,
+choose your keyboard, then play. Keys side plays the chosen row; Synth side
+plays the synthesizer only. Sustain pedal works, MIDI Learn can give one
+knob the master-volume job, and Record My Keys / Record Synth record your
+MIDI playing.
+
 Made specifically for.... Goth, industrial, hellektro, aggrotech, EBM, dark electro, emo, metal, hyperpop — block step sequencer, piano roll, wide pop-up keys, make a beat and it fills in the blocks, pitch-cluster monster vocal presets, editable loops, load your own sounds and MIDI, export your songs. Vocal tools.
 
 #hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
