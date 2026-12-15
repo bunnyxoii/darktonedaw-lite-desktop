@@ -192,7 +192,9 @@ object ProjectIO {
                 .append(", \"reverbSend\": ").append(u.reverbSend)
                 .append(", \"chorusSend\": ").append(u.chorusSend).append("}")
         }
-        sb.append("]\n}\n")
+        sb.append("],\n  \"synthData\": ").append(jsonString(project.synthData))
+        sb.append(",\n  \"synthUserData\": ").append(jsonString(project.synthUserData))
+        sb.append("\n}\n")
         return sb.toString()
     }
 
@@ -329,7 +331,9 @@ object ProjectIO {
             musicSolo = root.bool("musicSolo", false),
             vocalMute = root.bool("vocalMute", false),
             vocalSolo = root.bool("vocalSolo", false),
-            musicOffsetMs = root.dbl("musicOffsetMs", 0.0).coerceIn(-4000.0, 4000.0)
+            musicOffsetMs = root.dbl("musicOffsetMs", 0.0).coerceIn(-4000.0, 4000.0),
+            synthData = root.str("synthData", ""),
+            synthUserData = root.str("synthUserData", "")
         )
         for (sAny in root.list("sections")) {
             val sec = sAny as? Map<*, *> ?: continue
@@ -360,7 +364,7 @@ object ProjectIO {
                 // A saved length is preserved exactly (old 16-step
                 // songs stay 16); a missing one is an old file, so
                 // it means the old 16-step grid, not the new default.
-                lengthSteps = p.dbl("lengthSteps", 16.0).toInt().coerceIn(1, 4096),
+                lengthSteps = p.dbl("lengthSteps", 16.0).toInt().coerceIn(1, GridLength.MAX_STEPS),
                 channels = mutableListOf()
             )
             for (cAny in p.list("channels")) {

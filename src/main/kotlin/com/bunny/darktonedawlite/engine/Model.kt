@@ -978,7 +978,11 @@ class Project(
     @Volatile var vocalSolo: Boolean = false,
     /** Music timing nudge in milliseconds (positive = music later).
      *  Music speed is the tempo (BPM) itself. */
-    @Volatile var musicOffsetMs: Double = 0.0
+    @Volatile var musicOffsetMs: Double = 0.0,
+    /** Synth songs (SynthIO text) saved inside the project (v2.4.0). */
+    var synthData: String = "",
+    /** User-saved synth sounds (SynthIO text), travel with the project. */
+    var synthUserData: String = ""
 ) {
     fun songLengthBars(): Int {
         var end = 0

@@ -42,22 +42,27 @@ object GridLength {
     /** Full = longer than 64: whole-song grid, plays through, no loop. */
     fun isFull(steps: Int): Boolean = steps > 64
 
-    /** Longest grid we build (256 bars — past a 3-minute song). */
-    const val MAX_STEPS = 4096
+    /** Longest grid we build (512 bars — a 5-minute song even at
+     *  300 BPM is 6000 steps, so this always fits). */
+    const val MAX_STEPS = 8192
+
+    /** Steps in 5 minutes of 16ths at [bpm] (120=2400, 140=2800,
+     *  200=4000, 300=6000), rounded up to whole bars. */
+    fun fiveMinuteSteps(bpm: Double): Int {
+        val steps = ceil(300.0 * bpm.coerceIn(30.0, 300.0) / 60.0 * 4.0).toInt()
+        return ((steps + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
+    }
 
     /**
      * How long Full is for this song: long enough for a whole
-     * 3-minute song at [bpm] (3 min of 16th steps), the song's
+     * 5-minute song at [bpm] (5 min of 16th steps), the song's
      * bars, and every note already in the pattern, with a bar of
      * headroom — rounded up to whole bars, capped at [MAX_STEPS].
      */
     fun wholeSongSteps(
         songSteps: Int, furthestNoteStep: Int, bpm: Double = 120.0
     ): Int {
-        val threeMinutes = ceil(
-            180.0 * bpm.coerceIn(30.0, 300.0) / 60.0 * 4.0
-        ).toInt()
-        val need = maxOf(128, threeMinutes, songSteps, furthestNoteStep + 17)
+        val need = maxOf(128, fiveMinuteSteps(bpm), songSteps, furthestNoteStep + 17)
         val rounded = ((need + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
         return rounded.coerceAtMost(MAX_STEPS)
     }

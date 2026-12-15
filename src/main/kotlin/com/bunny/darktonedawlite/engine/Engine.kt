@@ -303,6 +303,18 @@ class RenderSession(
     private val scheduled = ArrayList<ScheduledNote>()
     private val pendingLive = ArrayList<LiveNote>()
 
+    /** Pre-rendered synth buffers (live keys / synth songs) mixed in. */
+    private class SynthPlayback(val audio: FloatArray, var pos: Int = 0, val loop: Boolean = false)
+    private val synthPlaybacks = ArrayList<SynthPlayback>()
+
+    /** Queue a rendered synth buffer to sound with everything else. */
+    fun queueSynthBuffer(audio: FloatArray, loop: Boolean = false) {
+        if (audio.isNotEmpty()) synthPlaybacks.add(SynthPlayback(audio, 0, loop))
+    }
+
+    fun stopSynthPlaybacks() { synthPlaybacks.clear() }
+    fun synthPlaying(): Boolean = synthPlaybacks.isNotEmpty()
+
     fun samplesPerStep(): Double = SAMPLE_RATE * 60.0 / project.bpm.coerceIn(30.0, 300.0) / 4.0
 
     fun currentPattern(): Pattern? = project.patterns.getOrNull(patternIndex)
@@ -314,6 +326,7 @@ class RenderSession(
         liveVoices.clear()
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
+        synthPlaybacks.clear()
         duckEnv = 0f
         // If seeking into the middle of a vocal clip, start it mid-clip.
         if (mode == PlayMode.PATTERN && patternVocals &&
@@ -379,6 +392,7 @@ class RenderSession(
         liveVoices.clear()
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
+        synthPlaybacks.clear()
     }
 
     fun liveNoteOn(
@@ -825,6 +839,24 @@ class RenderSession(
             if (cp.posSamples >= totalSamples) cIter.remove()
         }
 
+        // Synth buffers (live synth keys + synth songs playing
+        // together with the grid and vocals).
+        val sIter = synthPlaybacks.iterator()
+        while (sIter.hasNext()) {
+            val sp = sIter.next()
+            val total = sp.audio.size / 2
+            for (i in 0 until numSamples) {
+                var pos = sp.pos + i
+                if (sp.loop && total > 0) pos %= total
+                if (pos in 0 until total) {
+                    mixBuf[i * 2] += sp.audio[pos * 2]
+                    mixBuf[i * 2 + 1] += sp.audio[pos * 2 + 1]
+                }
+            }
+            sp.pos += numSamples
+            if (!sp.loop && sp.pos >= total) sIter.remove()
+        }
+
         // Send effects with persistent state.
         chorus.processSend(chorusBus, mixBuf, 0, numSamples, 0.55f)
         delay.bpm = project.bpm
@@ -889,7 +921,9 @@ object Engine {
         session.seekStep(0.0)
         val songSamples = (project.songLengthBars() * project.stepsPerBar.coerceIn(4, 32) * session.samplesPerStep()).roundToInt()
         val total = songSamples + SAMPLE_RATE * 2
-        return renderSession(session, total)
+        val out = renderSession(session, total)
+        mixSynthSongs(project, out)
+        return out
     }
 
     /**
@@ -977,7 +1011,9 @@ object Engine {
         session.bypassMaster = true
         session.seekStep(0.0)
         val songSamples = (project.songLengthBars() * project.stepsPerBar.coerceIn(4, 32) * session.samplesPerStep()).roundToInt()
-        return renderSession(session, songSamples + SAMPLE_RATE * 2)
+        val out = renderSession(session, songSamples + SAMPLE_RATE * 2)
+        mixSynthSongs(project, out)
+        return out
     }
 
     /** One named vocal track alone, with its volume/pan/effects/timing. */
@@ -1035,7 +1071,43 @@ object Engine {
         session.respectTrackMix = false
         session.seekStep(0.0)
         val total = (bars * STEPS_PER_BAR * session.samplesPerStep()).roundToInt()
-        return renderSession(session, total)
+        val out = renderSession(session, total)
+        mixSynthSongs(project, out)
+        return out
+    }
+
+    /** Mix Together synth songs into an offline render, looped to fit. */
+    fun mixSynthSongs(project: Project, out: FloatArray) {
+        val songs = SynthIO.decodeSongs(project.synthData).filter { it.together }
+        if (songs.isEmpty()) return
+        for (song in songs) {
+            val audio = DesktopSynth.renderSong(song, project.bpm)
+            val frames = audio.size / 2
+            if (frames <= 0) continue
+            val outFrames = out.size / 2
+            for (i in 0 until outFrames) {
+                val pos = if (song.loop) i % frames else i
+                if (pos >= frames) break
+                out[i * 2] += audio[pos * 2]
+                out[i * 2 + 1] += audio[pos * 2 + 1]
+            }
+        }
+        var peak = 0f
+        for (s in out) peak = maxOf(peak, kotlin.math.abs(s))
+        if (peak > 0.99f) {
+            val g = 0.99f / peak
+            for (i in out.indices) out[i] *= g
+        }
+    }
+
+    /** Synth songs alone (Together ones), song length + tail. */
+    fun renderSynthStem(project: Project): FloatArray {
+        val session = RenderSession(project)
+        val songSamples = (project.songLengthBars() *
+            project.stepsPerBar.coerceIn(4, 32) * session.samplesPerStep()).roundToInt()
+        val out = FloatArray((songSamples + SAMPLE_RATE * 2) * 2)
+        mixSynthSongs(project, out)
+        return out
     }
 
     private fun renderSession(session: RenderSession, totalSamples: Int): FloatArray {

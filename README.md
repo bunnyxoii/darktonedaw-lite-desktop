@@ -7,8 +7,13 @@
 
 Now for Windows PC and every Linux too, free for everybody. Goth, industrial,
 hellektro, aggrotech, EBM, dark electro, emo metal. 109 instruments (46 Dark
-Industrial/Hellektro), 36 vocal presets including mid/high screams with Pitch +
-Tone sliders, step sequencer grid (16/32/64), record your keys into the chart,
+Industrial/Hellektro), a full **Synth tab with 260 original sounds free**
+(bass, lead, pad, strings, choir, bells, arp, drone, horror, industrial and
+more — browse pop-up with search, categories and a thick draggable
+scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 36 vocal
+presets including mid/high screams with Pitch +
+Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
+**5-minute song** at your tempo), record your keys into the chart,
 record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
 loops, beatbox, export WAV/MIDI, project files move between phone and PC.
 Offline, no account, no subscription, no ads.
@@ -37,14 +42,36 @@ Made specifically for.... Goth, industrial, hellektro, aggrotech, EBM, dark elec
 ![DarkToneDAW Lite PC instruments and Shape Sound](screenshots/05-pc-instruments-shape-sound.png)
 *Real screenshot — 109 instruments and Shape Sound.*
 
+![DarkToneDAW Lite PC synth with 260 free sounds](screenshots/07-pc-synth-260-sounds.png)
+*Real screenshot — Synth tab: 260 free sounds, Browse pop-up, Keys | Synth switch, grouped Record & Play deck.*
+
 ![DarkToneDAW Lite PC playlist](screenshots/06-pc-playlist.png)
 *Real screenshot — Playlist: arrange patterns, vocal tracks and clips into the song.*
 
-Everything from the phone version is here: Pattern, Keys, Piano Roll,
+Everything from the phone version is here: Pattern, Keys, Synth, Piano Roll,
 Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v2.4.0 — 260 synth sounds free, 5-minute Full grid, full-feature pass
+- **Synth tab**: 260 sounds, Keys | Synth switch (only the selected side
+  sounds), on-screen + computer-keyboard playing, full shaping
+  (oscillators/filter/envelope/LFO/effects), layers and splits, record/play
+  synth songs with the grid and vocals, save/load in the project, synth
+  included in export and its own stem.
+- **Full grid = 5-minute song**: 120 BPM = 2400 steps, 140 = 2800,
+  200 = 4000, 300 = 6000. 16/32/64 still loop like the phone app, squares
+  past the loop dimmed but editable; switching never loses notes.
+- **Record & Play deck** grouped in the transport on every tab: play each
+  part alone or everything together, record synth over grid + vocals,
+  record everything together, Stop Vocals (vocals only) kept separate.
+- **Full-feature pass**: MIDI controller input + learn, audio buffer/device
+  settings, freeze a row or synth song to a clip, loudness analyze,
+  project backup, undo history, keyboard shortcuts (Ctrl+Z/Y/S, Space).
+  Honest limits: no VST3/CLAP plug-in hosting (needs a native per-OS bridge
+  and plug-in SDK licensing — not faked with a dead button), export is
+  WAV/stems/MIDI (no MP3/FLAC encoder bundled), sample rate fixed 48 kHz.
 
 ## New in v2.3.3 — the grid really gets bigger
 
@@ -55,7 +82,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.3.3-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.0-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

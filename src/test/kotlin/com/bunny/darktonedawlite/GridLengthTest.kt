@@ -163,11 +163,12 @@ class GridLengthTest {
         assertEquals(112, GridLength.normalize(100))
         assertEquals(256, GridLength.normalize(256))
         // Whole-song length covers song + notes, min 128, bar-rounded.
-        // Full fits a whole 3-minute song at the tempo.
-        assertEquals(1440, GridLength.wholeSongSteps(32, 10, 120.0))
-        assertEquals(1680, GridLength.wholeSongSteps(32, 10, 140.0))
-        assertEquals(2400, GridLength.wholeSongSteps(32, 10, 200.0))
-        assertEquals(1680, GridLength.wholeSongSteps(512, 10, 140.0))
+        // Full fits a whole 5-minute song at the tempo.
+        assertEquals(2400, GridLength.wholeSongSteps(32, 10, 120.0))
+        assertEquals(2800, GridLength.wholeSongSteps(32, 10, 140.0))
+        assertEquals(4000, GridLength.wholeSongSteps(32, 10, 200.0))
+        assertEquals(6000, GridLength.wholeSongSteps(32, 10, 300.0))
+        assertEquals(2800, GridLength.wholeSongSteps(512, 10, 140.0))
         assertEquals(GridLength.MAX_STEPS,
             GridLength.wholeSongSteps(99999, 0))
         assertTrue(GridLength.label(256).startsWith("Full"))
