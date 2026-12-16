@@ -183,7 +183,17 @@ enum class InstrumentId(val displayName: String, val category: InstrumentCategor
     }
 }
 
-const val MAX_CHANNELS = 24
+/** Rows a fresh pattern starts with (the ten core sounds). */
+const val DEFAULT_ROW_COUNT = 10
+
+/**
+ * Corrupt-file safety bound ONLY, applied while loading a project file.
+ * Adding, duplicating and importing rows in the app has NO limit at all:
+ * add as many rows as you want. This bound exists so a damaged or hostile
+ * project file claiming millions of rows cannot exhaust memory on open;
+ * no real song comes near it.
+ */
+const val MAX_CHANNELS_ON_LOAD = 4096
 
 enum class DistortionType(val displayName: String) {
     GRIT("Grit"), CRUNCH("Crunch"), FUZZ("Fuzz"), BITCRUSH("Bitcrush"),
@@ -673,6 +683,15 @@ class Pattern(
         channels.firstOrNull { it.instrument == instrument }
             ?: channels.getOrElse(instrument.ordinal) { channels.first() }
 
+    /**
+     * The row for [instrument], adding a fresh row at the end when this
+     * pattern has none yet. No row limit: imports that bring more sounds
+     * than the pattern has rows simply grow the grid.
+     */
+    fun channelOrAdd(instrument: InstrumentId): Channel =
+        channels.firstOrNull { it.instrument == instrument }
+            ?: Channel.defaultFor(instrument).also { channels.add(it) }
+
     fun copy(newName: String = name): Pattern {
         val p = Pattern(newName, lengthSteps, mutableListOf())
         for (c in channels) p.channels.add(c.copy())
@@ -997,6 +1016,97 @@ class Project(
             end = maxOf(end, clip.startBar + maxOf(1, clipBars))
         }
         return end
+    }
+}
+
+/**
+ * Adding, duplicating and removing grid rows (channel rows).
+ *
+ * There is NO limit on how many rows a song can have: add as many as you
+ * want. Rows are kept in step across every pattern (the same row number
+ * is the same sound in each pattern), and automation lanes follow their
+ * row when one is removed. The only floor is one row: a song always
+ * keeps at least one.
+ */
+object Rows {
+
+    fun canRemove(rowCount: Int): Boolean = rowCount > 1
+
+    /**
+     * Plain heads-up for very large grids, or null. This only ever warns;
+     * it never blocks adding another row.
+     */
+    fun cpuWarning(rowCount: Int): String? = when {
+        rowCount >= 128 ->
+            "That is $rowCount rows — a very big grid. It still works, but " +
+                "playing and exporting may be slow on weaker computers. " +
+                "You can keep adding rows; there is no limit."
+        rowCount >= 64 ->
+            "That is $rowCount rows — a big grid. Playing and exporting " +
+                "may use more computer power. You can keep adding rows; " +
+                "there is no limit."
+        else -> null
+    }
+
+    /** Add a fresh row for [instrument] to every pattern. Returns its row number. */
+    fun addRow(project: Project, instrument: InstrumentId): Int {
+        val fresh = Channel.defaultFor(instrument)
+        for (pattern in project.patterns) pattern.channels.add(fresh.copy())
+        return (project.patterns.firstOrNull()?.channels?.size ?: 1) - 1
+    }
+
+    /**
+     * Duplicate row [rowIndex] (sound, settings and notes) in every
+     * pattern, appended at the end. No limit. Returns the new row number,
+     * or -1 when there is no such row.
+     */
+    fun duplicateRow(project: Project, rowIndex: Int): Int {
+        val source = project.patterns.firstNotNullOfOrNull {
+            it.channels.getOrNull(rowIndex)
+        } ?: return -1
+        for (pattern in project.patterns) {
+            val from = pattern.channels.getOrNull(rowIndex) ?: source
+            pattern.channels.add(from.copy())
+        }
+        return (project.patterns.firstOrNull()?.channels?.size ?: 1) - 1
+    }
+
+    /**
+     * After rows were appended to [source] (an import or a beatbox take
+     * growing that one pattern), pad every other pattern that was the
+     * same length with the same sounds (no notes), so row numbers keep
+     * meaning the same sound in every pattern.
+     */
+    fun syncAddedRows(project: Project, source: Pattern, fromIndex: Int) {
+        for (i in fromIndex until source.channels.size) {
+            for (pattern in project.patterns) {
+                if (pattern !== source && pattern.channels.size == i) {
+                    val copy = source.channels[i].copy()
+                    copy.notes.clear()
+                    pattern.channels.add(copy)
+                }
+            }
+        }
+    }
+
+    /**
+     * Remove row [rowIndex] from every pattern. Automation lanes for the
+     * row go with it and lanes below it shift up one, so they keep
+     * pointing at their own row. Returns false (changing nothing) when
+     * it is the last row or there is no such row.
+     */
+    fun removeRow(project: Project, rowIndex: Int): Boolean {
+        if (rowIndex < 0) return false
+        if (project.patterns.any { it.channels.size <= 1 }) return false
+        if (project.patterns.none { rowIndex < it.channels.size }) return false
+        for (pattern in project.patterns) {
+            if (rowIndex < pattern.channels.size) pattern.channels.removeAt(rowIndex)
+        }
+        project.automation.removeAll { it.channelIndex == rowIndex }
+        for (lane in project.automation) {
+            if (lane.channelIndex > rowIndex) lane.channelIndex--
+        }
+        return true
     }
 }
 

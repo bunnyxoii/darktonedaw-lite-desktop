@@ -13,7 +13,8 @@ more — browse pop-up with search, categories and a thick draggable
 scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 36 vocal
 presets including mid/high screams with Pitch +
 Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
-**5-minute song** at your tempo), record your keys into the chart,
+**5-minute song** at your tempo; starts with 10 rows and you can
+**add as many rows as you want — no limit**), record your keys into the chart,
 record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
 loops, beatbox, export WAV/MIDI, project files move between phone and PC.
 Offline, no account, no subscription, no ads.
@@ -62,6 +63,16 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v2.4.1 — add as many rows as you want, no limit
+- The grid starts with 10 rows and there is **no row limit** any more
+  (the old limit was 24). **+ Add Channel — no limit** adds a row with
+  any of the 109 instruments, **Duplicate Row** copies the chosen row,
+  and **Remove Row** takes the chosen row out of every pattern (it asks
+  first, and a song always keeps at least one row). Loading MIDI or
+  other sounds that need more rows grows the grid to fit. Very big
+  grids may use more computer power when playing and exporting — the
+  app tells you, but it never stops you adding rows.
+
 ## New in v2.4.0 — 260 synth sounds free, 5-minute Full grid, full-feature pass
 - **Synth tab**: 260 sounds, Keys | Synth switch (only the selected side
   sounds), on-screen + computer-keyboard playing, full shaping
@@ -90,7 +101,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.0-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.1-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

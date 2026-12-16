@@ -422,8 +422,9 @@ object ProjectIO {
                 }
                 pattern.channels.add(channel)
             }
-            // Channels are rows: 1..MAX_CHANNELS, any instruments, duplicates
-            // allowed. Old projects have the ten core rows and load as-is.
+            // Channels are rows: as many as the song has (no row limit),
+            // any instruments, duplicates allowed. Old projects have the
+            // ten core rows and load as-is.
             if (pattern.channels.isEmpty()) {
                 pattern.channels.addAll(Channel.defaultChannels())
             }
@@ -436,7 +437,10 @@ object ProjectIO {
                     }
                 }
             }
-            while (pattern.channels.size > MAX_CHANNELS) {
+            // Corrupt-file safety only (see MAX_CHANNELS_ON_LOAD): a real
+            // song never has anywhere near this many rows, and adding rows
+            // in the app is unlimited.
+            while (pattern.channels.size > MAX_CHANNELS_ON_LOAD) {
                 pattern.channels.removeAt(pattern.channels.size - 1)
             }
             project.patterns.add(pattern)

@@ -7,7 +7,8 @@ import kotlin.math.roundToLong
  * Standard MIDI File export, written from scratch (pure Kotlin).
  *
  * Format 1: a conductor track (name, tempo, 4/4) plus one track per
- * channel row that has notes (up to 24 rows; duplicate instruments get
+ * channel row that has notes (as many rows as the song has — no row
+ * limit; duplicate instruments get
  * their own tracks). PPQ 480, one 16th-note step = 120 ticks.
  * Drums go on MIDI channel 10 with General-MIDI-style drum notes;
  * melodic rows get MIDI channels in turn (skipping 10) and a generic
@@ -134,11 +135,16 @@ object MidiExport {
         for (row in rows) {
             val channel = row.channel
             val inst = channel.instrument
+            // MIDI itself has only 16 channels (10 = drums), so with more
+            // than 15 melodic rows the channel numbers cycle round again
+            // (skipping the drum channel) while every row keeps its own
+            // track in the file.
             val ch = if (inst.isDrum) 9 else {
                 val c = nextMelodicChannel
                 nextMelodicChannel++
                 if (nextMelodicChannel == 9) nextMelodicChannel++
-                c % 16
+                if (nextMelodicChannel >= 16) nextMelodicChannel = 0
+                c
             }
             val events = ArrayList<Event>()
             events.add(Event(0, 0, metaText(0x03,

@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.0 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.1 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "2.4.0";
+    static final String VERSION = "2.4.1";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -113,6 +113,18 @@ public class Main {
             new ArrayList<>(List.of(new SynthNote(60,0.0,4.0,0.9f))), 140.0, 32, 0.85f, true, null, true);
         float[] synthAudio = DesktopSynth.INSTANCE.renderSong(synthProbe, 140.0);
         double synthPeak=0; for(float f:synthAudio) synthPeak=Math.max(synthPeak,Math.abs(f));
+        // Uncapped rows probe: 70 rows save/load, render and export.
+        Project manyRows = new Project(); manyRows.setName("Many rows"); manyRows.setBpm(140.0);
+        Pattern manyPat = new Pattern("Many",16,new ArrayList<>());
+        for(int i=0;i<70;i++){ Channel mc=Channel.Companion.defaultFor(InstrumentId.values()[i%InstrumentId.values().length]);
+            mc.getNotes().add(new NoteEvent(0,1,mc.getInstrument().getDefaultMidi(),0.8f,-1.0,0,0.0,0f,-1f,1.0,0f,null));
+            manyPat.getChannels().add(mc); }
+        manyRows.getPatterns().clear(); manyRows.getPatterns().add(manyPat);
+        manyRows.getBlocks().add(new Block(0,0));
+        int rowsRoundtrip = ProjectIO.INSTANCE.load(ProjectIO.INSTANCE.save(manyRows)).getPatterns().get(0).getChannels().size();
+        float[] manyAudio = Engine.INSTANCE.renderProject(manyRows,Map.of(),Map.of(),Map.of(),Map.of());
+        double manyPeak=0; for(float f:manyAudio) manyPeak=Math.max(manyPeak,Math.abs(f));
+        int manyMidiTracks = MidiExport.INSTANCE.readInfo(MidiExport.INSTANCE.exportSong(manyRows)).getTrackCount();
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -122,13 +134,15 @@ public class Main {
           +" renderSamples="+audio.length+" peak="+peak+" roundtripPatterns="+p2.getPatterns().size()
           +" gridWidths16_32_64="+GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)+"/"
           +GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)+"/"+GridLength.INSTANCE.widthUnits(64,GRID_CELL_W)
-          +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length+" tabs="+TAB_NAMES.length);
+          +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length+" tabs="+TAB_NAMES.length
+          +" rowsProbe=70 rowsRoundtrip="+rowsRoundtrip+" rowsPeak="+manyPeak+" rowsMidiTracks="+manyMidiTracks);
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
           || GridLength.INSTANCE.fiveMinuteSteps(140)!=2800
           || GridLength.INSTANCE.fiveMinuteSteps(200)!=4000
-          || GridLength.INSTANCE.fiveMinuteSteps(300)!=6000) System.exit(1);
+          || GridLength.INSTANCE.fiveMinuteSteps(300)!=6000
+          || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     Pattern pattern(){ selPattern=Math.max(0,Math.min(selPattern,project.getPatterns().size()-1)); return project.getPatterns().get(selPattern); }
@@ -344,6 +358,7 @@ public class Main {
     JPanel patternTab(){
         JPanel root=vbox();
         root.add(head("Pattern — "+pattern().getName()+"  ("+pattern().getLengthSteps()+" steps, only changes when YOU change it)"));
+        root.add(lab(pattern().getChannels().size()+" rows — add as many as you want, no limit."));
         root.add(recordKeysBar());
         JPanel tools=flow(
             btn("Beatbox It — mouth beat to blocks",e->startMic("beatbox")),
@@ -371,13 +386,18 @@ public class Main {
             row.add(tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}));
             rows.add(row);
         }
-        rows.add(flow(btn("+ Add Row (109 instruments)",e->addRowDialog()),
+        rows.add(flow(btn("+ Add Channel — no limit (109 instruments)",e->addRowDialog()),
             btn("Sound ▾",e->instrumentPicker(selRow,false)),
             btn("Shape Sound",e->{tabs.setSelectedIndex(TAB_INSTRUMENTS);}),
             btn("Rename Row",e->{String n=ask("Name for this row:",channel().displayName()); if(n!=null){pushUndo(); channel().setName(n); changed();}}),
-            btn("Duplicate Row",e->{if(pat.getChannels().size()>=24){status("24 rows max.");return;} pushUndo(); pat.getChannels().add(channel().copy()); changed();}),
-            btn("Remove Row",e->{if(pat.getChannels().size()<=1){status("A song needs at least one row.");return;}
-                if(confirm("Remove "+channel().displayName()+" from every pattern?")){pushUndo(); for(Pattern p:project.getPatterns()) if(selRow<p.getChannels().size()) p.getChannels().remove(selRow); selRow=0; changed();}})));
+            btn("Duplicate Row",e->{pushUndo(); int idx=Rows.INSTANCE.duplicateRow(project,selRow);
+                if(idx>=0){selRow=Math.min(idx,pattern().getChannels().size()-1); changed();
+                    String w=Rows.INSTANCE.cpuWarning(pattern().getChannels().size());
+                    status("Row duplicated — "+pattern().getChannels().size()+" rows now, no limit."+(w==null?"":" "+w));}}),
+            btn("Remove Row",e->{if(!Rows.INSTANCE.canRemove(pat.getChannels().size())){status("A song needs at least one row — the last row cannot be removed.");return;}
+                if(confirm("Remove row "+(selRow+1)+" ("+channel().displayName()+") from every pattern? Its blocks and automation go too. Undo can bring it back."))
+                    {pushUndo(); if(Rows.INSTANCE.removeRow(project,selRow)){selRow=Math.max(0,Math.min(selRow,pattern().getChannels().size()-1)); changed();
+                        status("Row removed — "+pattern().getChannels().size()+" rows left.");}}})));
         main.add(scroll(rows),BorderLayout.WEST);
         JPanel grid=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintGrid(g);} };
         grid.setBackground(new Color(24,18,32)); grid.setPreferredSize(new Dimension(GridLength.INSTANCE.columnsShown(pat.getLengthSteps())*GRID_CELL_W,GRID_HEADER_H+Math.max(420,pat.getChannels().size()*34)));
@@ -411,7 +431,11 @@ public class Main {
         for(int s=s0;s<s1;s++){ g.setColor(s==loop?new Color(255,80,80):s>=loop?new Color(120,100,150):s%16==0?new Color(200,140,255):fg);
             g.drawString((s==loop?"\u21a9":"")+(s+1),s*cw+4,14); }
         g.translate(0,GRID_HEADER_H);
-        for(int r=0;r<rows;r++){ Channel c=pat.getChannels().get(r);
+        // Only the rows on screen get painted, so a grid with very many
+        // rows scrolls and repaints just as fast as a small one.
+        int r0=clip==null?0:Math.max(0,(clip.y-GRID_HEADER_H)/ch-1);
+        int r1=clip==null?rows:Math.min(rows,(clip.y-GRID_HEADER_H+clip.height)/ch+2);
+        for(int r=r0;r<r1;r++){ Channel c=pat.getChannels().get(r);
             for(int s=s0;s<s1;s++){ g.setColor(s>=loop?new Color(20,15,28):r==selRow?new Color(70,40,90):(s%16<8?new Color(38,28,52):new Color(30,22,44)));
                 g.fillRect(s*cw+1,r*ch+1,cw-2,ch-2); }
             for(NoteEvent n:c.getNotes()){ int s=(int)Math.round(n.getStartStep()); if(s<0||s>=steps)continue;
@@ -528,7 +552,7 @@ public class Main {
     }
     void addRowDialog(){ instrumentPicker(-1,true); }
     void instrumentPicker(int row,boolean add){
-        JPanel p=vbox(); p.add(head(add?"Add a channel — tap a sound to add it":"Choose the sound for "+channel().displayName()+" (notes stay the same)"));
+        JPanel p=vbox(); p.add(head(add?"Add a channel — tap a sound to add it. Add as many rows as you want, there is no limit.":"Choose the sound for "+channel().displayName()+" (notes stay the same)"));
         JTextField search=new JTextField(28); p.add(flow(lab("Search sounds:"),search));
         JPanel list=vbox(); JScrollPane sp=scroll(list); sp.setPreferredSize(new Dimension(760,520)); p.add(sp);
         Runnable fill=()->{ list.removeAll(); String q=search.getText().toLowerCase();
@@ -538,12 +562,13 @@ public class Main {
                 JPanel grid=new JPanel(new GridLayout(0,3,6,6)); grid.setBackground(bg);
                 for(InstrumentId id:InstrumentId.values()) if(id.getCategory()==cat && id.getDisplayName().toLowerCase().contains(q)){
                     grid.add(btn(id.getDisplayName(),e->{ pushUndo();
-                        if(add){ if(pattern().getChannels().size()>=24){status("24 rows max.");return;}
-                            Channel nc=Channel.Companion.defaultFor(id); for(Pattern pp:project.getPatterns()) pp.getChannels().add(nc.copy());
+                        if(add){ Rows.INSTANCE.addRow(project,id);
                             selRow=pattern().getChannels().size()-1; }
                         else { for(Pattern pp:project.getPatterns()) if(row<pp.getChannels().size()) pp.getChannels().get(row).setInstrument(id); selRow=row; }
                         session.liveNoteOn(id,id.getDefaultMidi(),0.9f,selRow); startAudio(); changed();
-                        status(id.getDisplayName()+" chosen. Notes did not change."); }));
+                        if(add){ String w=Rows.INSTANCE.cpuWarning(pattern().getChannels().size());
+                            status(id.getDisplayName()+" row added — "+pattern().getChannels().size()+" rows now, no limit."+(w==null?"":" "+w)); }
+                        else status(id.getDisplayName()+" chosen. Notes did not change."); }));
                 }
                 list.add(grid);
             }
@@ -553,7 +578,7 @@ public class Main {
             public void removeUpdate(javax.swing.event.DocumentEvent e){fill.run();}
             public void changedUpdate(javax.swing.event.DocumentEvent e){fill.run();}});
         fill.run();
-        JOptionPane.showMessageDialog(frame,p,add?"Add Row":"Sound",JOptionPane.PLAIN_MESSAGE);
+        JOptionPane.showMessageDialog(frame,p,add?"Add Channel — no limit":"Sound",JOptionPane.PLAIN_MESSAGE);
     }
     // ---------- Keys / Piano Roll / Playlist ----------
     JPanel keysPanel(int height){

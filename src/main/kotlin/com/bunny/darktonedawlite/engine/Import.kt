@@ -332,7 +332,7 @@ object AudioTools {
     ): Pattern {
         val starts = chopPoints(mono48k, slices)
         val pattern = Pattern(name, if (slices > 32) 64 else if (slices > 16) 32 else 16)
-        val channel = pattern.channel(instrument)
+        val channel = pattern.channelOrAdd(instrument)
         for (i in 0 until slices) {
             channel.notes.add(
                 NoteEvent(
@@ -659,13 +659,17 @@ object MidiImport {
                     ?: throw IllegalArgumentException("There is no current pattern to load into.")
                 var kept = 0
                 var dropped = 0
+                val rowsBefore = pattern.channels.size
                 for ((inst, note) in placed) {
                     if (note.startStep < pattern.lengthSteps) {
-                        pattern.channel(inst).notes.add(note)
+                        pattern.channelOrAdd(inst).notes.add(note)
                         kept++
                     } else dropped++
                 }
                 for (channel in pattern.channels) channel.notes.sortBy { it.startStep }
+                // Imported sounds that needed new rows grow every pattern,
+                // so row numbers stay in step. No row limit.
+                Rows.syncAddedRows(project, pattern, rowsBefore)
                 "Loaded $kept notes into pattern \"${pattern.name}\"" +
                     (if (dropped > 0) " ($dropped notes past the end of the pattern were left out — load into the song to keep them all)" else "") +
                     tempoNote(useFileTempo, result) + "."
@@ -685,7 +689,7 @@ object MidiImport {
                     val to = from + chunkSteps
                     for ((inst, note) in placed) {
                         if (note.startStep >= from && note.startStep < to) {
-                            pattern.channel(inst).notes.add(
+                            pattern.channelOrAdd(inst).notes.add(
                                 NoteEvent(
                                     note.startStep - from,
                                     minOf(note.lengthSteps, to - note.startStep),
@@ -696,6 +700,32 @@ object MidiImport {
                     }
                     for (channel in pattern.channels) channel.notes.sortBy { it.startStep }
                     project.patterns.add(pattern)
+                }
+                // Every chunk gets the same rows (sounds an import needed
+                // in one chunk exist, empty, in the others), however many
+                // rows that takes — there is no row limit.
+                val chunkPatterns = project.patterns.subList(
+                    firstNewIndex, project.patterns.size)
+                val extraInstruments = LinkedHashSet<InstrumentId>()
+                for (chunkPattern in chunkPatterns) {
+                    for (channel in chunkPattern.channels.drop(DEFAULT_ROW_COUNT)) {
+                        extraInstruments.add(channel.instrument)
+                    }
+                }
+                for (chunkPattern in chunkPatterns) {
+                    // Rebuild the extra rows in one shared order so the
+                    // same row number is the same sound in every chunk.
+                    val existing = chunkPattern.channels
+                        .drop(DEFAULT_ROW_COUNT)
+                        .associateBy { it.instrument }
+                    while (chunkPattern.channels.size > DEFAULT_ROW_COUNT) {
+                        chunkPattern.channels.removeAt(
+                            chunkPattern.channels.size - 1)
+                    }
+                    for (inst in extraInstruments) {
+                        chunkPattern.channels.add(
+                            existing[inst] ?: Channel.defaultFor(inst))
+                    }
                 }
                 if (destination == Destination.SONG) {
                     val startBar = project.songLengthBars()
