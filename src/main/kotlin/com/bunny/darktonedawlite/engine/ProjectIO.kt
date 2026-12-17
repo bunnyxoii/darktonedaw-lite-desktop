@@ -29,6 +29,19 @@ object ProjectIO {
             .append(", \"vocalMute\": ").append(project.vocalMute)
             .append(", \"vocalSolo\": ").append(project.vocalSolo)
             .append(", \"musicOffsetMs\": ").append(project.musicOffsetMs)
+            .append(", \"delayBeats\": ").append(project.delayBeats)
+            .append(", \"delayFeedback\": ").append(project.delayFeedback)
+            .append(", \"delayLevel\": ").append(project.delayLevel)
+            .append(", \"reverbRoom\": ").append(project.reverbRoom)
+            .append(", \"reverbDamping\": ").append(project.reverbDamping)
+            .append(", \"reverbLevel\": ").append(project.reverbLevel)
+            .append(", \"chorusRateHz\": ").append(project.chorusRateHz)
+            .append(", \"chorusDepthMs\": ").append(project.chorusDepthMs)
+            .append(", \"chorusBaseMs\": ").append(project.chorusBaseMs)
+            .append(", \"chorusLevel\": ").append(project.chorusLevel)
+            .append(", \"loopRegionOn\": ").append(project.loopRegionOn)
+            .append(", \"loopStartStep\": ").append(project.loopStartStep)
+            .append(", \"loopEndStep\": ").append(project.loopEndStep)
             .append(",\n")
         sb.append("  \"sections\": [")
         for ((si, sec) in project.sections.withIndex()) {
@@ -339,7 +352,20 @@ object ProjectIO {
             vocalSolo = root.bool("vocalSolo", false),
             musicOffsetMs = root.dbl("musicOffsetMs", 0.0).coerceIn(-4000.0, 4000.0),
             synthData = root.str("synthData", ""),
-            synthUserData = root.str("synthUserData", "")
+            synthUserData = root.str("synthUserData", ""),
+            delayBeats = root.dbl("delayBeats", 0.75).coerceIn(0.05, 2.0),
+            delayFeedback = root.dbl("delayFeedback", 0.38).toFloat().coerceIn(0f, 0.95f),
+            delayLevel = root.dbl("delayLevel", 0.6).toFloat().coerceIn(0f, 1.5f),
+            reverbRoom = root.dbl("reverbRoom", 0.85).toFloat().coerceIn(0f, 1f),
+            reverbDamping = root.dbl("reverbDamping", 0.4).toFloat().coerceIn(0f, 1f),
+            reverbLevel = root.dbl("reverbLevel", 0.9).toFloat().coerceIn(0f, 1.5f),
+            chorusRateHz = root.dbl("chorusRateHz", 0.6).coerceIn(0.01, 8.0),
+            chorusDepthMs = root.dbl("chorusDepthMs", 6.0).coerceIn(0.0, 25.0),
+            chorusBaseMs = root.dbl("chorusBaseMs", 14.0).coerceIn(1.0, 40.0),
+            chorusLevel = root.dbl("chorusLevel", 0.55).toFloat().coerceIn(0f, 1.5f),
+            loopRegionOn = root.bool("loopRegionOn", false),
+            loopStartStep = root.dbl("loopStartStep", 0.0).toInt().coerceAtLeast(0),
+            loopEndStep = root.dbl("loopEndStep", 16.0).toInt().coerceAtLeast(1)
         )
         for (sAny in root.list("sections")) {
             val sec = sAny as? Map<*, *> ?: continue

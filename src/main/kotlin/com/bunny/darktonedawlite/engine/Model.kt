@@ -1037,7 +1037,25 @@ class Project(
     /** Synth songs (SynthIO text) saved inside the project (v2.4.0). */
     var synthData: String = "",
     /** User-saved synth sounds (SynthIO text), travel with the project. */
-    var synthUserData: String = ""
+    var synthUserData: String = "",
+    // Global send effects (v2.4.3): every knob exposed, defaults
+    // are exactly the old fixed values so old songs sound the same.
+    @Volatile var delayBeats: Double = 0.75,
+    @Volatile var delayFeedback: Float = 0.38f,
+    @Volatile var delayLevel: Float = 0.6f,
+    @Volatile var reverbRoom: Float = 0.85f,
+    @Volatile var reverbDamping: Float = 0.4f,
+    @Volatile var reverbLevel: Float = 0.9f,
+    @Volatile var chorusRateHz: Double = 0.6,
+    @Volatile var chorusDepthMs: Double = 6.0,
+    @Volatile var chorusBaseMs: Double = 14.0,
+    @Volatile var chorusLevel: Float = 0.55f,
+    // Loop Region (v2.4.3): replay only between two grid numbers.
+    // 0-based steps, end exclusive; UI shows start+1 .. end.
+    // Default off — old songs load exactly as before.
+    @Volatile var loopRegionOn: Boolean = false,
+    @Volatile var loopStartStep: Int = 0,
+    @Volatile var loopEndStep: Int = 16
 ) {
     fun songLengthBars(): Int {
         var end = 0

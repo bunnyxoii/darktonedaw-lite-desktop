@@ -82,6 +82,44 @@ class RenderSession(
      * cycling grid. Null = every vocal track together.
      */
     @Volatile var patternVocalTrackId: Int? = null
+
+    /**
+     * Loop Region (v2.4.3): replay only between the two grid
+     * numbers in the project, music+vocals together, wrapping
+     * exactly at the end number. Live region changes land on
+     * the next block. Offline export/stem sessions turn this
+     * off so they always render the whole song.
+     */
+    @Volatile var loopRegionEnabled: Boolean = true
+
+    private fun loopRegionActive(): Boolean =
+        loopRegionEnabled && LoopRegion.active(project)
+
+    /** Jump to the region start, vocals re-placed mid-block style. */
+    private fun wrapToLoopStart() {
+        playheadStep = project.loopStartStep.toDouble()
+        patternFinished = false
+        vocalPlaybacks.clear()
+        clipPlaybacks.clear()
+        if (!includeVocalClips || !vocalsAudible()) return
+        if (mode == PlayMode.PATTERN && !patternVocals) return
+        for (clip in project.vocalClips) {
+            val included = if (mode == PlayMode.PATTERN) {
+                patternClipIncluded(clip)
+            } else clipAudible(clip)
+            if (!included) continue
+            val track = TrackMix.trackFor(project, clip)
+            val raw = vocalAudioFor(clip, track) ?: continue
+            val offsetSteps = playheadStep - clipStartStep(clip, track)
+            if (offsetSteps > 0) {
+                val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
+                if (offsetSamples < vocalBlockSamples(clip, raw.size)) {
+                    vocalPlaybacks.add(
+                        VocalPlayback(clip, raw, offsetSamples, track))
+                }
+            }
+        }
+    }
     /** When false, song mode stops scheduling at the song end (offline tail). */
     var loopSong: Boolean = true
     /** Full whole-song pattern played through to its end (+tail). */
@@ -138,9 +176,19 @@ class RenderSession(
         auditionTrackId = null
     }
 
+    /**
+     * Hear Original (v2.4.3, DarkFamiliar parity): while on, vocal
+     * blocks sound as the raw recording — no preset, no rack — so
+     * she can A/B her real voice against the effect, live, mid-
+     * play. Session-only: nothing in the project changes, exports
+     * and stems never hear the bypass (fresh sessions start off).
+     */
+    @Volatile var vocalBypass: Boolean = false
+
     /** Silence sounding vocal takes right now (Stop Vocals). */
     fun stopVocalPlaybacks() {
         vocalPlaybacks.clear()
+        vocalPreviewPlaybacks.clear()
     }
     private val stretchedVocalCache = HashMap<String, FloatArray>()
 
@@ -340,6 +388,24 @@ class RenderSession(
 
     fun stopSynthPlaybacks() { synthPlaybacks.clear() }
     fun synthPlaying(): Boolean = synthPlaybacks.isNotEmpty()
+
+    /**
+     * Loop Preview (v2.4.3, DarkFamiliar parity): a rendered vocal
+     * preview buffer, optionally looping, mixed with everything
+     * else so panel tweaks can be heard against the music. Stop
+     * Vocals stops it too; synth songs are untouched.
+     */
+    private val vocalPreviewPlaybacks = ArrayList<SynthPlayback>()
+
+    fun queueVocalPreview(audio: FloatArray, loop: Boolean = false) {
+        if (audio.isNotEmpty()) {
+            vocalPreviewPlaybacks.clear()
+            vocalPreviewPlaybacks.add(SynthPlayback(audio, 0, loop))
+        }
+    }
+
+    fun stopVocalPreviews() { vocalPreviewPlaybacks.clear() }
+    fun vocalPreviewPlaying(): Boolean = vocalPreviewPlaybacks.isNotEmpty()
 
     fun samplesPerStep(): Double = SAMPLE_RATE * 60.0 / project.bpm.coerceIn(30.0, 300.0) / 4.0
 
@@ -544,12 +610,37 @@ class RenderSession(
                         if (fromBar != null) for (clip in project.vocalClips) {
                             if (!patternClipIncluded(clip)) continue
                             val track = TrackMix.trackFor(project, clip)
-                            val clipStep = patternVocalOffsetSteps(clip, track, fromBar)
+                            // Loop Region: absolute grid steps so
+                            // vocals wrap in sync with the music.
+                            val clipStep = if (loopRegionActive()) {
+                                clipStartStep(clip, track)
+                            } else {
+                                patternVocalOffsetSteps(clip, track, fromBar)
+                            }
                             if (clipStep >= startStep && clipStep < endStep) {
                                 val raw = vocalAudioFor(clip, track) ?: continue
                                 val offset = ((clipStep - startStep) * sps).roundToInt()
                                 vocalPlaybacks.add(VocalPlayback(clip, raw, -offset, track))
                             }
+                        }
+                    }
+                }
+            } else if (loopRegionActive()) {
+                // Loop Region: music notes at their grid steps,
+                // vocal blocks at their grid steps — both wrap
+                // together at the end number (renderBlock splits
+                // the block there, so nothing past it is scheduled).
+                collectPatternNotes(pattern, 0.0, startStep, endStep, sps)
+                if (patternVocals && includeVocalClips && vocalsAudible()) {
+                    for (clip in project.vocalClips) {
+                        if (!patternClipIncluded(clip)) continue
+                        val track = TrackMix.trackFor(project, clip)
+                        val clipStep = clipStartStep(clip, track)
+                        if (clipStep >= startStep && clipStep < endStep) {
+                            val raw = vocalAudioFor(clip, track) ?: continue
+                            val offset = ((clipStep - startStep) * sps).roundToInt()
+                            vocalPlaybacks.add(
+                                VocalPlayback(clip, raw, -offset, track))
                         }
                     }
                 }
@@ -593,7 +684,9 @@ class RenderSession(
         } else {
             val songSteps = project.songLengthBars() * project.stepsPerBar.coerceIn(4, 32).toDouble()
             if (songSteps <= 0) return
-            var cycleStart = if (loopSong) Math.floor(startStep / songSteps) * songSteps else 0.0
+            var cycleStart = if (loopSong && !loopRegionActive()) {
+                Math.floor(startStep / songSteps) * songSteps
+            } else 0.0
             while (cycleStart < endStep) {
                 for (block in project.blocks) {
                     val pattern = project.patterns.getOrNull(block.patternIndex) ?: continue
@@ -624,7 +717,7 @@ class RenderSession(
                         )
                     }
                 }
-                if (!loopSong) break
+                if (!loopSong || loopRegionActive()) break
                 cycleStart += songSteps
             }
         }
@@ -707,8 +800,39 @@ class RenderSession(
         return copy
     }
 
-    /** Render one block of interleaved stereo and advance the playhead. */
+    /**
+     * Render one block of interleaved stereo and advance the
+     * playhead. With a Loop Region on, the block is split
+     * exactly at the end number and wraps to the start number —
+     * music and vocals together, as many times as needed.
+     */
     fun renderBlock(numSamples: Int): FloatArray {
+        if (loopRegionActive()) {
+            val start = project.loopStartStep.toDouble()
+            val end = project.loopEndStep.toDouble()
+            if (playheadStep < start || playheadStep >= end) {
+                // Turned on / changed live, or Play pressed:
+                // jump into the region on this very block.
+                wrapToLoopStart()
+            }
+            val sps = samplesPerStep()
+            val samplesToEnd = ((end - playheadStep) * sps).roundToInt()
+            if (samplesToEnd in 1..numSamples) {
+                val first = renderBlockInternal(samplesToEnd)
+                wrapToLoopStart()
+                if (samplesToEnd == numSamples) return first
+                val rest = renderBlock(numSamples - samplesToEnd)
+                return first + rest
+            }
+            if (samplesToEnd <= 0) {
+                wrapToLoopStart()
+                return renderBlock(numSamples)
+            }
+        }
+        return renderBlockInternal(numSamples)
+    }
+
+    private fun renderBlockInternal(numSamples: Int): FloatArray {
         require(numSamples > 0) { "numSamples must be positive" }
         ensureBuffers(numSamples)
         mixBuf.fill(0f, 0, numSamples * 2)
@@ -799,8 +923,15 @@ class RenderSession(
                     continue
                 }
                 // The track's own effects shape every take on it.
-                val params = vp.track?.params ?: vp.clip.params
-                vp.processor.setPreset(vp.track?.preset ?: vp.clip.preset)
+                // Hear Original: raw recording, no effect at all.
+                val params = if (vocalBypass) {
+                    VocalParams(cluster = 0f, grit = 0f, metal = 0f,
+                        space = 0f, monster = 0f, words = 1f)
+                } else vp.track?.params ?: vp.clip.params
+                vp.processor.setPreset(
+                    if (vocalBypass) VocalPreset.CLEAN
+                    else vp.track?.preset ?: vp.clip.preset
+                )
                 val raw = vp.raw
                 // The block's grid length cuts the sound (the effect
                 // tail still rings out after it, like a music block).
@@ -888,11 +1019,37 @@ class RenderSession(
             if (!sp.loop && sp.pos >= total) sIter.remove()
         }
 
+        // Vocal Loop Preview buffers, same mixing as synth buffers.
+        val pvIter = vocalPreviewPlaybacks.iterator()
+        while (pvIter.hasNext()) {
+            val sp = pvIter.next()
+            val total = sp.audio.size / 2
+            for (i in 0 until numSamples) {
+                var pos = sp.pos + i
+                if (sp.loop && total > 0) pos %= total
+                if (pos in 0 until total) {
+                    mixBuf[i * 2] += sp.audio[pos * 2]
+                    mixBuf[i * 2 + 1] += sp.audio[pos * 2 + 1]
+                }
+            }
+            sp.pos += numSamples
+            if (!sp.loop && sp.pos >= total) pvIter.remove()
+        }
+
         // Send effects with persistent state.
-        chorus.processSend(chorusBus, mixBuf, 0, numSamples, 0.55f)
+        // Global send knobs read fresh every block (v2.4.3):
+        // moving them is heard right away, no restart.
+        chorus.rateHz = project.chorusRateHz
+        chorus.depthMs = project.chorusDepthMs
+        chorus.baseMs = project.chorusBaseMs
+        chorus.processSend(chorusBus, mixBuf, 0, numSamples, project.chorusLevel)
         delay.bpm = project.bpm
-        delay.processSend(delayBus, mixBuf, 0, numSamples, 0.6f)
-        reverb.processSend(reverbBus, mixBuf, 0, numSamples, 0.9f)
+        delay.beats = project.delayBeats
+        delay.feedback = project.delayFeedback
+        delay.processSend(delayBus, mixBuf, 0, numSamples, project.delayLevel)
+        reverb.roomSize = project.reverbRoom
+        reverb.damping = project.reverbDamping
+        reverb.processSend(reverbBus, mixBuf, 0, numSamples, project.reverbLevel)
 
         // Master chain (stems bypass volume+comp so they sum honestly;
         // the limiter always stays as a safety ceiling).
@@ -902,6 +1059,12 @@ class RenderSession(
         limiter.process(mixBuf, 0, numSamples)
 
         playheadStep = endStep
+        if (loopRegionActive()) {
+            // Region wrap is handled by renderBlock's split;
+            // never pattern-finish or song-wrap inside it.
+            patternFinished = false
+            return mixBuf.copyOf(numSamples * 2)
+        }
         // Wrap the playhead for display/looping (scheduling uses absolute steps
         // within a block; wrapping here keeps numbers small over long sessions).
         if (mode == PlayMode.PATTERN) {
@@ -949,6 +1112,7 @@ object Engine {
         session.bundledSamples = bundledSamples
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.seekStep(0.0)
         val songSamples = (project.songLengthBars() * project.stepsPerBar.coerceIn(4, 32) * session.samplesPerStep()).roundToInt()
         val total = songSamples + SAMPLE_RATE * 2
@@ -973,6 +1137,7 @@ object Engine {
         session.bundledSamples = bundledSamples
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.soloChannel = channel
         session.includeVocalClips = false
         session.respectTrackMix = false
@@ -995,6 +1160,7 @@ object Engine {
         session.bundledSamples = bundledSamples
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.soloChannelIndex = channelIndex
         session.includeVocalClips = false
         session.respectTrackMix = false
@@ -1015,6 +1181,7 @@ object Engine {
         val session = RenderSession(project, vocalAudio, clipAudio, sampleAudio)
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.muteInstruments = true
         session.includeVocalClips = true
         session.respectTrackMix = false
@@ -1037,6 +1204,7 @@ object Engine {
         session.bundledSamples = bundledSamples
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.includeVocalClips = false
         session.respectTrackMix = false
         session.bypassMaster = true
@@ -1058,6 +1226,7 @@ object Engine {
         val session = RenderSession(project, vocalAudio, clipAudio, sampleAudio)
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.muteInstruments = true
         session.includeVocalClips = true
         session.includeAudioClips = false
@@ -1079,6 +1248,7 @@ object Engine {
         val session = RenderSession(project, vocalAudio, clipAudio, sampleAudio)
         session.mode = PlayMode.SONG
         session.loopSong = false
+        session.loopRegionEnabled = false // export/stems: whole song always
         session.muteInstruments = true
         session.includeVocalClips = false
         session.respectTrackMix = false

@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.2 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.3 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "2.4.2";
+    static final String VERSION = "2.4.3";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -93,6 +93,16 @@ public class Main {
     JPanel patternGridPanel=null;
     int dragRow=-1, dragStep=-1; boolean dragSelecting=false, justDraggedVocal=false;
     VocalClip dragVocalClip=null; int dragVocalGrabOffset=0;
+    // full vocal panel on the grid + drag-and-drop (v2.4.3):
+    // everything DarkFamiliar has except the AI assistant, which
+    // stays in DarkFamiliar only.
+    boolean vocalPanelOpen=false; int vocalPanelRow=0;
+    boolean dragCopy=false, loopPreview=false, hearOriginal=false;
+    int vocalStartsAtBar=0;
+    NoteEvent dragMusicNote=null; int dragMusicFromRow=-1;
+    boolean dragHighlight=false; int dragGrabRow=-1, dragGrabStep=-1;
+    int dragGhostRow=-1, dragGhostStep=-1; boolean justDraggedBlock=false;
+    SynthPatch morphTarget=null; double morphAmount=0.5;
     int recTrackIndex=0, recFromTab=0; double recStartStep=0;
     volatile boolean recStartCaptured=false;
     boolean screenshotMode=false;
@@ -158,6 +168,51 @@ public class Main {
             probeClip,probeMusicRows,64,1);
         int vocalRowsProbe = vp.getVocalTracks().size();
         int selectionPasteProbe = probePaste.getSuccess()?vp.getVocalClips().size():-1;
+        // v2.4.3 probe: full grid vocal panel inventory, drag move/
+        // copy, live panel change next block, Hear Original bypass,
+        // synth morph/mutate.
+        int panelControls = GridVocalPanel.INSTANCE.getCONTROL_IDS().size();
+        int panelParamFields = GridVocalPanel.INSTANCE.getPARAM_CONTROL_FIELDS().size();
+        Project dp = new Project(); dp.setBpm(120.0);
+        VocalGridRows.INSTANCE.ensure(dp);
+        NoteEvent dragNote = new NoteEvent(0.0,1.0,36,0.9f,-1.0,0,0.0,0f,-1f,1.0,0f,null);
+        dp.getPatterns().get(0).getChannels().get(0).getNotes().add(dragNote);
+        boolean dragOk = GridDrag.INSTANCE.moveMusicBlock(dp,0,0,dragNote,1,16).getSuccess()
+            && GridDrag.INSTANCE.copyMusicBlock(dp,0,1,dragNote,2,32).getSuccess();
+        VocalClip dvc = new VocalClip("probe.wav",0,VocalPreset.CLEAN);
+        dvc.setDurationSteps(64.0); dp.getVocalClips().add(dvc);
+        VocalGridRows.INSTANCE.moveBlock(dp,dvc,0,0.0);
+        RenderSession liveSession = new RenderSession(dp, Map.of("probe.wav",tone), Map.of(), Map.of());
+        liveSession.setMode(PlayMode.SONG); liveSession.setLoopSong(false);
+        liveSession.seekStep(0.0);
+        float[] liveBefore = liveSession.renderBlock(24000);
+        VocalParams dirty = dp.getVocalTracks().get(0).getParams();
+        dirty.setDistortionAmount(0.95f); dirty.setMonster(0.9f);
+        float[] liveAfter = liveSession.renderBlock(24000);
+        double liveDiff=0; for(int i=0;i<liveBefore.length;i++){double d=liveBefore[i]-liveAfter[i]; liveDiff+=d*d;}
+        liveDiff=Math.sqrt(liveDiff/liveBefore.length);
+        liveSession.setVocalBypass(true);
+        float[] bypassBlock = liveSession.renderBlock(24000);
+        double bypassPeak=0; for(float f:bypassBlock) bypassPeak=Math.max(bypassPeak,Math.abs(f));
+        SynthPatch morphProbe = DesktopSynth.INSTANCE.morphPatch(
+            SynthPresets.INSTANCE.byName("Cathedral Scream Lead"),
+            SynthPresets.INSTANCE.byName("Factory Reese Bass"),0.5f);
+        SynthPatch mutateProbe = DesktopSynth.INSTANCE.mutatePatch(
+            SynthPresets.INSTANCE.byName("Cathedral Scream Lead"),0.35f);
+        // Loop Region probe: steps 9..16 replay, exact wrap.
+        Project lp = new Project(); lp.setBpm(120.0);
+        VocalGridRows.INSTANCE.ensure(lp);
+        lp.getPatterns().get(0).getChannels().get(0).getNotes()
+            .add(new NoteEvent(8.0,1.0,36,0.95f,-1.0,0,0.0,0f,-1f,1.0,0f,null));
+        LoopRegion.INSTANCE.setFromUiNumbers(lp,9,16);
+        RenderSession loopSession = new RenderSession(lp, Map.of(), Map.of(), Map.of());
+        loopSession.setMode(PlayMode.PATTERN); loopSession.seekStep(0.0);
+        double loopPeak=0; for(int i=0;i<40;i++){
+            float[] b=loopSession.renderBlock(6000);
+            for(float f:b) loopPeak=Math.max(loopPeak,Math.abs(f));
+        }
+        double loopPlayhead=loopSession.getPlayheadStep();
+        boolean loopOk = loopPeak>0.01 && loopPlayhead>=8.0 && loopPlayhead<16.0;
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -170,7 +225,11 @@ public class Main {
           +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length+" tabs="+TAB_NAMES.length
           + " rowsProbe=70 rowsRoundtrip="+rowsRoundtrip+" rowsPeak="+manyPeak+" rowsMidiTracks="+manyMidiTracks
           +" vocalRows="+vocalRowsProbe+" vocalBlockStep=32 vocalStemPeak="+vocalPeak
-          +" selectionPasteClips="+selectionPasteProbe);
+          +" selectionPasteClips="+selectionPasteProbe
+          +" panelControls="+panelControls+" panelParamFields="+panelParamFields
+          +" dragOk="+dragOk+" liveDiff="+liveDiff+" bypassPeak="+bypassPeak
+          +" morph="+morphProbe.getName()+" mutate="+mutateProbe.getName()
+          +" loopOk="+loopOk+" loopPlayhead="+loopPlayhead);
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
@@ -178,7 +237,9 @@ public class Main {
           || GridLength.INSTANCE.fiveMinuteSteps(200)!=4000
           || GridLength.INSTANCE.fiveMinuteSteps(300)!=6000
           || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71
-          || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2) System.exit(1);
+          || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
+          || panelControls<70 || panelParamFields<30 || !dragOk
+          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -199,6 +260,8 @@ public class Main {
         int musicRows=project.getPatterns().get(0).getChannels().size();
         selection=new GridSelectionRect(0,musicRows,8,15);
         selectMode=true; vocalRowSelected=true; selTrack=0; selStep=8;
+        vocalPanelOpen=true; vocalPanelRow=0;
+        LoopRegion.INSTANCE.setFromUiNumbers(project,9,16);
     }
     Pattern pattern(){ selPattern=Math.max(0,Math.min(selPattern,project.getPatterns().size()-1)); return project.getPatterns().get(selPattern); }
     int wholeSongSteps(){ int furthest=0; for(Channel c:pattern().getChannels()) for(NoteEvent n:c.getNotes()) furthest=Math.max(furthest,(int)n.getStartStep());
@@ -281,6 +344,60 @@ public class Main {
         JLabel v=lab(String.format("%.2f",val)); v.setPreferredSize(new Dimension(64,26));
         s.addChangeListener(e->{ double x=min+(max-min)*s.getValue()/1000.0; v.setText(String.format("%.2f",x)); c.accept(x); autosave(); });
         p.add(s,BorderLayout.CENTER); p.add(v,BorderLayout.EAST); return p;
+    }
+    /**
+     * Section Loop dialog: input start number and end number
+     * (steppers, grid numbering from 1), then Start / Stop /
+     * Remove. Simple, plain words. Remove clears both numbers
+     * back to whole song in one click; playback keeps going.
+     */
+    void sectionLoopDialog(){
+        JDialog dialog=new JDialog(frame,"🔁 Section Loop",false);
+        JPanel root=vbox();
+        root.add(head("Section Loop — replay one part over and over"));
+        root.add(lab("Type the start step number and the end step number (the numbers at the top of the grid), then press Start. Music and vocals replay between them together."));
+        int[] nums={project.getLoopStartStep()+1,project.getLoopEndStep()};
+        JPanel numsRow=flow(lab("Start step:"),
+            spinnerStep(nums[0],v->nums[0]=v),
+            lab("End step:"),
+            spinnerStep(nums[1],v->nums[1]=v),
+            smallBtn("Start = chosen square ("+(selStep+1)+")",e->{nums[0]=selStep+1; dialog.dispose(); sectionLoopDialogWith(nums);}),
+            smallBtn("End = chosen square ("+(selStep+1)+")",e->{nums[1]=selStep+1; dialog.dispose(); sectionLoopDialogWith(nums);}));
+        root.add(numsRow);
+        root.add(flow(
+            btn("▶ Start Loop",e->{
+                String msg=LoopRegion.INSTANCE.setFromUiNumbers(project,nums[0],nums[1]);
+                if(project.getLoopRegionOn()){
+                    autosave(); dialog.dispose(); refreshAll();
+                    playPattern(true);
+                }
+                status(msg);}),
+            btn("■ Stop Loop (whole song)",e->{
+                project.setLoopRegionOn(false); autosave(); dialog.dispose(); refreshAll();
+                status("Section Loop stopped — whole song plays. Numbers kept for next time.");}),
+            btn("✕ Remove Loop",e->{
+                project.setLoopRegionOn(false);
+                project.setLoopStartStep(0); project.setLoopEndStep(16);
+                autosave(); dialog.dispose(); refreshAll();
+                status("Loop removed — whole song plays. Playback keeps going.");}),
+            btn("Close",e->dialog.dispose())));
+        root.add(lab(project.getLoopRegionOn()
+            ? "Now looping steps "+(project.getLoopStartStep()+1)+" to "+project.getLoopEndStep()+"."
+            : "Loop is off — whole song plays."));
+        dialog.setContentPane(scroll(root));
+        dialog.setSize(760,340); dialog.setLocationRelativeTo(frame); dialog.setVisible(true);
+    }
+    void sectionLoopDialogWith(int[] nums){
+        project.setLoopStartStep(Math.max(0,nums[0]-1));
+        project.setLoopEndStep(Math.max(1,nums[1]));
+        sectionLoopDialog();
+    }
+    JSpinner spinnerStep(int value,IntConsumer c){
+        JSpinner sp=new JSpinner(new SpinnerNumberModel(Math.max(1,value),1,100000,1));
+        sp.setFocusable(false); sp.setFont(new Font("SansSerif",Font.BOLD,16));
+        sp.setPreferredSize(new Dimension(84,32));
+        sp.addChangeListener(e->{ if(!refreshing) c.accept(((Number)sp.getValue()).intValue()); });
+        return sp;
     }
     JComboBox<String> combo(String[] items,int sel,IntConsumer c){ JComboBox<String> b=new JComboBox<>(items);
         b.setSelectedIndex(Math.max(0,Math.min(sel,items.length-1))); b.setFocusable(false); b.setFont(new Font("SansSerif",Font.PLAIN,14));
@@ -426,6 +543,21 @@ public class Main {
         root.add(head("Pattern — "+pat.getName()+"  ("+pat.getLengthSteps()+" steps, only changes when YOU change it)"));
         root.add(lab(musicRows+" music rows + "+vocalRows+" vocal rows under them — add as many as you want, no limit. Vocals are adjusted like the other sounds."));
         root.add(recordKeysBar());
+        // Section Loop: one big plain button at the top of the
+        // grid. Click it, type the start and end numbers, then
+        // Start / Stop / Remove. Numbers stay visible while active.
+        JButton sectionLoop=btn(project.getLoopRegionOn()
+            ? "🔁 Section Loop: steps "+(project.getLoopStartStep()+1)+" to "+project.getLoopEndStep()+" — replaying"
+            : "🔁 Section Loop",
+            e->sectionLoopDialog());
+        sectionLoop.setFont(new Font("SansSerif",Font.BOLD,18));
+        sectionLoop.setMargin(new Insets(10,18,10,18));
+        JPanel loopBar=flow(sectionLoop,
+            lab(project.getLoopRegionOn()
+                ? "Replaying steps "+(project.getLoopStartStep()+1)+" to "+project.getLoopEndStep()
+                  +" over and over (green on the grid), music and vocals together. Click Section Loop to change, stop or remove it."
+                : "Replay just one part of the song over and over: click, pick a start number and an end number, press Start."));
+        root.add(loopBar);
         JPanel tools=flow(
             btn("Beatbox It — mouth beat to blocks",e->startMic("beatbox")),
             btn("Step Input — keys fill blocks",e->stepInputDialog()),
@@ -449,6 +581,9 @@ public class Main {
             smallBtn("Duplicate",e->duplicateSelectionAction()),
             smallBtn("Delete Highlight",e->deleteSelectionAction()),
             smallBtn("Clear Highlight",e->{selection=null; refreshAll(); status("Highlight cleared.");}),
+            tog("✋ Drag blocks: "+(dragCopy?"COPY":"MOVE"),dragCopy,on->{dragCopy=on; refreshAll();
+                status(on?"Drag COPY on: dragging a block or highlight duplicates it, originals stay."
+                         :"Drag MOVE on: dragging a block or highlight moves it. Ctrl+Z undoes.");}),
             lab(selection==null?"No highlight yet.":"Highlighted: "+selection.getRowCount()+" rows × "+selection.getStepCount()+" steps from step "+(selection.getStepStart()+1)+"."));
         root.add(selectBar);
         // Vocal rows + chosen vocal block.
@@ -480,18 +615,20 @@ public class Main {
         root.add(blockBar);
         // Row headers + grid in ONE scroll pane (row header view), so
         // music and vocal rows line up with their grid lines exactly.
-        JPanel headers=vbox(); headers.setPreferredSize(new Dimension(470,GRID_HEADER_H+(musicRows+vocalRows)*34));
+        JPanel headers=vbox(); headers.setPreferredSize(new Dimension(560,GRID_HEADER_H+(musicRows+vocalRows)*34));
         JPanel spacer=new JPanel(new FlowLayout(FlowLayout.LEFT,4,0)); spacer.setBackground(panel);
-        spacer.setPreferredSize(new Dimension(470,GRID_HEADER_H)); spacer.setMaximumSize(new Dimension(470,GRID_HEADER_H));
+        spacer.setPreferredSize(new Dimension(560,GRID_HEADER_H)); spacer.setMaximumSize(new Dimension(560,GRID_HEADER_H));
         spacer.add(lab("Music rows, then vocal rows ↓")); headers.add(spacer);
         for(int i=0;i<musicRows;i++){
             final int idx=i; Channel c=pat.getChannels().get(i);
             JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,3,2));
             row.setBackground(!vocalRowSelected&&i==selRow?new Color(80,44,105):panel);
-            row.setPreferredSize(new Dimension(470,34)); row.setMaximumSize(new Dimension(470,34));
+            row.setPreferredSize(new Dimension(560,34)); row.setMaximumSize(new Dimension(560,34));
             JButton name=smallBtn((i+1)+". "+c.displayName(),e->{selRow=idx; vocalRowSelected=false; refreshAll(); status("Row chosen: "+c.displayName()+". Keys sound like this row.");});
-            name.setPreferredSize(new Dimension(170,28)); row.add(name);
-            JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(76,24));
+            name.setPreferredSize(new Dimension(150,28)); row.add(name);
+            JButton shape=smallBtn("🎛 Shape",e->{selRow=idx; vocalRowSelected=false; shapeDialog(idx);});
+            shape.setPreferredSize(new Dimension(72,28)); row.add(shape);
+            JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(64,24));
             vol.addChangeListener(e->{c.setVolume(vol.getValue()/100f); autosave();});
             row.add(lab("Vol")); row.add(vol);
             row.add(smallTog("Mute",c.getMute(),on->{c.setMute(on); autosave();}));
@@ -502,12 +639,18 @@ public class Main {
             final int idx=i; VocalTrack t=project.getVocalTracks().get(i);
             JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,3,2));
             row.setBackground(vocalRowSelected&&i==selTrack?new Color(24,84,88):new Color(22,48,54));
-            row.setPreferredSize(new Dimension(470,34)); row.setMaximumSize(new Dimension(470,34));
-            JButton name=smallBtn("🎤 "+t.getName(),e->{selTrack=idx; vocalRowSelected=true; refreshAll();
+            row.setPreferredSize(new Dimension(560,34)); row.setMaximumSize(new Dimension(560,34));
+            JButton name=smallBtn("🎤 "+t.getName(),e->{selTrack=idx; vocalRowSelected=true; vocalPanelRow=idx; refreshAll();
                 status("Vocal row chosen: "+t.getName()+". Recording lands on this row at the playhead / chosen square (step "+(selStep+1)+").");});
-            name.setPreferredSize(new Dimension(118,28)); row.add(name);
-            JButton adjust=smallBtn("Adjust",e->{selTrack=idx; vocalRowSelected=true; vocalAdjustDialog(idx);});
-            adjust.setPreferredSize(new Dimension(62,28)); row.add(adjust);
+            name.setPreferredSize(new Dimension(140,28)); row.add(name);
+            JButton adjust=smallBtn(vocalPanelOpen&&vocalPanelRow==idx?"Adjust ▾":"Adjust ▸",e->{
+                selTrack=idx; vocalRowSelected=true;
+                Integer open=vocalPanelOpen?project.getVocalTracks().get(vocalPanelRow).getId():null;
+                Integer now=GridVocalPanel.INSTANCE.toggle(open,t.getId());
+                vocalPanelOpen=now!=null; vocalPanelRow=idx; refreshAll();
+                status(vocalPanelOpen?"Full vocal panel for "+t.getName()+" — every adjustment, live while it plays, no Apply."
+                                     :"Vocal panel closed.");});
+            adjust.setPreferredSize(new Dimension(78,28)); row.add(adjust);
             JSlider vol=new JSlider(0,150,(int)(t.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(56,24));
             vol.addChangeListener(e->{t.setVolume(vol.getValue()/100f); autosave();});
             row.add(lab("Vol")); row.add(vol);
@@ -519,7 +662,7 @@ public class Main {
         }
         headers.add(flow(btn("+ Add Channel — no limit (109 instruments)",e->addRowDialog()),
             btn("Sound ▾",e->instrumentPicker(selRow,false)),
-            btn("Shape Sound",e->{tabs.setSelectedIndex(TAB_INSTRUMENTS);}),
+            btn("🎛 Shape Sound (chosen row)",e->shapeDialog(selRow)),
             btn("Rename Row",e->{String n=ask("Name for this row:",channel().displayName()); if(n!=null){pushUndo(); channel().setName(n); changed();}}),
             btn("Duplicate Row",e->{pushUndo(); int idx=Rows.INSTANCE.duplicateRow(project,selRow);
                 if(idx>=0){selRow=Math.min(idx,pattern().getChannels().size()-1); vocalRowSelected=false; changed();
@@ -541,6 +684,17 @@ public class Main {
         });
         grid.addMouseMotionListener(new MouseMotionAdapter(){
             public void mouseDragged(MouseEvent e){ gridDragged(e); }
+            public void mouseMoved(MouseEvent e){
+                int[] cell=gridRowStep(e);
+                boolean grab=false;
+                if(cell!=null && !selectMode){
+                    if(selection!=null && selection.contains(cell[0],cell[1])) grab=true;
+                    else if(cell[0]>=musicRowCount()) grab=vocalBlockAt(cell[0]-musicRowCount(),cell[1])!=null;
+                    else { for(NoteEvent n:pattern().getChannels().get(cell[0]).getNotes())
+                        if(Math.round(n.getStartStep())==cell[1]){grab=true;break;} }
+                }
+                grid.setCursor(Cursor.getPredefinedCursor(grab?Cursor.MOVE_CURSOR:Cursor.DEFAULT_CURSOR));
+            }
         });
         JScrollPane gridScroll=new JScrollPane(grid);
         gridScroll.setRowHeaderView(headers);
@@ -552,6 +706,14 @@ public class Main {
         JPanel main=new JPanel(new BorderLayout()); main.setBackground(bg);
         main.add(gridScroll,BorderLayout.CENTER);
         root.add(main);
+        if(vocalPanelOpen){
+            vocalPanelRow=Math.max(0,Math.min(vocalPanelRow,project.getVocalTracks().size()-1));
+            root.add(vocalPanelPanel(vocalPanelRow));
+        } else {
+            root.add(flow(btn("🎛 Open Full Vocal Panel — "+track().getName()+" (every adjustment, live)",
+                e->{vocalPanelOpen=true; vocalPanelRow=selTrack; vocalRowSelected=true; refreshAll();}),
+                lab("All vocal adjustments, filters and voice effects for the chosen vocal row, right here on the grid. Changes are heard right away — no Apply, no restart.")));
+        }
         root.add(head("Play a vocal row with the grid"));
         JPanel vt=flow();
         for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack t=project.getVocalTracks().get(i); final int id=t.getId();
@@ -565,7 +727,7 @@ public class Main {
         vt.add(btn("● Record Whole Mix (bounce)",e->startWholeMix()));
         if(capturingMix) vt.add(btn("■ Stop — Save Whole Mix",e->stopWholeMix()));
         root.add(vt);
-        root.add(lab("Click a square to add/remove a music block. Vocal blocks sit on their rows under the music — click one to choose it, drag it to move it, right-click it to adjust its row. Select Mode + drag highlights one or many rows for Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
+        root.add(lab("Click a square to add/remove a music block. Drag any block — music or vocal — to move it (✋ Drag COPY duplicates instead); drag inside a highlight to move the whole highlight. 🎛 Shape on a music row and Adjust on a vocal row open every effect for that row, one click, heard live while it plays. Select Mode + drag highlights one or many rows for Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
         return root;
     }
     double vocalBlockDuration(VocalClip c){
@@ -637,12 +799,36 @@ public class Main {
                     g.drawString(label,x+7,r*ch+21); }
             }
         }
+        // Loop Region highlight: green wash + boundary lines.
+        if(project.getLoopRegionOn()
+                && LoopRegion.INSTANCE.problem(project.getLoopStartStep(),project.getLoopEndStep())==null){
+            int lx=project.getLoopStartStep()*cw;
+            int lw=(project.getLoopEndStep()-project.getLoopStartStep())*cw;
+            g.setColor(new Color(80,255,140,36)); g.fillRect(lx,0,lw,rows*ch);
+            g.setColor(new Color(80,255,140));
+            g.fillRect(lx-1,0,3,rows*ch); g.fillRect(lx+lw-2,0,3,rows*ch);
+        }
         // Highlight overlay.
         if(selection!=null){
             int x=selection.getStepStart()*cw, y=selection.getRowStart()*ch;
             int w=selection.getStepCount()*cw, h=selection.getRowCount()*ch;
             g.setColor(new Color(255,220,80,45)); g.fillRect(x,y,w,h);
             g.setColor(new Color(255,220,80)); g.drawRect(x,y,w-1,h-1); g.drawRect(x+1,y+1,w-3,h-3);
+        }
+        // Drag ghost: where the block/highlight will land.
+        if(dragGhostRow>=0 && dragGhostStep>=0 && (dragMusicNote!=null||dragVocalClip!=null||dragHighlight)){
+            g.setColor(dragCopy?new Color(80,170,255,90):new Color(120,255,180,90));
+            if(dragHighlight && selection!=null){
+                int gx=dragGhostStep*cw, gy=dragGhostRow*ch;
+                g.fillRect(gx,gy,selection.getStepCount()*cw,selection.getRowCount()*ch);
+                g.setColor(dragCopy?new Color(80,170,255):new Color(120,255,180));
+                g.drawRect(gx,gy,selection.getStepCount()*cw-1,selection.getRowCount()*ch-1);
+            } else if(dragVocalClip!=null){
+                int w=Math.max(cw-6,(int)Math.round(vocalBlockDuration(dragVocalClip)*cw)-4);
+                g.fillRoundRect(dragGhostStep*cw+2,dragGhostRow*ch+4,w,ch-8,8,8);
+            } else {
+                g.fillRoundRect(dragGhostStep*cw+2,dragGhostRow*ch+5,cw-4,ch-10,6,6);
+            }
         }
         // Chosen square.
         g.setColor(new Color(255,255,255,160));
@@ -667,7 +853,8 @@ public class Main {
     }
     void gridPressed(MouseEvent e){
         int[] cell=gridRowStep(e); if(cell==null) return;
-        justDraggedVocal=false;
+        justDraggedVocal=false; justDraggedBlock=false;
+        dragGhostRow=-1; dragGhostStep=-1;
         if(selectMode||e.isShiftDown()){
             dragSelecting=true; dragRow=cell[0]; dragStep=cell[1];
             selection=new GridSelectionRect(cell[0],cell[0],cell[1],cell[1]);
@@ -675,11 +862,28 @@ public class Main {
             if(patternGridPanel!=null) patternGridPanel.repaint();
             return;
         }
+        if(SwingUtilities.isRightMouseButton(e)) return;
+        // Grab inside a highlight: drag the whole highlight.
+        if(selection!=null && selection.contains(cell[0],cell[1])){
+            dragHighlight=true; dragGrabRow=cell[0]; dragGrabStep=cell[1];
+            dragGhostRow=selection.getRowStart(); dragGhostStep=selection.getStepStart();
+            return;
+        }
         if(cell[0]>=musicRowCount()){
             VocalClip block=vocalBlockAt(cell[0]-musicRowCount(),cell[1]);
-            if(block!=null && !SwingUtilities.isRightMouseButton(e)){
+            if(block!=null){
                 dragVocalClip=block;
                 dragVocalGrabOffset=cell[1]-(int)Math.floor(block.startStep(project.getStepsPerBar()));
+                dragGhostRow=cell[0];
+                dragGhostStep=Math.max(0,cell[1]-dragVocalGrabOffset);
+            }
+        } else {
+            for(NoteEvent n:pattern().getChannels().get(cell[0]).getNotes()){
+                if(Math.round(n.getStartStep())==cell[1]){
+                    dragMusicNote=n; dragMusicFromRow=cell[0];
+                    dragGhostRow=cell[0]; dragGhostStep=cell[1];
+                    break;
+                }
             }
         }
     }
@@ -687,6 +891,23 @@ public class Main {
         int[] cell=gridRowStep(e); if(cell==null) return;
         if(dragSelecting){
             selection=new GridSelectionRect(dragRow,cell[0],dragStep,cell[1]);
+            if(patternGridPanel!=null) patternGridPanel.repaint();
+            return;
+        }
+        if(dragHighlight && selection!=null){
+            dragGhostRow=Math.max(0,selection.getRowStart()+(cell[0]-dragGrabRow));
+            dragGhostStep=Math.max(0,selection.getStepStart()+(cell[1]-dragGrabStep));
+            if(patternGridPanel!=null) patternGridPanel.repaint();
+            return;
+        }
+        if(dragVocalClip!=null){
+            dragGhostRow=cell[0];
+            dragGhostStep=Math.max(0,cell[1]-dragVocalGrabOffset);
+            if(patternGridPanel!=null) patternGridPanel.repaint();
+            return;
+        }
+        if(dragMusicNote!=null){
+            dragGhostRow=cell[0]; dragGhostStep=cell[1];
             if(patternGridPanel!=null) patternGridPanel.repaint();
         }
     }
@@ -701,18 +922,75 @@ public class Main {
             }
             refreshAll(); return;
         }
+        if(dragHighlight){
+            dragHighlight=false;
+            int gr=dragGhostRow, gs=dragGhostStep; dragGhostRow=-1; dragGhostStep=-1;
+            if(selection!=null && cell!=null){
+                int dRow=gr-selection.getRowStart(), dStep=gs-selection.getStepStart();
+                if(dRow!=0||dStep!=0){
+                    String snap=ProjectIO.INSTANCE.save(project);
+                    GridDrag.Result r=dragCopy
+                        ? GridDrag.INSTANCE.copyHighlight(project,selPattern,musicRowCount(),selection,dRow,dStep)
+                        : GridDrag.INSTANCE.moveHighlight(project,selPattern,musicRowCount(),selection,dRow,dStep);
+                    justDraggedBlock=true;
+                    if(r.getSuccess()){
+                        pushUndoSnapshot(snap);
+                        selection=new GridSelectionRect(selection.getRowStart()+dRow,
+                            selection.getRowEnd()+dRow,selection.getStepStart()+dStep,
+                            selection.getStepEnd()+dStep);
+                        selStep=selection.getStepStart(); changed();
+                    }
+                    status(r.getMessage());
+                }
+            }
+            return;
+        }
+        if(dragMusicNote!=null){
+            NoteEvent note=dragMusicNote; int fromRow=dragMusicFromRow;
+            dragMusicNote=null; dragMusicFromRow=-1;
+            int gr=dragGhostRow, gs=dragGhostStep; dragGhostRow=-1; dragGhostStep=-1;
+            if(cell!=null && (gr!=fromRow||gs!=(int)Math.round(note.getStartStep()))){
+                String snap=ProjectIO.INSTANCE.save(project);
+                GridDrag.Result r=dragCopy
+                    ? GridDrag.INSTANCE.copyMusicBlock(project,selPattern,fromRow,note,gr,gs)
+                    : GridDrag.INSTANCE.moveMusicBlock(project,selPattern,fromRow,note,gr,gs);
+                justDraggedBlock=true;
+                if(r.getSuccess()){
+                    pushUndoSnapshot(snap);
+                    selRow=Math.min(gr,musicRowCount()-1); selStep=gs;
+                    vocalRowSelected=false; selection=null; changed();
+                }
+                status(r.getMessage());
+            }
+            return;
+        }
         if(dragVocalClip!=null && cell!=null){
             VocalClip block=dragVocalClip; dragVocalClip=null;
+            dragGhostRow=-1; dragGhostStep=-1;
             int targetRow=cell[0]-musicRowCount();
             int targetStep=Math.max(0,cell[1]-dragVocalGrabOffset);
             double oldStep=block.startStep(project.getStepsPerBar());
             int oldRow=project.getVocalTracks().indexOf(trackForClip(block));
-            if(targetRow>=0 && (targetRow!=oldRow||targetStep!=(int)Math.round(oldStep))){
+            if(targetRow<0){
+                justDraggedVocal=true;
+                status("Vocal blocks cannot go on a music row. Drop it on a vocal row.");
+                if(patternGridPanel!=null) patternGridPanel.repaint();
+                return;
+            }
+            if(targetRow!=oldRow||targetStep!=(int)Math.round(oldStep)){
                 String snap=ProjectIO.INSTANCE.save(project);
-                if(VocalGridRows.INSTANCE.moveBlock(project,block,targetRow,targetStep)){
+                boolean ok;
+                if(dragCopy){
+                    VocalClip copy=VocalGridRows.INSTANCE.copyBlock(project,block,targetRow,targetStep);
+                    ok=copy!=null; if(ok) block=copy;
+                } else {
+                    ok=VocalGridRows.INSTANCE.moveBlock(project,block,targetRow,targetStep);
+                }
+                if(ok){
                     pushUndoSnapshot(snap); selVocalClip=block; selTrack=targetRow;
                     vocalRowSelected=true; selStep=targetStep; selection=null; justDraggedVocal=true;
-                    changed(); status("Vocal block moved to "+project.getVocalTracks().get(targetRow).getName()
+                    changed(); status("Vocal block "+(dragCopy?"copied":"moved")+" to "
+                        +project.getVocalTracks().get(targetRow).getName()
                         +" at step "+(targetStep+1)+". Undo (Ctrl+Z) brings it back.");
                 }
             }
@@ -723,14 +1001,18 @@ public class Main {
         return track();
     }
     void gridClick(MouseEvent e,JPanel grid){
-        if(selectMode||e.isShiftDown()||justDraggedVocal){ justDraggedVocal=false; return; }
+        if(selectMode||e.isShiftDown()||justDraggedVocal||justDraggedBlock){
+            justDraggedVocal=false; justDraggedBlock=false; return; }
         int[] cell=gridRowStep(e); if(cell==null) return;
         int r=cell[0], s=cell[1];
         if(r>=musicRowCount()){
             int vr=r-musicRowCount();
             chooseCell(r,s); selection=null;
             VocalClip block=vocalBlockAt(vr,s);
-            if(SwingUtilities.isRightMouseButton(e)){ vocalAdjustDialog(vr); return; }
+            if(SwingUtilities.isRightMouseButton(e)){
+                selTrack=vr; vocalPanelRow=vr; vocalPanelOpen=true; refreshAll();
+                status("Full vocal panel for "+project.getVocalTracks().get(vr).getName()+" — live, no Apply.");
+                return; }
             if(block!=null){
                 selVocalClip=block;
                 status("Vocal block chosen: "+block.getFileName().replace(".wav","")+" on "
@@ -913,6 +1195,8 @@ public class Main {
         JPanel p=vbox(); p.add(head("Adjust this block — "+pattern().getChannels().get(row).displayName()));
         p.add(lab("These tweaks are only for this block (★). The main sound and other blocks do not change."));
         p.add(sliderRow("Volume",0,1,n.getVelocity(),v->n.setVelocity((float)v)));
+        p.add(sliderRow("Note pitch (MIDI)",12,108,n.getMidi(),v->n.setMidi((int)Math.round(v))));
+        p.add(sliderRow("Block length (steps)",0.25,64,n.getLengthSteps(),v->n.setLengthSteps(v)));
         p.add(sliderRow("Pitch (semitones)",-24,24,n.getBlockPitch(),v->n.setBlockPitch(v)));
         p.add(sliderRow("Tone (dark–bright)",-1,1,n.getBlockTone(),v->n.setBlockTone((float)v)));
         p.add(sliderRow("Distortion (-1 = main)",-1,1,n.getBlockDistortion(),v->n.setBlockDistortion((float)v)));
@@ -1283,6 +1567,25 @@ public class Main {
         root.add(sliderRow("Swing",0,0.6,project.getSwing(),v->project.setSwing((float)v)));
         root.add(sliderRow("Humanize",0,0.5,project.getHumanize(),v->project.setHumanize((float)v)));
         root.add(btn("Apply Groove To Pattern Notes",e->{pushUndo(); int n=StudioTools.INSTANCE.applyGroove(pattern(),project.getSwing(),project.getHumanize(),42); changed(); status("Groove applied to "+n+" notes.");}));
+        root.add(head("Echo / reverb / chorus — every knob, live"));
+        root.add(lab("These shape the shared echo, reverb and chorus every row sends into. Move them while it plays — heard right away."));
+        root.add(sliderRow("Delay time (beats)",0.05,2,project.getDelayBeats(),v->project.setDelayBeats(v)));
+        root.add(sliderRow("Delay feedback (repeats)",0,0.95,project.getDelayFeedback(),v->project.setDelayFeedback((float)v)));
+        root.add(sliderRow("Delay level",0,1.5,project.getDelayLevel(),v->project.setDelayLevel((float)v)));
+        root.add(sliderRow("Reverb room size",0,1,project.getReverbRoom(),v->project.setReverbRoom((float)v)));
+        root.add(sliderRow("Reverb damping (bright–dark)",0,1,project.getReverbDamping(),v->project.setReverbDamping((float)v)));
+        root.add(sliderRow("Reverb level",0,1.5,project.getReverbLevel(),v->project.setReverbLevel((float)v)));
+        root.add(sliderRow("Chorus speed (Hz)",0.01,8,project.getChorusRateHz(),v->project.setChorusRateHz(v)));
+        root.add(sliderRow("Chorus depth (ms)",0,25,project.getChorusDepthMs(),v->project.setChorusDepthMs(v)));
+        root.add(sliderRow("Chorus base delay (ms)",1,40,project.getChorusBaseMs(),v->project.setChorusBaseMs(v)));
+        root.add(sliderRow("Chorus level",0,1.5,project.getChorusLevel(),v->project.setChorusLevel((float)v)));
+        root.add(head("Timing + time signature"));
+        root.add(sliderRow("Music timing offset ms",-2000,2000,project.getMusicOffsetMs(),v->project.setMusicOffsetMs(v)));
+        root.add(flow(lab("Steps per bar (time signature):"),
+            combo(new String[]{"16 — 4/4 (usual)","12 — 3/4 waltz","24 — 6/8","8 — 2/4","20 — 5/4","28 — 7/4"},
+                switch(project.getStepsPerBar()){case 12->1;case 24->2;case 8->3;case 20->4;case 28->5;default->0;},
+                i->{pushUndo(); project.setStepsPerBar(new int[]{16,12,24,8,20,28}[i]); changed();
+                    status("Steps per bar: "+project.getStepsPerBar()+". Vocal blocks keep their grid steps.");})));
         root.add(head("Mastering"));
         root.add(flow(lab("Master preset:"),combo(new String[]{"Club Loud","Streaming","Raw"},masterIndex(),i->{project.setMasterPreset(new String[]{"Club Loud","Streaming","Raw"}[i]); autosave();})));
         root.add(sliderRow("Master volume",0,1.5,project.getMasterVolume(),v->project.setMasterVolume((float)v)));
@@ -1306,6 +1609,291 @@ public class Main {
     /** Per-row vocal adjustment boxes: this row's own volume, pan,
      *  preset (all 36), pitch, tone, macros, distortion, space/reverb.
      *  Non-modal and live: adjust while listening, like the Vocals tab. */
+
+    /** Save My Version: name this row's preset+rack as her own
+     *  preset, saved inside the song (DarkFamiliar parity). */
+    void saveMyVersion(VocalTrack t){
+        String n=ask("Name your voice preset:",t.getPreset().getDisplayName()+" (mine)");
+        if(n==null) return;
+        pushUndo();
+        project.getUserVocalPresets().removeIf(u->u.getName().equals(n));
+        project.getUserVocalPresets().add(new UserVocalPreset(n,t.getPreset(),t.getParams().copy()));
+        changed(); status("Saved your voice preset \""+n+"\" — it is in the panel and Vocals page, saved inside this song.");
+    }
+    /** Hear All Takes on a row, one after another with its effect. */
+    void hearAllTakes(VocalTrack t){
+        List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+        if(takes.isEmpty()){ status("No takes on "+t.getName()+" yet."); return; }
+        int total=0; List<float[]> parts=new ArrayList<>();
+        for(VocalClip c:takes){
+            float[] a=vocalAudio.get(c.getFileName()); if(a==null) continue;
+            float[] rendered=hearOriginal
+                ? stereoOf(a)
+                : VocalChain.INSTANCE.process(a,48000,t.getPreset(),t.getParams(),project.getBpm());
+            parts.add(rendered); total+=rendered.length+4800;
+        }
+        if(parts.isEmpty()){ status("Those recordings could not be found on this computer."); return; }
+        float[] all=new float[total]; int at=0;
+        for(float[] part:parts){ System.arraycopy(part,0,all,at,part.length); at+=part.length+4800; }
+        session.queueVocalPreview(all,loopPreview); startAudio();
+        status("Hearing all "+parts.size()+" takes on "+t.getName()+(loopPreview?" (looping — ■ Stop Vocals stops it).":"."));
+    }
+    float[] stereoOf(float[] mono){
+        float[] out=new float[mono.length*2];
+        for(int i=0;i<mono.length;i++){ out[i*2]=mono[i]; out[i*2+1]=mono[i]; }
+        return out;
+    }
+    /** Add Vocal to Song: put the chosen/latest take on this row
+     *  at the chosen start bar with this row's sound. */
+    void addVocalToSong(VocalTrack t){
+        List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+        VocalClip c=selVocalClip!=null&&selVocalClip.getTrackId()==t.getId()
+            ? selVocalClip : (takes.isEmpty()?null:takes.get(takes.size()-1));
+        if(c==null){ status("Record your voice first, then add it to the song."); return; }
+        pushUndo();
+        int step=vocalStartsAtBar*project.getStepsPerBar();
+        VocalGridRows.INSTANCE.moveBlock(project,c,project.getVocalTracks().indexOf(t),step);
+        c.setPreset(t.getPreset()); c.setParams(t.getParams().copy());
+        selVocalClip=c; changed();
+        status(c.getFileName().replace(".wav","")+" is in the song on "+t.getName()
+            +" at bar "+(vocalStartsAtBar+1)+" with "+t.getPreset().getDisplayName()+".");
+    }
+    void playRowWithGrid(VocalTrack t){
+        session.setPatternVocalTrackId(t.getId());
+        session.setPatternVocals(true); session.setMode(PlayMode.PATTERN);
+        session.clearAuditionOverrides(); session.seekStep(0); startAudio();
+        status("Playing "+t.getName()+" with the grid music. Adjust while it plays — heard right away. ■ Stop Vocals stops just the vocals.");
+    }
+    /**
+     * THE full vocal panel for one row, on the grid page: every
+     * vocal adjustment, filter and voice-changing effect from
+     * the Vocals page (same inventory as DarkFamiliar, minus
+     * the AI assistant which stays there only). Every control
+     * writes this row live — heard on the next block of the
+     * already-playing music+vocals, no Apply, no restart.
+     * Sync: same track objects as the Vocals tab.
+     */
+    JPanel vocalPanelPanel(int rowIdx){
+        VocalGridRows.INSTANCE.ensure(project);
+        rowIdx=Math.max(0,Math.min(rowIdx,project.getVocalTracks().size()-1));
+        final int idx=rowIdx;
+        VocalTrack t=project.getVocalTracks().get(idx);
+        VocalParams pp=t.getParams();
+        JPanel root=section("🎛 Full vocal panel — "+t.getName()
+            +" (every adjustment, live while it plays — no Apply, no restart)");
+        root.add(lab(GridVocalPanel.INSTANCE.presetDescription(t.getPreset())));
+        // Record / play deck, grouped like the Vocals page.
+        JPanel deck=section("Record & Play — "+t.getName());
+        deck.add(flow(
+            btn("● Record Vocals Alone (NO music)",e->{selTrack=idx; startMic("vocalAlone");}),
+            btn("● Record Over Music",e->{selTrack=idx; startMic("vocalOver");}),
+            micRecording?btn("■ Stop — Keep This Take",e->stopMic()):lab(""),
+            tog("Alone count-in clicks",vocalAloneCountIn,on->vocalAloneCountIn=on),
+            tog("Alone metronome clicks",vocalAloneMetronome,on->vocalAloneMetronome=on),
+            tog("Over-music count-in",vocalOverCountIn,on->vocalOverCountIn=on)));
+        deck.add(flow(
+            lab("Record onto:"),combo(trackNames(),idx,i->{selTrack=i; vocalPanelRow=i; vocalRowSelected=true; refreshAll();}),
+            btn("＋ Add Vocal Row",e->{pushUndo(); selTrack=VocalGridRows.INSTANCE.addRow(project,null);
+                vocalPanelRow=selTrack; vocalRowSelected=true; changed();}),
+            btn("Sync — Align All Tracks",e->{pushUndo(); int n=TrackMix.INSTANCE.alignAll(project); changed();
+                status("Aligned "+n+" tracks.");}),
+            tog("Music mute",project.getMusicMute(),on->{project.setMusicMute(on); autosave();}),
+            tog("Music solo",project.getMusicSolo(),on->{project.setMusicSolo(on); autosave();}),
+            tog("Vocals mute",project.getVocalMute(),on->{project.setVocalMute(on); autosave();}),
+            tog("Vocals solo",project.getVocalSolo(),on->{project.setVocalSolo(on); autosave();})));
+        deck.add(flow(
+            btn("▶ Play Both",e->playBoth()),
+            btn("▶ Just Vocals",e->playJustVocals()),
+            btn("▶ Play Vocals + Pattern",e->playPattern(true)),
+            btn("▶ Play This Row With Grid",e->playRowWithGrid(t)),
+            btn("▶ Play Vocal With Effect (adjust while listening)",e->{selTrack=idx; previewVocal();}),
+            btn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped — music keeps playing. Your pattern did not change.");}),
+            btn("■ Stop Vocals + Grid Music",e->stopAll())));
+        deck.add(flow(
+            btn("● Record Whole Mix (bounce)",e->startWholeMix()),
+            capturingMix?btn("■ Stop — Save Whole Mix",e->stopWholeMix()):lab(""),
+            tog("Loop Preview: "+(loopPreview?"On":"Off"),loopPreview,on->{loopPreview=on; refreshAll();
+                status(on?"Loop Preview on: Play Vocal With Effect loops until ■ Stop Vocals."
+                         :"Loop Preview off.");}),
+            tog("Hear Original: "+(hearOriginal?"On":"Off"),hearOriginal,on->{
+                hearOriginal=on; session.setVocalBypass(on); refreshAll();
+                status(on?"Hearing your original recording, no effect — live, while it plays."
+                         :"Effect back on — heard right away.");})));
+        root.add(deck);
+        // Row itself.
+        JPanel rowBox=section("This row — "+t.getName());
+        rowBox.add(sliderRow(t.getName()+" volume",0,1.5,t.getVolume(),v->t.setVolume((float)v)));
+        rowBox.add(sliderRow(t.getName()+" pan (left–right)",-1,1,t.getPan(),v->t.setPan((float)v)));
+        rowBox.add(sliderRow(t.getName()+" timing offset ms (next play)",-2000,2000,t.getOffsetMs(),v->t.setOffsetMs(v)));
+        rowBox.add(sliderRow(t.getName()+" speed × (next play, pitch kept)",0.5,2,t.getSpeed(),v->t.setSpeed(v)));
+        rowBox.add(flow(tog("Mute this row",t.getMute(),on->{t.setMute(on); autosave();}),
+            tog("Solo this row",t.getSolo(),on->{t.setSolo(on); autosave();}),
+            btn("✏ Rename Row",e->{String n=ask("Name for this vocal row:",t.getName());
+                if(n!=null){pushUndo(); VocalGridRows.INSTANCE.renameRow(project,idx,n); changed();}}),
+            btn("Duplicate Row",e->{pushUndo(); int d=VocalGridRows.INSTANCE.duplicateRow(project,idx);
+                if(d>=0){selTrack=d; vocalPanelRow=d; changed();}}),
+            btn("Sync — Align This Row",e->{pushUndo(); TrackMix.INSTANCE.alignAll(project); changed();
+                status("Tracks aligned.");}),
+            btn("Remove Row",e->removeVocalRow(idx))));
+        root.add(rowBox);
+        // Preset + shape.
+        JPanel presetBox=section("Vocal preset — all 36 + your saved versions, for "+t.getName());
+        String[] presetNames=new String[VocalPreset.values().length];
+        for(int i=0;i<presetNames.length;i++) presetNames[i]=VocalPreset.values()[i].getDisplayName();
+        presetBox.add(flow(lab("Preset:"),combo(presetNames,t.getPreset().ordinal(),i->{
+            pushUndo(); VocalPreset vp=VocalPreset.values()[i];
+            GridVocalPanel.INSTANCE.applyLive(project,t.getId(),vp,VocalChain.INSTANCE.paramsFor(vp));
+            selTrack=idx; changed(); previewVocal();
+            status(vp.getDisplayName()+" on "+t.getName()+" — heard right away. Adjust Pitch + Tone while it plays.");})));
+        JPanel userPresets=flow(lab("My saved versions:"));
+        if(project.getUserVocalPresets().isEmpty()) userPresets.add(lab("none yet — Save My Version keeps this sound."));
+        for(UserVocalPreset uv:new ArrayList<>(project.getUserVocalPresets())){
+            userPresets.add(btn(uv.getName(),e->{pushUndo();
+                GridVocalPanel.INSTANCE.applyLive(project,t.getId(),uv.getBasePreset(),uv.getParams());
+                selTrack=idx; changed(); previewVocal(); status(uv.getName()+" on "+t.getName()+".");}));
+            userPresets.add(smallBtn("🗑 Delete "+uv.getName(),e->{
+                if(confirm("Delete saved preset \""+uv.getName()+"\"?")){
+                    pushUndo(); project.getUserVocalPresets().remove(uv); changed();
+                    status("Deleted saved preset "+uv.getName()+".");}}));
+        }
+        presetBox.add(userPresets);
+        presetBox.add(sliderRow("Pitch (semitones)",-12,12,pp.getPitchShift(),v->{pp.setPitchShift(v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Tone (dark–bright)",-1,1,pp.getToneEq(),v->{pp.setToneEq((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Cluster (pitch-cluster voices)",0,1,pp.getCluster(),v->{pp.setCluster((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Monster (octave-down layer)",0,1,pp.getMonster(),v->{pp.setMonster((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Grit (saturation)",0,1,pp.getGrit(),v->{pp.setGrit((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Metal (ring mod + crush)",0,1,pp.getMetal(),v->{pp.setMetal((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Space / Reverb (echo + reverb)",0,1,pp.getSpace(),v->{pp.setSpace((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Words (clean blend)",0,1,pp.getWords(),v->{pp.setWords((float)v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Distortion amount",0,1,pp.getDistortionAmount(),v->{pp.setDistortionAmount((float)v); syncClipParams(t);}));
+        presetBox.add(flow(lab("Distortion kind:"),combo(
+            Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            pp.getDistortionType().ordinal(),i->{pp.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
+        JPanel macroBtns=flow(lab("Macros (one tap, live):"));
+        String[][] macroDefs={{"Cluster","cluster"},{"Monster","monster"},{"Grit","grit"},{"Metal","metal"},{"Space","space"},{"Words","words"}};
+        for(String[] md:macroDefs) macroBtns.add(btn(md[0],e->{pushUndo(); applyMacro(t.getParams(),md[1]);
+            syncClipParams(t); changed(); selTrack=idx; previewVocal();}));
+        presetBox.add(macroBtns);
+        presetBox.add(flow(
+            btn("Reset Rack To Preset",e->{pushUndo();
+                GridVocalPanel.INSTANCE.applyLive(project,t.getId(),t.getPreset(),
+                    VocalChain.INSTANCE.paramsFor(t.getPreset()));
+                changed(); status("Back to plain "+t.getPreset().getDisplayName()+".");}),
+            btn("↩ Undo Voice Changes",e->undo())));
+        root.add(presetBox);
+        // The whole Vocal Rack.
+        root.add(vocalRackPanel(t));
+        // Takes on this row.
+        JPanel takesBox=section("Takes / blocks on "+t.getName());
+        List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+        if(takes.isEmpty()) takesBox.add(lab("No blocks on this row yet. Choose the row and record — it lands at the playhead / chosen square."));
+        for(VocalClip c:takes){
+            float[] a=vocalAudio.get(c.getFileName());
+            takesBox.add(flow(lab(c.getFileName().replace(".wav","")
+                    +(a==null?"":" "+String.format("%.1fs",a.length/48000.0))
+                    +" — step "+((int)c.startStep(project.getStepsPerBar())+1)
+                    +", "+Math.round(vocalBlockDuration(c))+" steps"),
+                btn("▶ Play",e->previewClip(c)),
+                btn("Use This Take",e->{pushUndo(); TrackMix.INSTANCE.useThisTake(project,c); changed();}),
+                tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}),
+                tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}),
+                btn("✏ Rename",e->renameClip(c)),
+                btn("Move To Chosen Square",e->{pushUndo();
+                    if(VocalGridRows.INSTANCE.moveBlock(project,c,idx,selStep)){
+                        selVocalClip=c; changed(); status("Block moved to step "+(selStep+1)+".");}}),
+                btn("Remove Block",e->{if(confirm("Remove this vocal block? Undo can bring it back.")){
+                    pushUndo(); VocalGridRows.INSTANCE.removeBlock(project,c);
+                    if(selVocalClip==c) selVocalClip=null; changed();}})));
+            takesBox.add(sliderRow(c.getFileName()+" volume",0,1.5,c.getVolume(),v->c.setVolume((float)v)));
+            takesBox.add(sliderRow(c.getFileName()+" start bar",0,255,c.getStartBar(),v->c.setStartBar((int)Math.round(v))));
+            takesBox.add(sliderRow(c.getFileName()+" start step in bar",0,project.getStepsPerBar()-1,c.getStartStepOffset(),v->c.setStartStepOffset(Math.round(v))));
+            takesBox.add(sliderRow(c.getFileName()+" block length steps",1,256,Math.max(1,vocalBlockDuration(c)),v->c.setDurationSteps(Math.round(v))));
+            takesBox.add(sliderRow(c.getFileName()+" trim start (seconds)",0,60,c.getTrimStartSec(),v->c.setTrimStartSec(v)));
+            takesBox.add(sliderRow(c.getFileName()+" trim end (seconds, 0 = whole take)",0,60,
+                c.getTrimEndSec()>c.getTrimStartSec()?c.getTrimEndSec():0,
+                v->c.setTrimEndSec(v<=0?-1:v)));
+        }
+        takesBox.add(flow(btn("▶ Hear All Takes On \""+t.getName()+"\" Again",e->hearAllTakes(t))));
+        root.add(takesBox);
+        // Save / library / safety / timing.
+        JPanel saveBox=section("Save, library, safety — "+t.getName());
+        saveBox.add(flow(
+            btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+            btn("Save My Version",e->saveMyVersion(t)),
+            btn("My Vocals",e->myVocalsDialog(t)),
+            btn("Load Voice File…",e->importAny("vocal")),
+            btn("Voice safety",e->voiceSafety())));
+        saveBox.add(sliderRow("Vocal starts at bar",0,255,vocalStartsAtBar,v->vocalStartsAtBar=(int)Math.round(v)));
+        saveBox.add(flow(btn("Add Vocal to Song",e->addVocalToSong(t)),
+            lab("Puts the chosen/latest take on "+t.getName()+" at that bar with this row's sound.")));
+        saveBox.add(sliderRow("Latency calibration ms",-500,500,project.getVocalLatencyMs(),v->project.setVocalLatencyMs(v)));
+        saveBox.add(flow(btn("Close Panel",e->{vocalPanelOpen=false; refreshAll(); status("Vocal panel closed.");}),
+            lab("Same controls on the Vocals tab — change it in either place, it is changed in both.")));
+        root.add(saveBox);
+        return root;
+    }
+    /**
+     * Shape Sound for one music row, one click from the grid:
+     * every per-sound effect for that row in a non-modal dialog
+     * over the grid. Sliders are live — heard on the next notes
+     * while it plays, no Apply, no restart, scroll stays put.
+     */
+    void shapeDialog(int rowIdx){
+        Pattern pat=pattern();
+        if(rowIdx<0||rowIdx>=pat.getChannels().size()) return;
+        selRow=rowIdx; vocalRowSelected=false;
+        Channel c=pat.getChannels().get(rowIdx);
+        JDialog dialog=new JDialog(frame,"🎛 Shape Sound — "+c.displayName(),false);
+        JPanel root=vbox();
+        root.add(head("Shape Sound — "+c.displayName()+" (row "+(rowIdx+1)+")"));
+        root.add(lab("Every effect for this sound, one click from the grid. Play the grid and move sliders — heard on the next notes, no Apply, no restart. ★ blocks keep their own tweak on top."));
+        root.add(flow(
+            btn("▶ Play Grid",e->playPattern(true)),
+            btn("▶ Hear This Sound",e->{session.liveNoteOn(c.getInstrument(),c.getInstrument().getDefaultMidi(),0.9f,rowIdx); startAudio();}),
+            btn("Sound ▾ (all 109)",e->{dialog.dispose(); instrumentPicker(rowIdx,false);}),
+            btn("Load My Own Sample For This Row…",e->importAny("sample")),
+            btn("Close",e->dialog.dispose())));
+        root.add(shapePanel(c));
+        if(c.getSampleFileName()!=null)
+            root.add(sliderRow("My sample root note (MIDI)",24,96,c.getSampleRootMidi(),
+                v->c.setSampleRootMidi((int)Math.round(v))));
+        JPanel fx=section("Effects — "+c.displayName());
+        fx.add(sliderRow("EQ low",-1,1,c.getEqLow(),v->c.setEqLow((float)v)));
+        fx.add(sliderRow("EQ mid",-1,1,c.getEqMid(),v->c.setEqMid((float)v)));
+        fx.add(sliderRow("EQ high",-1,1,c.getEqHigh(),v->c.setEqHigh((float)v)));
+        fx.add(sliderRow("Compressor",0,1,c.getCompAmount(),v->c.setCompAmount((float)v)));
+        fx.add(flow(lab("Bus:"),combo(new String[]{"(none)","Drums","Bass","Music","Vocals","FX"},busIndex(c.getBus()),
+            i->{c.setBus(new String[]{"","Drums","Bass","Music","Vocals","FX"}[i]); autosave();}),
+            tog("Mute this row",c.getMute(),on->{c.setMute(on); autosave();}),
+            tog("Solo this row",c.getSolo(),on->{c.setSolo(on); autosave();})));
+        root.add(fx);
+        JPanel presets=section("Sound presets + My Sounds — "+c.displayName());
+        JPanel presetFlow=flow();
+        for(UserSoundPreset preset:SoundPresets.INSTANCE.forInstrument(c.getInstrument()))
+            presetFlow.add(btn(preset.getName(),e->{pushUndo(); preset.applyTo(c); changed();
+                dialog.dispose(); shapeDialog(rowIdx); status(preset.getName()+" on "+c.displayName()+".");}));
+        for(UserSoundPreset preset:project.getUserSoundPresets())
+            presetFlow.add(btn(preset.getName()+" — "+preset.getInstrument().getDisplayName(),
+                e->{pushUndo(); preset.applyTo(c); changed(); dialog.dispose(); shapeDialog(rowIdx);}));
+        if(presetFlow.getComponentCount()==0) presetFlow.add(lab("No presets for this sound yet."));
+        presets.add(presetFlow);
+        presets.add(flow(
+            btn("Save This Sound (My Sounds)",e->{String n=ask("Name this sound:",c.displayName()+" sound");
+                if(n!=null){pushUndo(); project.getUserSoundPresets().add(UserSoundPreset.Companion.fromChannel(n,c));
+                    changed(); status(n+" saved in My Sounds.");}}),
+            btn("Copy This Sound",e->{shapeClipboard=UserSoundPreset.Companion.fromChannel("copied",c); status("Sound copied.");}),
+            btn("Paste Sound",e->{if(shapeClipboard!=null){pushUndo(); shapeClipboard.applyTo(c); changed();
+                dialog.dispose(); shapeDialog(rowIdx);}}),
+            btn("Reset Sound",e->{pushUndo(); c.setShape(new SoundShape()); changed();
+                dialog.dispose(); shapeDialog(rowIdx);}),
+            btn("Apply Main Sound To All Blocks (clear ★)",e->{
+                if(confirm("Clear every block tweak on this row so all blocks follow the main sound?")){
+                    pushUndo(); for(NoteEvent n:c.getNotes()) n.clearBlockAdjustments(); changed();}}),
+            btn("Close",e->dialog.dispose())));
+        root.add(presets);
+        dialog.setContentPane(scroll(root));
+        dialog.setSize(820,900); dialog.setLocationRelativeTo(frame); dialog.setVisible(true);
+    }
     void vocalAdjustDialog(int rowIdx){
         VocalGridRows.INSTANCE.ensure(project);
         if(rowIdx<0||rowIdx>=project.getVocalTracks().size()) return;
@@ -1356,7 +1944,11 @@ public class Main {
             java.util.Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
             pp.getDistortionType().ordinal(),i->{pp.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
         root.add(macros);
+        root.add(vocalRackPanel(t));
         root.add(flow(btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+            btn("Save My Version",e->saveMyVersion(t)),
+            btn("🎛 Full Panel On Grid",e->{dialog.dispose(); vocalPanelOpen=true;
+                vocalPanelRow=rowIdx; selTrack=rowIdx; tabs.setSelectedIndex(TAB_PATTERN); refreshAll();}),
             btn("My Vocals",e->myVocalsDialog(t)),
             btn("Full Vocal Rack (Vocals tab)",e->{selTrack=rowIdx; dialog.dispose(); tabs.setSelectedIndex(TAB_VOCALS);}),
             btn("Close",e->dialog.dispose())));
@@ -1446,14 +2038,21 @@ public class Main {
         String[][] macroDefs={{"Cluster","cluster"},{"Monster","monster"},{"Grit","grit"},{"Metal","metal"},{"Space","space"},{"Words","words"}};
         for(String[] md:macroDefs) macros.add(btn(md[0],e->{pushUndo(); applyMacro(pp,md[1]); syncClipParams(t); changed(); previewVocal();}));
         preset.add(macros);
+        preset.add(lab(GridVocalPanel.INSTANCE.presetDescription(t.getPreset())));
         preset.add(flow(btn("▶ Play Vocal With Effect (adjust while listening)",e->previewVocal()),
             btn("■ Stop Vocals",e->session.stopVocalPlaybacks()),
+            tog("Loop Preview: "+(loopPreview?"On":"Off"),loopPreview,on->{loopPreview=on; refreshAll();}),
+            tog("Hear Original: "+(hearOriginal?"On":"Off"),hearOriginal,on->{
+                hearOriginal=on; session.setVocalBypass(on); refreshAll();
+                status(on?"Hearing your original recording, no effect.":"Effect back on.");}),
             btn("Save Vocals This Way",e->saveVocalsThisWay()),
-            btn("Save My Vocal Preset",e->{String n=ask("Name this vocal preset:",t.getPreset().getDisplayName()+" mine");
-                if(n!=null){pushUndo(); project.getUserVocalPresets().add(new UserVocalPreset(n,t.getPreset(),pp.copy())); changed();}}),
+            btn("Save My Version",e->saveMyVersion(t)),
             btn("Voice safety",e->voiceSafety())));
-        for(UserVocalPreset uv:project.getUserVocalPresets())
-            preset.add(flow(btn(uv.getName(),e->{pushUndo(); t.setPreset(uv.getBasePreset()); t.setParams(uv.getParams().copy()); syncClipParams(t); changed(); previewVocal();})));
+        for(UserVocalPreset uv:new ArrayList<>(project.getUserVocalPresets()))
+            preset.add(flow(btn(uv.getName(),e->{pushUndo(); t.setPreset(uv.getBasePreset()); t.setParams(uv.getParams().copy()); syncClipParams(t); changed(); previewVocal();}),
+                smallBtn("🗑 Delete "+uv.getName(),e->{
+                    if(confirm("Delete saved preset \""+uv.getName()+"\"?")){
+                        pushUndo(); project.getUserVocalPresets().remove(uv); changed();}})));
         root.add(preset);
         root.add(vocalRackPanel(t));
         root.add(myVocalsPanel());
@@ -1490,6 +2089,19 @@ public class Main {
         p.add(sliderRow("Pitch Correction speed",0,1,q.getCorrectionSpeed(),v->{q.setCorrectionSpeed((float)v); syncClipParams(t);}));
         p.add(flow(lab("Correction key:"),combo(new String[]{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},q.getCorrectionKey(),i->{q.setCorrectionKey(i); syncClipParams(t);}),
             tog("Minor",q.getCorrectionMinor(),on->{q.setCorrectionMinor(on); syncClipParams(t);})));
+        JPanel corrPresets=flow(lab("Correction preset:"));
+        for(kotlin.Triple<String,Float,Float> cp:GridVocalPanel.INSTANCE.getCORRECTION_PRESETS())
+            corrPresets.add(btn(cp.getFirst(),e->{pushUndo();
+                q.setCorrectionStrength(cp.getSecond()); q.setCorrectionSpeed(cp.getThird());
+                syncClipParams(t); changed();
+                status("Pitch Correction preset: "+cp.getFirst()+" — heard right away.");}));
+        p.add(corrPresets);
+        JPanel cleanupPresets=flow(lab("Cleanup EQ preset:"));
+        for(kotlin.Pair<String,Float> eq:GridVocalPanel.INSTANCE.getCLEANUP_EQ_PRESETS())
+            cleanupPresets.add(btn(eq.getFirst(),e->{pushUndo();
+                q.setToneEq(eq.getSecond()); syncClipParams(t); changed();
+                status("Cleanup EQ preset: "+eq.getFirst()+" — heard right away.");}));
+        p.add(cleanupPresets);
         p.add(sliderRow("Harmonizer",0,1,q.getHarmonizer(),v->{q.setHarmonizer((float)v); syncClipParams(t);}));
         p.add(sliderRow("Flanger",0,1,q.getFlanger(),v->{q.setFlanger((float)v); syncClipParams(t);}));
         p.add(sliderRow("Phaser",0,1,q.getPhaser(),v->{q.setPhaser((float)v); syncClipParams(t);}));
@@ -1538,8 +2150,14 @@ public class Main {
     }
     void previewClip(VocalClip c){
         float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal recording could not be found on this computer.");return;}
-        playFloat(VocalChain.INSTANCE.process(a,48000,c.getPreset(),c.getParams(),project.getBpm()));
-        status("Previewing "+c.getFileName()+" with "+c.getPreset().getDisplayName()+".");
+        VocalTrack owner=trackForClip(c);
+        float[] rendered=hearOriginal?stereoOf(a)
+            :VocalChain.INSTANCE.process(a,48000,owner.getPreset(),owner.getParams(),project.getBpm());
+        if(loopPreview){ session.queueVocalPreview(rendered,true); startAudio(); }
+        else playFloat(rendered);
+        status("Previewing "+c.getFileName()+(hearOriginal?" — original, no effect."
+            :" with "+owner.getPreset().getDisplayName()+".")
+            +(loopPreview?" Looping — ■ Stop Vocals stops it.":""));
     }
     void previewVocal(){
         VocalTrack t=track(); List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
@@ -1651,7 +2269,18 @@ public class Main {
                 +"A S D F G H J K L ; ' white keys, Q W E R T Y U I O P black keys\nZ/X: octave down/up"))));
         root.add(head("Look"));
         root.add(flow(combo(new String[]{"Violet Dark","Cathedral Gold","Ultraviolet","Blood Red"},0,i->setTheme(i)),
-            lab("Theme: "+themeName)));
+            lab("Theme: "+themeName),
+            btn("🎨 Glass Colour — My Own Colour…",e->{
+                Color picked=JColorChooser.showDialog(frame,"My own glass colour",accent);
+                if(picked!=null){
+                    accent=picked;
+                    panel=new Color(Math.min(255,picked.getRed()/3+18),
+                        Math.min(255,picked.getGreen()/3+12),
+                        Math.min(255,picked.getBlue()/3+24));
+                    bg=new Color(picked.getRed()/8+10,picked.getGreen()/8+8,picked.getBlue()/8+14);
+                    themeName="My Own Colour"; refreshAll();
+                    status("Glass colour set to your own colour.");
+                }})));
         root.add(head("About"));
         root.add(lab("DarkToneDAW Lite "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 260 synth sounds, 36 vocal presets, offline, no account, no ads."));
         root.add(flow(btn("Donate: Cash App $Zoeflapjacks",e->about()),
@@ -1680,7 +2309,7 @@ public class Main {
         info("Guided Tour\n\n1. Pattern: click squares to make a beat. Each row has its own Vol. Grid 16/32/64 loops; Full holds a 5-minute song.\n"
           +"2. Keys: play with mouse or computer keyboard (A S D F… white, Q W E R… black).\n"
           +"   ● Record My Keys fills the chosen row's chart.\n"
-          +"3. Vocals: ● Record Vocals Alone (no music) or ● Record Over Music.\n"
+          +"3. Vocals: ● Record Vocals Alone (no music) or ● Record Over Music. Adjust on a vocal row opens the FULL vocal panel on the grid — every filter and voice effect, live. 🎛 Shape on a music row does the same for that sound. Drag blocks to move them.\n"
           +"   Vocal rows sit under the music rows on the Pattern grid (3 to start) — Adjust each row, move/copy/split/trim vocal blocks.\n"
           +"   Select Mode + drag highlights rows; Ctrl+C/X/V/D copy/cut/paste/duplicate, Ctrl+Z undo.\n"
           +"   Pick a monster preset, move Pitch + Tone while it plays.\n"
@@ -2167,6 +2796,26 @@ public class Main {
                     v->layer.setVolume((float)v)));
             }
         }
+        // Morph + Mutate (DarkFamiliar parity)
+        root.add(head("Morph + Mutate — blend sounds, grow new ones"));
+        root.add(flow(
+            btn("Morph To: "+(morphTarget==null?"(pick a sound)":morphTarget.getName())+" ▾",
+                e->synthBrowserDialog(picked->{morphTarget=picked.copy(); changed();
+                    status("Morph target: "+morphTarget.getName()+". Move the Morph slider.");})),
+            btn("🧬 Mutate This Sound",e->{synthPatch=DesktopSynth.INSTANCE.mutatePatch(synthPatch,0.35f,
+                    kotlin.random.Random.Default);
+                synthTarget=true; changed();
+                status("Mutated: "+synthPatch.getName()+". Play the keys — Save My Sound keeps it.");}),
+            btn("Morph Off (back to "+synthPatch.getName()+")",e->{morphAmount=0; refreshAll();})));
+        root.add(sliderRow("Morph amount (0 = this sound, 1 = target)",0,1,morphAmount,v->{
+            morphAmount=v;
+            if(morphTarget!=null && v>0){
+                SynthPatch base=synthPatch;
+                synthPatch=DesktopSynth.INSTANCE.morphPatch(base,morphTarget,(float)v);
+                synthTarget=true;
+            }
+        }));
+        root.add(lab("Morph blends every knob toward the target sound; Mutate nudges every knob a little — same family, new creature. Save My Sound keeps either one."));
         // Sound shaping
         root.add(head("Shape this sound — "+synthPatch.getName()+" ("+synthPatch.getCategory()+")"));
         root.add(flow(
@@ -2204,6 +2853,21 @@ public class Main {
         root.add(sliderRow("Reverb",0,1,synthPatch.getReverb(),v->synthPatch.setReverb((float)v)));
         root.add(sliderRow("Synth volume",0,1.2,synthPatch.getVolume(),v->synthPatch.setVolume((float)v)));
         root.add(sliderRow("Pan",-1,1,synthPatch.getPan(),v->synthPatch.setPan((float)v)));
+        root.add(head("Every knob — nothing hidden"));
+        root.add(sliderRow("Osc 2 pitch (semitones)",-24,24,synthPatch.getOsc2Semitones(),v->synthPatch.setOsc2Semitones((int)Math.round(v))));
+        root.add(sliderRow("Osc 2 detune (cents)",-100,100,synthPatch.getOsc2DetuneCents(),v->synthPatch.setOsc2DetuneCents(v)));
+        root.add(sliderRow("Pulse width",0.05,0.95,synthPatch.getPulseWidth(),v->synthPatch.setPulseWidth((float)v)));
+        root.add(sliderRow("Unison detune width",0,1,synthPatch.getUnisonDetune(),v->synthPatch.setUnisonDetune((float)v)));
+        root.add(sliderRow("Patch octave",-2,2,synthPatch.getOctave(),v->synthPatch.setOctave((int)Math.round(v))));
+        root.add(sliderRow("Transpose (semitones)",-12,12,synthPatch.getTranspose(),v->synthPatch.setTranspose((int)Math.round(v))));
+        root.add(sliderRow("Filter envelope amount",-1,1,synthPatch.getFilterEnvAmount(),v->synthPatch.setFilterEnvAmount((float)v)));
+        root.add(sliderRow("Filter key tracking",0,1,synthPatch.getKeyTrack(),v->synthPatch.setKeyTrack((float)v)));
+        root.add(sliderRow("Filter attack",0.001,2,synthPatch.getFilterAttack(),v->synthPatch.setFilterAttack((float)v)));
+        root.add(sliderRow("Filter decay",0.01,3,synthPatch.getFilterDecay(),v->synthPatch.setFilterDecay((float)v)));
+        root.add(sliderRow("Filter sustain",0,1,synthPatch.getFilterSustain(),v->synthPatch.setFilterSustain((float)v)));
+        root.add(sliderRow("Filter release",0.01,4,synthPatch.getFilterRelease(),v->synthPatch.setFilterRelease((float)v)));
+        root.add(sliderRow("Arp rate (steps)",0.25,4,synthPatch.getArpRateSteps(),v->synthPatch.setArpRateSteps(v)));
+        root.add(sliderRow("Touch sensitivity",0,1,synthPatch.getTouchSensitivity(),v->synthPatch.setTouchSensitivity((float)v)));
         // Synth songs
         root.add(head("Synth songs — saved inside this project"));
         List<SynthSong> songs=synthSongs();

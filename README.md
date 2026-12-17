@@ -19,7 +19,11 @@ record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
 loops, beatbox, export WAV/MIDI, project files move between phone and PC.
 Vocals live on the grid too: **3 vocal rows under the music rows** (add more
 any time), each with its own adjustments, and you can **highlight rows and
-copy / cut / paste / duplicate** whole sections — chorus and all.
+copy / cut / paste / duplicate** whole sections — chorus and all. **Adjust**
+on a vocal row opens the **full vocal panel right on the grid** — every
+vocal adjustment, filter and voice effect, heard live while it plays —
+and **🎛 Shape** on a music row does the same for that sound. Drag any
+block to move it.
 Offline, no account, no subscription, no ads.
 
 Computer keyboard plays the keys: **A S D F G H J K L ; '** are the white keys,
@@ -65,6 +69,55 @@ Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v2.4.3 — full vocal panel on the grid, drag-and-drop, every knob
+- **Full vocal panel on the grid page.** **Adjust ▸** on any vocal row
+  opens everything from the Vocals page right under the grid, for that
+  row: record alone / over music (with count-ins), Play Both / Just
+  Vocals / Play Vocals + Pattern / Play This Row / Play Vocal With
+  Effect, **Stop Vocals**, Record Whole Mix, Loop Preview, Hear
+  Original, all **36 presets + your saved versions** (Save My Version,
+  delete saved), Pitch, Tone, Cluster/Monster/Grit/Metal/Space/Words,
+  distortion + kind, and the **whole Vocal Rack**: pitch correction
+  (strength/speed/key/minor + presets), noise gate, de-esser, breath,
+  hum and mouth-click reducers, Cleanup EQ presets, normalize,
+  formant, harmonizer, vocoder, flanger, phaser, telephone,
+  megaphone, whisper, growl, stutter, reverse — plus row volume, pan,
+  mute, solo, timing offset, speed, rename/duplicate/remove, every
+  take on the row (play, Use This Take, mute, solo, rename, move,
+  trim, Hear All Takes), Save Vocals This Way, My Vocals, Load Voice
+  File, starts-at-bar, Add Vocal to Song, latency calibration and
+  voice safety. **Every change is heard right away** while the music
+  plays — no Apply button, no restart. Same controls on the Vocals
+  tab; change it in either place, it is changed in both.
+- **🎛 Shape Sound, one click from the grid.** Every music row has a
+  Shape button: macros, volume, pan, distortion + kind, pitch, fine
+  pitch, octave, tone, filter cutoff, resonance, drive, attack,
+  length, warmth, glide, detune, sidechain, sustain, LFO, trance
+  gate, stutter, delay/reverb/chorus sends, EQ, compressor, bus,
+  presets and My Sounds — live on the next notes.
+- **Easy drag-and-drop.** Drag a music block, a vocal block, or inside
+  a highlight to move the whole highlight, with a ghost showing where
+  it lands. **✋ Drag blocks: MOVE/COPY** duplicates instead. Music
+  never lands on a vocal row (it tells you plainly and changes
+  nothing); dropping on an occupied music square swaps. Ctrl+Z undoes.
+- **🔁 Section Loop — replay one spot over and over.** One big
+  **Section Loop** button at the top of the grid: click it, type a
+  start step number and an end step number, press **Start** — only
+  that part replays, music and vocals together, highlighted green,
+  numbers visible while it runs. **Stop** goes back to the whole
+  song, **Remove** clears the numbers in one click. Change the
+  numbers while it plays — heard right away. Export always renders
+  the whole song.
+- **Every knob, nothing hidden.** The synth shows all of its knobs
+  (osc 2 pitch/detune, pulse width, unison detune, patch octave,
+  transpose, filter envelope + key tracking, arp rate, touch
+  sensitivity) plus **Morph** (blend toward another sound) and
+  **Mutate**. The shared echo/reverb/chorus knobs (delay time,
+  feedback, level; room size, damping, level; chorus speed, depth,
+  base, level), music timing offset and steps-per-bar (time
+  signature) are all sliders now. My own glass colour picker in
+  Project → Look.
 
 ## New in v2.4.2 — vocal rows on the grid, highlight + copy/paste
 - **Vocals on the grid, adjusted like the other sounds.** The Pattern grid
@@ -126,7 +179,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.2-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.3-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

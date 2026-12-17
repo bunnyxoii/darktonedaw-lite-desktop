@@ -3834,6 +3834,112 @@ object DesktopSynth {
         return base.clampAll()
     }
 
+    /**
+     * Morph (DarkFamiliar parity): blend patch [a] toward patch
+     * [b] by [amount] (0 = a, 1 = b). Every continuous knob
+     * crossfades; switches (waves, filter, chord, arp) flip at
+     * the halfway point. Neither input is changed.
+     */
+    fun morphPatch(a: SynthPatch, b: SynthPatch, amount: Float): SynthPatch {
+        val t = amount.coerceIn(0f, 1f)
+        fun f(x: Float, y: Float) = x + (y - x) * t
+        fun d(x: Double, y: Double) = x + (y - x) * t
+        fun i(x: Int, y: Int) = kotlin.math.round(x + (y - x) * t).toInt()
+        val out = a.copy()
+        if (t >= 0.5f) {
+            out.wave1 = b.wave1; out.wave2 = b.wave2
+            out.filterType = b.filterType; out.lfoTarget = b.lfoTarget
+            out.distortionType = b.distortionType
+            out.chord = b.chord; out.arpMode = b.arpMode
+        }
+        out.osc2Semitones = i(a.osc2Semitones, b.osc2Semitones)
+        out.osc2DetuneCents = d(a.osc2DetuneCents, b.osc2DetuneCents)
+        out.oscMix = f(a.oscMix, b.oscMix)
+        out.pulseWidth = f(a.pulseWidth, b.pulseWidth)
+        out.subLevel = f(a.subLevel, b.subLevel)
+        out.noiseLevel = f(a.noiseLevel, b.noiseLevel)
+        out.fmAmount = f(a.fmAmount, b.fmAmount)
+        out.unisonVoices = i(a.unisonVoices, b.unisonVoices)
+        out.unisonDetune = f(a.unisonDetune, b.unisonDetune)
+        out.octave = i(a.octave, b.octave)
+        out.glide = f(a.glide, b.glide)
+        out.cutoff = f(a.cutoff, b.cutoff)
+        out.resonance = f(a.resonance, b.resonance)
+        out.filterEnvAmount = f(a.filterEnvAmount, b.filterEnvAmount)
+        out.keyTrack = f(a.keyTrack, b.keyTrack)
+        out.attack = f(a.attack, b.attack)
+        out.decay = f(a.decay, b.decay)
+        out.sustain = f(a.sustain, b.sustain)
+        out.release = f(a.release, b.release)
+        out.filterAttack = f(a.filterAttack, b.filterAttack)
+        out.filterDecay = f(a.filterDecay, b.filterDecay)
+        out.filterSustain = f(a.filterSustain, b.filterSustain)
+        out.filterRelease = f(a.filterRelease, b.filterRelease)
+        out.lfoRate = f(a.lfoRate, b.lfoRate)
+        out.lfoDepth = f(a.lfoDepth, b.lfoDepth)
+        out.distortion = f(a.distortion, b.distortion)
+        out.chorus = f(a.chorus, b.chorus)
+        out.delay = f(a.delay, b.delay)
+        out.reverb = f(a.reverb, b.reverb)
+        out.volume = f(a.volume, b.volume)
+        out.pan = f(a.pan, b.pan)
+        out.arpRateSteps = d(a.arpRateSteps, b.arpRateSteps)
+        out.transpose = i(a.transpose, b.transpose)
+        out.touchSensitivity = f(a.touchSensitivity, b.touchSensitivity)
+        out.name = when {
+            t <= 0f -> a.name
+            t >= 1f -> b.name
+            else -> a.name + " → " + b.name
+        }
+        out.category = if (t >= 0.5f) b.category else a.category
+        return out.clampAll()
+    }
+
+    /**
+     * Mutate (DarkFamiliar parity): nudge every knob of [patch]
+     * a little at random — same family, new creature. Amount
+     * 0..1 (0.35 default). The input is not changed.
+     */
+    @JvmOverloads
+    fun mutatePatch(
+        patch: SynthPatch, amount: Float = 0.35f,
+        rng: Random = Random.Default
+    ): SynthPatch {
+        val amt = amount.coerceIn(0f, 1f)
+        fun nudge(x: Float, scale: Float): Float =
+            x + (rng.nextFloat() * 2f - 1f) * amt * scale
+        val out = patch.copy()
+        out.oscMix = nudge(out.oscMix, 0.6f)
+        out.pulseWidth = nudge(out.pulseWidth, 0.5f)
+        out.subLevel = nudge(out.subLevel, 0.5f)
+        out.noiseLevel = nudge(out.noiseLevel, 0.3f)
+        out.fmAmount = nudge(out.fmAmount, 0.6f)
+        out.unisonDetune = nudge(out.unisonDetune, 0.5f)
+        out.glide = nudge(out.glide, 0.4f)
+        out.cutoff = nudge(out.cutoff, 0.7f)
+        out.resonance = nudge(out.resonance, 0.6f)
+        out.filterEnvAmount = nudge(out.filterEnvAmount, 0.6f)
+        out.attack = nudge(out.attack, 0.4f)
+        out.decay = nudge(out.decay, 0.8f)
+        out.sustain = nudge(out.sustain, 0.6f)
+        out.release = nudge(out.release, 1.2f)
+        out.lfoRate = nudge(out.lfoRate, 0.6f)
+        out.lfoDepth = nudge(out.lfoDepth, 0.5f)
+        out.distortion = nudge(out.distortion, 0.5f)
+        out.chorus = nudge(out.chorus, 0.5f)
+        out.delay = nudge(out.delay, 0.5f)
+        out.reverb = nudge(out.reverb, 0.5f)
+        out.pan = nudge(out.pan, 0.4f)
+        if (rng.nextFloat() < amt * 0.35f) {
+            out.wave1 = SynthWave.values()[rng.nextInt(SynthWave.values().size)]
+        }
+        if (rng.nextFloat() < amt * 0.35f) {
+            out.wave2 = SynthWave.values()[rng.nextInt(SynthWave.values().size)]
+        }
+        out.name = patch.name + " (mutated)"
+        return out.clampAll()
+    }
+
     /** Ready-made layered/split combinations (original recipes). */
     fun layeredPresets(): List<LayeredSynth> {
         fun layer(

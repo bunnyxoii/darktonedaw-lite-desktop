@@ -216,8 +216,10 @@ class Chorus(private val sampleRate: Int = SAMPLE_RATE) {
     fun reset() { bufL.fill(0f); bufR.fill(0f); write = 0; phase = 0.0 }
 
     private fun read(buf: FloatArray, delaySamples: Double): Float {
-        var pos = write - delaySamples
-        while (pos < 0) pos += size
+        // Base/depth knobs can push the delay negative or past the
+        // buffer; wrap properly either way (v2.4.3 maximal knobs).
+        var pos = (write - delaySamples) % size
+        if (pos < 0) pos += size
         val i0 = pos.toInt()
         val frac = (pos - i0).toFloat()
         val i1 = if (i0 + 1 >= size) 0 else i0 + 1
