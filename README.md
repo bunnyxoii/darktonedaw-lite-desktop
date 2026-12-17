@@ -6,7 +6,9 @@
 🦇 I made a FREE music maker app — DarkToneDAW Lite 🦇
 
 Now for Windows PC and every Linux too, free for everybody. Goth, industrial,
-hellektro, aggrotech, EBM, dark electro, emo metal. 109 instruments (46 Dark
+witch house, hellektro, aggrotech, EBM, dark electro, emo metal. Held Tone
+drones that pulse and bend, deep sub holds and chopped vocals in reverb make
+it great for witch house and industrial. 109 instruments (46 Dark
 Industrial/Hellektro), a full **Synth tab with 260 original sounds free**
 (bass, lead, pad, strings, choir, bells, arp, drone, horror, industrial and
 more — browse pop-up with search, categories and a thick draggable
@@ -38,9 +40,9 @@ plays the synthesizer only. Sustain pedal works, MIDI Learn can give one
 knob the master-volume job, and Record My Keys / Record Synth record your
 MIDI playing.
 
-Made specifically for.... Goth, industrial, hellektro, aggrotech, EBM, dark electro, emo, metal, hyperpop — block step sequencer, piano roll, wide pop-up keys, make a beat and it fills in the blocks, pitch-cluster monster vocal presets, editable loops, load your own sounds and MIDI, export your songs. Vocal tools.
+Made specifically for.... Goth, industrial, witch house, hellektro, aggrotech, EBM, dark electro, emo, metal, hyperpop — block step sequencer, piano roll, wide pop-up keys, make a beat and it fills in the blocks, pitch-cluster monster vocal presets, editable loops, load your own sounds and MIDI, export your songs. Vocal tools.
 
-#hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
+#witchhouse #hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
 ## Screenshots
 
 ![DarkToneDAW Lite PC vocals, record options and 36 presets](screenshots/02-pc-vocals-record-presets.png)
