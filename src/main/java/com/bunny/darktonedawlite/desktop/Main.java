@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.1 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.2 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "2.4.1";
+    static final String VERSION = "2.4.2";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -84,6 +84,18 @@ public class Main {
     int pianoTop = 83, pianoLen = 2;
     // undo
     final Deque<String> undoStack = new ArrayDeque<>(), redoStack = new ArrayDeque<>();
+    // vocal grid rows + highlight/copy/paste (v2.4.2)
+    boolean selectMode=false, vocalRowSelected=false;
+    int selStep=0;
+    GridSelectionRect selection=null;
+    GridClipboard gridClipboard=null;
+    VocalClip selVocalClip=null;
+    JPanel patternGridPanel=null;
+    int dragRow=-1, dragStep=-1; boolean dragSelecting=false, justDraggedVocal=false;
+    VocalClip dragVocalClip=null; int dragVocalGrabOffset=0;
+    int recTrackIndex=0, recFromTab=0; double recStartStep=0;
+    volatile boolean recStartCaptured=false;
+    boolean screenshotMode=false;
     // theme
     Color bg = new Color(18,14,22), panel = new Color(34,24,48), accent = new Color(255,60,90), fg = new Color(240,235,245);
     String themeName = "Violet Dark";
@@ -93,11 +105,13 @@ public class Main {
     public static void main(String[] args) throws Exception {
         if (args.length>0 && args[0].equals("--selftest")) { selftest(); return; }
         if (args.length>2 && args[0].equals("--screenshot")) {
-            Main m = new Main(); m.build();
+            Main m = new Main(); m.screenshotMode=true;
             int tab = Integer.parseInt(args[1]);
-            SwingUtilities.invokeAndWait(() -> { m.tabs.setSelectedIndex(tab); m.frame.setSize(1600,1000); m.frame.validate(); });
+            if(tab==0) m.seedScreenshot();
+            m.build();
+            SwingUtilities.invokeAndWait(() -> { m.tabs.setSelectedIndex(tab); m.frame.setSize(1600,1200); m.frame.validate(); });
             Thread.sleep(600);
-            BufferedImage img = new BufferedImage(1600,1000,BufferedImage.TYPE_INT_RGB);
+            BufferedImage img = new BufferedImage(1600,1200,BufferedImage.TYPE_INT_RGB);
             SwingUtilities.invokeAndWait(() -> m.frame.getContentPane().paintAll(img.createGraphics()));
             javax.imageio.ImageIO.write(img,"png",new File(args[2]));
             System.out.println("SHOT_OK "+args[2]); System.exit(0);
@@ -125,6 +139,25 @@ public class Main {
         float[] manyAudio = Engine.INSTANCE.renderProject(manyRows,Map.of(),Map.of(),Map.of(),Map.of());
         double manyPeak=0; for(float f:manyAudio) manyPeak=Math.max(manyPeak,Math.abs(f));
         int manyMidiTracks = MidiExport.INSTANCE.readInfo(MidiExport.INSTANCE.exportSong(manyRows)).getTrackCount();
+        // Vocal grid rows + selection probe: 3 rows, block at step 32
+        // on row 3, stem sounds, highlight copy/paste to step 64.
+        Project vp = new Project(); vp.setBpm(120.0);
+        VocalGridRows.INSTANCE.ensure(vp);
+        VocalClip vc = new VocalClip("probe.wav",0,VocalPreset.CLEAN);
+        vc.setDurationSteps(16.0); vp.getVocalClips().add(vc);
+        VocalGridRows.INSTANCE.moveBlock(vp,vc,2,32.0);
+        float[] tone = new float[48000];
+        for(int i=0;i<tone.length;i++) tone[i]=(float)(Math.sin(2*Math.PI*220*i/48000.0)*0.5);
+        float[] vstem = Engine.INSTANCE.renderVocalTrackStem(vp,
+            vp.getVocalTracks().get(2).getId(),Map.of("probe.wav",tone),Map.of(),Map.of());
+        double vocalPeak=0; for(float f:vstem) vocalPeak=Math.max(vocalPeak,Math.abs(f));
+        int probeMusicRows = vp.getPatterns().get(0).getChannels().size();
+        GridClipboard probeClip = GridSelection.INSTANCE.capture(vp,0,probeMusicRows,
+            new GridSelectionRect(probeMusicRows+2,probeMusicRows+2,32,47));
+        GridPasteResult probePaste = GridSelection.INSTANCE.paste(vp,0,probeMusicRows,
+            probeClip,probeMusicRows,64,1);
+        int vocalRowsProbe = vp.getVocalTracks().size();
+        int selectionPasteProbe = probePaste.getSuccess()?vp.getVocalClips().size():-1;
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -135,22 +168,44 @@ public class Main {
           +" gridWidths16_32_64="+GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)+"/"
           +GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)+"/"+GridLength.INSTANCE.widthUnits(64,GRID_CELL_W)
           +" midiBytes="+MidiExport.INSTANCE.exportPattern(p,0).length+" tabs="+TAB_NAMES.length
-          +" rowsProbe=70 rowsRoundtrip="+rowsRoundtrip+" rowsPeak="+manyPeak+" rowsMidiTracks="+manyMidiTracks);
+          + " rowsProbe=70 rowsRoundtrip="+rowsRoundtrip+" rowsPeak="+manyPeak+" rowsMidiTracks="+manyMidiTracks
+          +" vocalRows="+vocalRowsProbe+" vocalBlockStep=32 vocalStemPeak="+vocalPeak
+          +" selectionPasteClips="+selectionPasteProbe);
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
           || GridLength.INSTANCE.fiveMinuteSteps(140)!=2800
           || GridLength.INSTANCE.fiveMinuteSteps(200)!=4000
           || GridLength.INSTANCE.fiveMinuteSteps(300)!=6000
-          || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71) System.exit(1);
+          || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71
+          || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2) System.exit(1);
         System.out.println("SELFTEST_OK");
+    }
+    /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
+     *  blocks, chorus highlighted. Only for --screenshot. */
+    void seedScreenshot(){
+        project = DemoProject.INSTANCE.create();
+        VocalGridRows.INSTANCE.ensure(project);
+        String[] names={"Lead Vocal","Harmony","Ad-libs"};
+        for(int i=0;i<3;i++) project.getVocalTracks().get(i).setName(names[i]);
+        Object[][] blocks={{"Chorus lead.wav",0,8.0,8.0},{"Chorus harmony.wav",1,8.0,8.0},
+            {"Verse lead.wav",0,0.0,8.0},{"Ad-lib.wav",2,20.0,8.0}};
+        for(Object[] b:blocks){
+            VocalClip c=new VocalClip((String)b[0],0,VocalPreset.CLASSIC_HELLEKTRO);
+            c.setDurationSteps((Double)b[3]); project.getVocalClips().add(c);
+            VocalGridRows.INSTANCE.moveBlock(project,c,(Integer)b[1],(Double)b[2]);
+            if(selVocalClip==null) selVocalClip=c;
+        }
+        int musicRows=project.getPatterns().get(0).getChannels().size();
+        selection=new GridSelectionRect(0,musicRows,8,15);
+        selectMode=true; vocalRowSelected=true; selTrack=0; selStep=8;
     }
     Pattern pattern(){ selPattern=Math.max(0,Math.min(selPattern,project.getPatterns().size()-1)); return project.getPatterns().get(selPattern); }
     int wholeSongSteps(){ int furthest=0; for(Channel c:pattern().getChannels()) for(NoteEvent n:c.getNotes()) furthest=Math.max(furthest,(int)n.getStartStep());
-        int vocalEnd=0; for(VocalClip v:project.getVocalClips()) vocalEnd=Math.max(vocalEnd,(v.getStartBar()+1)*project.getStepsPerBar());
+        int vocalEnd=0; for(VocalClip v:project.getVocalClips()) vocalEnd=Math.max(vocalEnd,(int)Math.ceil(v.endStep(project.getStepsPerBar())));
         return GridLength.INSTANCE.wholeSongSteps(Math.max(project.songLengthBars()*project.getStepsPerBar(),vocalEnd),furthest,project.getBpm()); }
     Channel channel(){ Pattern p=pattern(); selRow=Math.max(0,Math.min(selRow,p.getChannels().size()-1)); return p.getChannels().get(selRow); }
-    VocalTrack track(){ TrackMix.INSTANCE.ensureTracks(project); selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1)); return project.getVocalTracks().get(selTrack); }
+    VocalTrack track(){ VocalGridRows.INSTANCE.ensure(project); selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1)); return project.getVocalTracks().get(selTrack); }
     Path homeDir(){ return Paths.get(System.getProperty("user.home"),"DarkToneDAWLite"); }
     void newSession(){ session = new RenderSession(project, vocalAudio, clipAudio, sampleAudio); session.setPatternIndex(selPattern); }
     void status(String s){ SwingUtilities.invokeLater(()->status.setText(s)); }
@@ -171,10 +226,10 @@ public class Main {
     }
     void build() {
         loadSavedAudio();
-        try{ Path auto=homeDir().resolve("autosave.json");
+        if(!screenshotMode) try{ Path auto=homeDir().resolve("autosave.json");
             if(Files.exists(auto)){ Project p=ProjectIO.INSTANCE.load(Files.readString(auto)); if(!p.getPatterns().isEmpty()) project=p; }
         }catch(Exception ignored){}
-        TrackMix.INSTANCE.ensureTracks(project);
+        VocalGridRows.INSTANCE.ensure(project);
         newSession();
         for(int i=0;i<WHITE.length();i++) keyMap.put(WHITE.charAt(i), WHITE_OFF[i]);
         for(int i=0;i<BLACK.length();i++) if(BLACK_OFF[i]>=0) keyMap.put(BLACK.charAt(i), BLACK_OFF[i]);
@@ -207,8 +262,14 @@ public class Main {
         b.setFont(new Font("SansSerif",Font.BOLD,14)); b.setMargin(new Insets(6,10,6,10)); return b; }
     JToggleButton tog(String t, boolean on, Consumer<Boolean> c){ JToggleButton b=new JToggleButton(t,on); b.setFocusable(false);
         b.setFont(new Font("SansSerif",Font.BOLD,14)); b.addActionListener(e->c.accept(b.isSelected())); return b; }
-    JLabel lab(String t){ JLabel l=new JLabel(t); l.setForeground(fg); l.setFont(new Font("SansSerif",Font.PLAIN,14)); return l; }
-    JLabel head(String t){ JLabel l=new JLabel(t); l.setForeground(accent); l.setFont(new Font("SansSerif",Font.BOLD,18)); return l; }
+    JButton smallBtn(String t, ActionListener a){ JButton b=btn(t,a);
+        b.setFont(new Font("SansSerif",Font.BOLD,12)); b.setMargin(new Insets(2,4,2,4)); return b; }
+    JToggleButton smallTog(String t, boolean on, Consumer<Boolean> c){ JToggleButton b=tog(t,on,c);
+        b.setFont(new Font("SansSerif",Font.BOLD,12)); b.setMargin(new Insets(2,4,2,4)); return b; }
+    int musicRowCount(){ return pattern().getChannels().size(); }
+    int unifiedSelectedRow(){ return vocalRowSelected?musicRowCount()+selTrack:selRow; }
+    JLabel lab(String t){ JLabel l=new JLabel(t); l.setAlignmentX(Component.LEFT_ALIGNMENT); l.setForeground(fg); l.setFont(new Font("SansSerif",Font.PLAIN,14)); return l; }
+    JLabel head(String t){ JLabel l=new JLabel(t); l.setAlignmentX(Component.LEFT_ALIGNMENT); l.setForeground(accent); l.setFont(new Font("SansSerif",Font.BOLD,18)); return l; }
     JPanel flow(Component... cs){ JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,6,4)); p.setBackground(bg); for(Component c:cs)p.add(c); return p; }
     JPanel vbox(){ JPanel p=new JPanel(); p.setLayout(new BoxLayout(p,BoxLayout.Y_AXIS)); p.setBackground(bg); return p; }
     JPanel section(String title){ JPanel p=vbox(); p.setBorder(new TitledBorder(new LineBorder(accent),title,TitledBorder.LEFT,TitledBorder.TOP,new Font("SansSerif",Font.BOLD,15),accent)); return p; }
@@ -250,10 +311,11 @@ public class Main {
         help.add(item("About / Donate",e->about())); mb.add(help);
         return mb;
     }
+    void pushUndoSnapshot(String snap){ undoStack.push(snap); while(undoStack.size()>60) undoStack.removeLast(); redoStack.clear(); }
     void undo(){ if(undoStack.isEmpty()){status("Nothing to undo.");return;} redoStack.push(ProjectIO.INSTANCE.save(project));
-        project=ProjectIO.INSTANCE.load(undoStack.pop()); TrackMix.INSTANCE.ensureTracks(project); newSession(); changed(); status("Undone."); }
+        project=ProjectIO.INSTANCE.load(undoStack.pop()); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); changed(); status("Undone."); }
     void redo(){ if(redoStack.isEmpty()){status("Nothing to redo.");return;} undoStack.push(ProjectIO.INSTANCE.save(project));
-        project=ProjectIO.INSTANCE.load(redoStack.pop()); TrackMix.INSTANCE.ensureTracks(project); newSession(); changed(); status("Redone."); }
+        project=ProjectIO.INSTANCE.load(redoStack.pop()); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); changed(); status("Redone."); }
     /** One grouped Record & Play deck, same order everywhere:
      *  Play/Stop, record synth, play synth, record over grid+vocals,
      *  play/record everything together, Stop Vocals (separate). */
@@ -356,9 +418,13 @@ public class Main {
         simpleSession=null; changed(); status("Chart filled with "+lastTake.getNotesWritten()+" notes. Press Play to hear it.");
     }
     JPanel patternTab(){
+        VocalGridRows.INSTANCE.ensure(project);
         JPanel root=vbox();
-        root.add(head("Pattern — "+pattern().getName()+"  ("+pattern().getLengthSteps()+" steps, only changes when YOU change it)"));
-        root.add(lab(pattern().getChannels().size()+" rows — add as many as you want, no limit."));
+        Pattern pat=pattern();
+        int musicRows=pat.getChannels().size();
+        int vocalRows=project.getVocalTracks().size();
+        root.add(head("Pattern — "+pat.getName()+"  ("+pat.getLengthSteps()+" steps, only changes when YOU change it)"));
+        root.add(lab(musicRows+" music rows + "+vocalRows+" vocal rows under them — add as many as you want, no limit. Vocals are adjusted like the other sounds."));
         root.add(recordKeysBar());
         JPanel tools=flow(
             btn("Beatbox It — mouth beat to blocks",e->startMic("beatbox")),
@@ -370,48 +436,127 @@ public class Main {
             btn("Clear Row",e->{if(confirm("Clear every block in "+channel().displayName()+"?")){pushUndo(); channel().getNotes().clear(); changed();}}),
             btn("Clear Pattern",e->{if(confirm("Clear every block in this pattern?")){pushUndo(); for(Channel c:pattern().getChannels())c.getNotes().clear(); changed();}}));
         root.add(tools);
-        JPanel main=new JPanel(new BorderLayout()); main.setBackground(bg);
-        JPanel rows=vbox(); rows.setPreferredSize(new Dimension(430,600));
-        Pattern pat=pattern();
-        for(int i=0;i<pat.getChannels().size();i++){
+        // Highlight / copy / paste over one or many rows.
+        JPanel selectBar=flow(
+            tog("Select Mode — drag to highlight",selectMode,on->{selectMode=on;
+                status(on?"Select Mode on: drag across music rows, vocal rows, or both to highlight. Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+D duplicate."
+                         :"Select Mode off: click squares to add/remove blocks, click a vocal block to choose it."); refreshAll();}),
+            smallBtn("Copy",e->copySelection()),
+            smallBtn("Cut",e->cutSelection()),
+            smallBtn("Paste",e->pasteSelectedCell()),
+            smallBtn("Paste at Playhead",e->pasteAtPlayhead()),
+            smallBtn("Paste Repeat…",e->pasteRepeatDialog()),
+            smallBtn("Duplicate",e->duplicateSelectionAction()),
+            smallBtn("Delete Highlight",e->deleteSelectionAction()),
+            smallBtn("Clear Highlight",e->{selection=null; refreshAll(); status("Highlight cleared.");}),
+            lab(selection==null?"No highlight yet.":"Highlighted: "+selection.getRowCount()+" rows × "+selection.getStepCount()+" steps from step "+(selection.getStepStart()+1)+"."));
+        root.add(selectBar);
+        // Vocal rows + chosen vocal block.
+        VocalTrack chosen=track();
+        JPanel vocalBar=flow(
+            smallBtn("+ Add Vocal Row",e->{pushUndo(); int idx=VocalGridRows.INSTANCE.addRow(project,null);
+                selTrack=idx; vocalRowSelected=true; changed();
+                status("Vocal row added: "+project.getVocalTracks().get(idx).getName()+" — "+project.getVocalTracks().size()+" vocal rows now.");}),
+            smallBtn("Duplicate Vocal Row",e->{pushUndo(); int idx=VocalGridRows.INSTANCE.duplicateRow(project,selTrack);
+                if(idx>=0){selTrack=idx; vocalRowSelected=true; changed();
+                    status("Vocal row duplicated with its blocks: "+project.getVocalTracks().get(idx).getName()+". Adjust it its own way.");}}),
+            smallBtn("● Record Vocals Over Music (chosen row)",e->startMic("vocalOver")),
+            smallBtn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped — grid keeps playing.");}),
+            lab("Chosen vocal row: "+chosen.getName()+"  ·  chosen square: step "+(selStep+1)
+                +(selVocalClip==null?"  ·  no vocal block chosen (click one).":
+                  "  ·  block: "+selVocalClip.getFileName().replace(".wav","")+" at step "+((int)selVocalClip.startStep(project.getStepsPerBar())+1)+".")));
+        root.add(vocalBar);
+        JPanel blockBar=flow(
+            lab("Vocal block:"),
+            smallBtn("Move Block Here",e->moveBlockHere()),
+            smallBtn("Copy Block Here",e->copyBlockHere()),
+            smallBtn("Remove Block",e->removeBlockAction()),
+            smallBtn("Split Block Here",e->splitBlockHere()),
+            smallBtn("Trim Start +1 step",e->trimBlockAction(1,0)),
+            smallBtn("Trim Start −1 step",e->trimBlockAction(-1,0)),
+            smallBtn("Trim End +1 step",e->trimBlockAction(0,1)),
+            smallBtn("Trim End −1 step",e->trimBlockAction(0,-1)),
+            lab("Click a vocal block, click where it should go, then Move/Copy Block Here — or drag the block."));
+        root.add(blockBar);
+        // Row headers + grid in ONE scroll pane (row header view), so
+        // music and vocal rows line up with their grid lines exactly.
+        JPanel headers=vbox(); headers.setPreferredSize(new Dimension(470,GRID_HEADER_H+(musicRows+vocalRows)*34));
+        JPanel spacer=new JPanel(new FlowLayout(FlowLayout.LEFT,4,0)); spacer.setBackground(panel);
+        spacer.setPreferredSize(new Dimension(470,GRID_HEADER_H)); spacer.setMaximumSize(new Dimension(470,GRID_HEADER_H));
+        spacer.add(lab("Music rows, then vocal rows ↓")); headers.add(spacer);
+        for(int i=0;i<musicRows;i++){
             final int idx=i; Channel c=pat.getChannels().get(i);
-            JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,4,2));
-            row.setBackground(i==selRow?new Color(80,44,105):panel); row.setMaximumSize(new Dimension(430,44));
-            JButton name=btn((i+1)+". "+c.displayName(),e->{selRow=idx; refreshAll(); status("Row chosen: "+c.displayName()+". Keys sound like this row.");});
-            name.setPreferredSize(new Dimension(170,34)); row.add(name);
-            JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(80,26));
+            JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,3,2));
+            row.setBackground(!vocalRowSelected&&i==selRow?new Color(80,44,105):panel);
+            row.setPreferredSize(new Dimension(470,34)); row.setMaximumSize(new Dimension(470,34));
+            JButton name=smallBtn((i+1)+". "+c.displayName(),e->{selRow=idx; vocalRowSelected=false; refreshAll(); status("Row chosen: "+c.displayName()+". Keys sound like this row.");});
+            name.setPreferredSize(new Dimension(170,28)); row.add(name);
+            JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(76,24));
             vol.addChangeListener(e->{c.setVolume(vol.getValue()/100f); autosave();});
             row.add(lab("Vol")); row.add(vol);
-            row.add(tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}));
-            row.add(tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}));
-            rows.add(row);
+            row.add(smallTog("Mute",c.getMute(),on->{c.setMute(on); autosave();}));
+            row.add(smallTog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}));
+            headers.add(row);
         }
-        rows.add(flow(btn("+ Add Channel — no limit (109 instruments)",e->addRowDialog()),
+        for(int i=0;i<vocalRows;i++){
+            final int idx=i; VocalTrack t=project.getVocalTracks().get(i);
+            JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,3,2));
+            row.setBackground(vocalRowSelected&&i==selTrack?new Color(24,84,88):new Color(22,48,54));
+            row.setPreferredSize(new Dimension(470,34)); row.setMaximumSize(new Dimension(470,34));
+            JButton name=smallBtn("🎤 "+t.getName(),e->{selTrack=idx; vocalRowSelected=true; refreshAll();
+                status("Vocal row chosen: "+t.getName()+". Recording lands on this row at the playhead / chosen square (step "+(selStep+1)+").");});
+            name.setPreferredSize(new Dimension(118,28)); row.add(name);
+            JButton adjust=smallBtn("Adjust",e->{selTrack=idx; vocalRowSelected=true; vocalAdjustDialog(idx);});
+            adjust.setPreferredSize(new Dimension(62,28)); row.add(adjust);
+            JSlider vol=new JSlider(0,150,(int)(t.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(56,24));
+            vol.addChangeListener(e->{t.setVolume(vol.getValue()/100f); autosave();});
+            row.add(lab("Vol")); row.add(vol);
+            row.add(smallTog("Mute",t.getMute(),on->{t.setMute(on); autosave();}));
+            row.add(smallTog("Solo",t.getSolo(),on->{t.setSolo(on); autosave();}));
+            JButton remove=smallBtn("Remove",e->removeVocalRow(idx));
+            remove.setPreferredSize(new Dimension(66,28)); row.add(remove);
+            headers.add(row);
+        }
+        headers.add(flow(btn("+ Add Channel — no limit (109 instruments)",e->addRowDialog()),
             btn("Sound ▾",e->instrumentPicker(selRow,false)),
             btn("Shape Sound",e->{tabs.setSelectedIndex(TAB_INSTRUMENTS);}),
             btn("Rename Row",e->{String n=ask("Name for this row:",channel().displayName()); if(n!=null){pushUndo(); channel().setName(n); changed();}}),
             btn("Duplicate Row",e->{pushUndo(); int idx=Rows.INSTANCE.duplicateRow(project,selRow);
-                if(idx>=0){selRow=Math.min(idx,pattern().getChannels().size()-1); changed();
+                if(idx>=0){selRow=Math.min(idx,pattern().getChannels().size()-1); vocalRowSelected=false; changed();
                     String w=Rows.INSTANCE.cpuWarning(pattern().getChannels().size());
                     status("Row duplicated — "+pattern().getChannels().size()+" rows now, no limit."+(w==null?"":" "+w));}}),
             btn("Remove Row",e->{if(!Rows.INSTANCE.canRemove(pat.getChannels().size())){status("A song needs at least one row — the last row cannot be removed.");return;}
                 if(confirm("Remove row "+(selRow+1)+" ("+channel().displayName()+") from every pattern? Its blocks and automation go too. Undo can bring it back."))
                     {pushUndo(); if(Rows.INSTANCE.removeRow(project,selRow)){selRow=Math.max(0,Math.min(selRow,pattern().getChannels().size()-1)); changed();
                         status("Row removed — "+pattern().getChannels().size()+" rows left.");}}})));
-        main.add(scroll(rows),BorderLayout.WEST);
         JPanel grid=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintGrid(g);} };
-        grid.setBackground(new Color(24,18,32)); grid.setPreferredSize(new Dimension(GridLength.INSTANCE.columnsShown(pat.getLengthSteps())*GRID_CELL_W,GRID_HEADER_H+Math.max(420,pat.getChannels().size()*34)));
+        patternGridPanel=grid;
+        grid.setBackground(new Color(24,18,32));
+        grid.setPreferredSize(new Dimension(GridLength.INSTANCE.columnsShown(pat.getLengthSteps())*GRID_CELL_W,
+            GRID_HEADER_H+(musicRows+vocalRows)*34));
         grid.addMouseListener(new MouseAdapter(){
+            public void mousePressed(MouseEvent e){ gridPressed(e); }
+            public void mouseReleased(MouseEvent e){ gridReleased(e); }
             public void mouseClicked(MouseEvent e){ gridClick(e,grid); }
         });
-        main.add(scroll(grid),BorderLayout.CENTER);
+        grid.addMouseMotionListener(new MouseMotionAdapter(){
+            public void mouseDragged(MouseEvent e){ gridDragged(e); }
+        });
+        JScrollPane gridScroll=new JScrollPane(grid);
+        gridScroll.setRowHeaderView(headers);
+        gridScroll.getVerticalScrollBar().setUnitIncrement(24);
+        gridScroll.getHorizontalScrollBar().setUnitIncrement(GRID_CELL_W);
+        int gridH=Math.min(580,GRID_HEADER_H+(musicRows+vocalRows)*34+28);
+        gridScroll.setPreferredSize(new Dimension(1500,gridH));
+        gridScroll.setMaximumSize(new Dimension(4000,gridH+40));
+        JPanel main=new JPanel(new BorderLayout()); main.setBackground(bg);
+        main.add(gridScroll,BorderLayout.CENTER);
         root.add(main);
-        root.add(head("Play a vocal track with the grid"));
+        root.add(head("Play a vocal row with the grid"));
         JPanel vt=flow();
-        TrackMix.INSTANCE.ensureTracks(project);
         for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack t=project.getVocalTracks().get(i); final int id=t.getId();
             int takes=TrackMix.INSTANCE.takesOn(project,id).size();
-            vt.add(btn("▶ Play Vocal Track "+(i+1)+" — "+t.getName()+" ("+takes+" takes)",e->{
+            vt.add(btn("▶ Play Vocal Row "+(i+1)+" — "+t.getName()+" ("+takes+" blocks)",e->{
                 session.setPatternVocalTrackId(id); session.setPatternVocals(true); session.setMode(PlayMode.PATTERN);
                 session.clearAuditionOverrides(); session.seekStep(0); startAudio();
                 status("Playing "+t.getName()+" with the grid music. ■ Stop Vocals stops just the vocals.");}));
@@ -420,41 +565,188 @@ public class Main {
         vt.add(btn("● Record Whole Mix (bounce)",e->startWholeMix()));
         if(capturingMix) vt.add(btn("■ Stop — Save Whole Mix",e->stopWholeMix()));
         root.add(vt);
-        root.add(lab("Click a square to add/remove a block. Right-click a block to adjust just that block (pitch, tone, distortion, length, pan, volume). ★ = block has its own tweak."));
+        root.add(lab("Click a square to add/remove a music block. Vocal blocks sit on their rows under the music — click one to choose it, drag it to move it, right-click it to adjust its row. Select Mode + drag highlights one or many rows for Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
         return root;
     }
+    double vocalBlockDuration(VocalClip c){
+        if(c.getDurationSteps()>0) return c.getDurationSteps();
+        float[] a=vocalAudio.get(c.getFileName());
+        if(a!=null) return Math.max(1,VocalGridRows.INSTANCE.durationStepsFor(a.length,project.getBpm()));
+        return project.getStepsPerBar();
+    }
+    VocalClip vocalBlockAt(int vocalRow,int step){
+        if(vocalRow<0||vocalRow>=project.getVocalTracks().size()) return null;
+        int id=project.getVocalTracks().get(vocalRow).getId();
+        VocalClip found=null;
+        for(VocalClip c:project.getVocalClips()){
+            if(c.getTrackId()!=id) continue;
+            double start=c.startStep(project.getStepsPerBar());
+            if(step>=Math.floor(start)&&step<start+vocalBlockDuration(c)) found=c;
+        }
+        return found;
+    }
     void paintGrid(Graphics g){
-        Pattern pat=pattern(); int loop=pat.getLengthSteps(), steps=GridLength.INSTANCE.columnsShown(loop), rows=pat.getChannels().size();
+        VocalGridRows.INSTANCE.ensure(project);
+        Pattern pat=pattern(); int loop=pat.getLengthSteps(), steps=GridLength.INSTANCE.columnsShown(loop);
+        int musicRows=pat.getChannels().size(), vocalRows=project.getVocalTracks().size();
+        int rows=musicRows+vocalRows;
         int cw=GRID_CELL_W, ch=34;
         g.setFont(new Font("SansSerif",Font.BOLD,12));
         java.awt.Rectangle clip=g.getClipBounds(); int s0=clip==null?0:Math.max(0,clip.x/cw-1), s1=clip==null?steps:Math.min(steps,(clip.x+clip.width)/cw+2);
         for(int s=s0;s<s1;s++){ g.setColor(s==loop?new Color(255,80,80):s>=loop?new Color(120,100,150):s%16==0?new Color(200,140,255):fg);
             g.drawString((s==loop?"\u21a9":"")+(s+1),s*cw+4,14); }
         g.translate(0,GRID_HEADER_H);
-        // Only the rows on screen get painted, so a grid with very many
-        // rows scrolls and repaints just as fast as a small one.
         int r0=clip==null?0:Math.max(0,(clip.y-GRID_HEADER_H)/ch-1);
         int r1=clip==null?rows:Math.min(rows,(clip.y-GRID_HEADER_H+clip.height)/ch+2);
-        for(int r=r0;r<r1;r++){ Channel c=pat.getChannels().get(r);
-            for(int s=s0;s<s1;s++){ g.setColor(s>=loop?new Color(20,15,28):r==selRow?new Color(70,40,90):(s%16<8?new Color(38,28,52):new Color(30,22,44)));
-                g.fillRect(s*cw+1,r*ch+1,cw-2,ch-2); }
-            for(NoteEvent n:c.getNotes()){ int s=(int)Math.round(n.getStartStep()); if(s<0||s>=steps)continue;
-                g.setColor(s>=loop?new Color(110,90,140):n.hasBlockAdjustments()?new Color(255,180,60):accent);
-                g.fillRoundRect(s*cw+2,r*ch+5,cw-4,ch-10,6,6);
-                if(n.hasBlockAdjustments()){g.setColor(Color.BLACK); g.setFont(new Font("SansSerif",Font.BOLD,11)); g.drawString("★",s*cw+3,r*ch+16);} }
-            if(stepInputOn && r==stepInput.getChannelIndex()){ g.setColor(Color.CYAN); g.drawRect(stepInput.getStep()*cw+1,r*ch+1,cw-2,ch-2); }
+        for(int r=r0;r<r1;r++){
+            boolean vocal=r>=musicRows;
+            for(int s=s0;s<s1;s++){
+                if(vocal) g.setColor(s>=loop?new Color(14,26,28):(vocalRowSelected&&r-musicRows==selTrack)?new Color(26,72,76):(s%16<8?new Color(20,44,48):new Color(16,36,40)));
+                else g.setColor(s>=loop?new Color(20,15,28):(!vocalRowSelected&&r==selRow)?new Color(70,40,90):(s%16<8?new Color(38,28,52):new Color(30,22,44)));
+                g.fillRect(s*cw+1,r*ch+1,cw-2,ch-2);
+            }
+            if(!vocal){
+                Channel c=pat.getChannels().get(r);
+                for(NoteEvent n:c.getNotes()){ int s=(int)Math.round(n.getStartStep()); if(s<0||s>=steps)continue;
+                    g.setColor(s>=loop?new Color(110,90,140):n.hasBlockAdjustments()?new Color(255,180,60):accent);
+                    g.fillRoundRect(s*cw+2,r*ch+5,cw-4,ch-10,6,6);
+                    if(n.hasBlockAdjustments()){g.setColor(Color.BLACK); g.setFont(new Font("SansSerif",Font.BOLD,11)); g.drawString("★",s*cw+3,r*ch+16);} }
+                if(stepInputOn && r==stepInput.getChannelIndex()){ g.setColor(Color.CYAN); g.drawRect(stepInput.getStep()*cw+1,r*ch+1,cw-2,ch-2); }
+            }
         }
+        // Vocal blocks: drawn spanning their length on their row.
+        Color[] vocalColors={new Color(255,60,120),new Color(255,150,50),new Color(40,220,200),
+            new Color(170,110,255),new Color(120,230,90),new Color(80,170,255)};
+        for(int vr=0;vr<vocalRows;vr++){
+            int r=musicRows+vr; if(r<r0||r>=r1) continue;
+            int id=project.getVocalTracks().get(vr).getId();
+            for(VocalClip c:project.getVocalClips()){
+                if(c.getTrackId()!=id) continue;
+                double start=c.startStep(project.getStepsPerBar());
+                double dur=vocalBlockDuration(c);
+                int x=(int)Math.round(start*cw), w=Math.max(cw-6,(int)Math.round(dur*cw)-4);
+                if(x+w<s0*cw||x>s1*cw) continue;
+                Color base=vocalColors[vr%vocalColors.length];
+                g.setColor(c.getMute()?base.darker().darker():base);
+                g.fillRoundRect(x+2,r*ch+4,w,ch-8,8,8);
+                if(c==selVocalClip){ g.setColor(Color.WHITE); g.drawRoundRect(x+1,r*ch+3,w+1,ch-7,8,8); g.drawRoundRect(x+2,r*ch+4,w-1,ch-9,8,8); }
+                if(w>56){ g.setColor(Color.BLACK); g.setFont(new Font("SansSerif",Font.BOLD,11));
+                    String label="🎤 "+c.getFileName().replace(".wav","")+(c.getMute()?" (muted)":"");
+                    int maxChars=Math.max(4,w/7);
+                    if(label.length()>maxChars) label=label.substring(0,maxChars-1)+"…";
+                    g.drawString(label,x+7,r*ch+21); }
+            }
+        }
+        // Highlight overlay.
+        if(selection!=null){
+            int x=selection.getStepStart()*cw, y=selection.getRowStart()*ch;
+            int w=selection.getStepCount()*cw, h=selection.getRowCount()*ch;
+            g.setColor(new Color(255,220,80,45)); g.fillRect(x,y,w,h);
+            g.setColor(new Color(255,220,80)); g.drawRect(x,y,w-1,h-1); g.drawRect(x+1,y+1,w-3,h-3);
+        }
+        // Chosen square.
+        g.setColor(new Color(255,255,255,160));
+        g.drawRect(selStep*cw+1,unifiedSelectedRow()*ch+1,cw-3,ch-3);
         g.setColor(new Color(150,90,220));
         for(int s=0;s<=steps;s+=16) g.fillRect(s*cw-1,0,2,rows*ch);
+        g.setColor(new Color(40,220,200)); g.fillRect(0,musicRows*ch-1,steps*cw,2); // music | vocals seam
         g.setColor(new Color(255,60,80)); g.fillRect(loop*cw-2,0,4,rows*ch); // start-over boundary
-        if(playing){ int s=Math.min(loop-1,(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }
+        if(playing){ int s=Math.min(Math.max(0,steps-1),(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }
+    }
+    int[] gridRowStep(MouseEvent e){
+        Pattern pat=pattern(); int steps=GridLength.INSTANCE.columnsShown(pat.getLengthSteps());
+        int totalRows=pat.getChannels().size()+project.getVocalTracks().size();
+        int s=e.getX()/GRID_CELL_W, r=(e.getY()-GRID_HEADER_H)/34;
+        if(r<0||r>=totalRows||s<0||s>=steps) return null;
+        return new int[]{r,s};
+    }
+    void chooseCell(int row,int step){
+        selStep=step;
+        if(row>=musicRowCount()){ selTrack=Math.min(row-musicRowCount(),project.getVocalTracks().size()-1); vocalRowSelected=true; }
+        else { selRow=row; vocalRowSelected=false; }
+    }
+    void gridPressed(MouseEvent e){
+        int[] cell=gridRowStep(e); if(cell==null) return;
+        justDraggedVocal=false;
+        if(selectMode||e.isShiftDown()){
+            dragSelecting=true; dragRow=cell[0]; dragStep=cell[1];
+            selection=new GridSelectionRect(cell[0],cell[0],cell[1],cell[1]);
+            chooseCell(cell[0],cell[1]);
+            if(patternGridPanel!=null) patternGridPanel.repaint();
+            return;
+        }
+        if(cell[0]>=musicRowCount()){
+            VocalClip block=vocalBlockAt(cell[0]-musicRowCount(),cell[1]);
+            if(block!=null && !SwingUtilities.isRightMouseButton(e)){
+                dragVocalClip=block;
+                dragVocalGrabOffset=cell[1]-(int)Math.floor(block.startStep(project.getStepsPerBar()));
+            }
+        }
+    }
+    void gridDragged(MouseEvent e){
+        int[] cell=gridRowStep(e); if(cell==null) return;
+        if(dragSelecting){
+            selection=new GridSelectionRect(dragRow,cell[0],dragStep,cell[1]);
+            if(patternGridPanel!=null) patternGridPanel.repaint();
+        }
+    }
+    void gridReleased(MouseEvent e){
+        int[] cell=gridRowStep(e);
+        if(dragSelecting){
+            dragSelecting=false;
+            if(selection!=null){
+                GridClipboard picked=GridSelection.INSTANCE.capture(project,selPattern,musicRowCount(),selection);
+                status("Highlighted "+selection.getRowCount()+" rows × "+selection.getStepCount()+" steps — "+picked.describe()
+                    +". Copy (Ctrl+C), Cut (Ctrl+X), Duplicate (Ctrl+D) or Delete.");
+            }
+            refreshAll(); return;
+        }
+        if(dragVocalClip!=null && cell!=null){
+            VocalClip block=dragVocalClip; dragVocalClip=null;
+            int targetRow=cell[0]-musicRowCount();
+            int targetStep=Math.max(0,cell[1]-dragVocalGrabOffset);
+            double oldStep=block.startStep(project.getStepsPerBar());
+            int oldRow=project.getVocalTracks().indexOf(trackForClip(block));
+            if(targetRow>=0 && (targetRow!=oldRow||targetStep!=(int)Math.round(oldStep))){
+                String snap=ProjectIO.INSTANCE.save(project);
+                if(VocalGridRows.INSTANCE.moveBlock(project,block,targetRow,targetStep)){
+                    pushUndoSnapshot(snap); selVocalClip=block; selTrack=targetRow;
+                    vocalRowSelected=true; selStep=targetStep; selection=null; justDraggedVocal=true;
+                    changed(); status("Vocal block moved to "+project.getVocalTracks().get(targetRow).getName()
+                        +" at step "+(targetStep+1)+". Undo (Ctrl+Z) brings it back.");
+                }
+            }
+        }
+    }
+    VocalTrack trackForClip(VocalClip c){
+        for(VocalTrack t:project.getVocalTracks()) if(t.getId()==c.getTrackId()) return t;
+        return track();
     }
     void gridClick(MouseEvent e,JPanel grid){
-        Pattern pat=pattern(); int steps=GridLength.INSTANCE.columnsShown(pat.getLengthSteps());
-        int cw=GRID_CELL_W, ch=34;
-        int s=e.getX()/cw, r=(e.getY()-GRID_HEADER_H)/ch;
-        if(r<0||r>=pat.getChannels().size()||s<0||s>=steps) return;
-        selRow=r; Channel c=pat.getChannels().get(r);
+        if(selectMode||e.isShiftDown()||justDraggedVocal){ justDraggedVocal=false; return; }
+        int[] cell=gridRowStep(e); if(cell==null) return;
+        int r=cell[0], s=cell[1];
+        if(r>=musicRowCount()){
+            int vr=r-musicRowCount();
+            chooseCell(r,s); selection=null;
+            VocalClip block=vocalBlockAt(vr,s);
+            if(SwingUtilities.isRightMouseButton(e)){ vocalAdjustDialog(vr); return; }
+            if(block!=null){
+                selVocalClip=block;
+                status("Vocal block chosen: "+block.getFileName().replace(".wav","")+" on "
+                    +project.getVocalTracks().get(vr).getName()+" at step "
+                    +((int)block.startStep(project.getStepsPerBar())+1)
+                    +". Drag it, or click a square and use Move/Copy/Remove/Split/Trim. Right-click adjusts the row.");
+            } else {
+                status("Vocal row "+project.getVocalTracks().get(vr).getName()+", step "+(s+1)
+                    +" chosen. Recording lands here; Paste puts copied blocks here"
+                    +(selVocalClip==null?".":"; Move/Copy Block Here puts the chosen block here."));
+            }
+            refreshAll(); return;
+        }
+        Pattern pat=pattern();
+        selRow=r; selStep=s; vocalRowSelected=false; selection=null;
+        Channel c=pat.getChannels().get(r);
         NoteEvent found=null; for(NoteEvent n:c.getNotes()) if(Math.round(n.getStartStep())==s) found=n;
         if(SwingUtilities.isRightMouseButton(e)){ if(found!=null) blockAdjustDialog(r,found); else status("Right-click a filled block to adjust it."); return; }
         pushUndo();
@@ -464,6 +756,144 @@ public class Main {
             c.getNotes().add(new NoteEvent(s,c.getInstrument().getDefaultLengthSteps(),midi,0.9f,-1.0,0,0.0,0f,-1f,1.0,0f,null));
             session.liveNoteOn(c.getInstrument(),midi,0.9f,r); startAudio(); }
         changed();
+    }
+    // ---------- highlight / copy / paste actions ----------
+    void copySelection(){
+        if(selection==null){ status("Highlight some rows first: turn on Select Mode and drag across the grid."); return; }
+        gridClipboard=GridSelection.INSTANCE.capture(project,selPattern,musicRowCount(),selection);
+        status(gridClipboard.isEmpty()?"That highlight has no blocks in it — nothing copied."
+            :"Copied "+gridClipboard.describe()+". Click where it should go, then Paste (Ctrl+V), or Paste at Playhead.");
+        refreshAll();
+    }
+    void cutSelection(){
+        if(selection==null){ status("Highlight some rows first: turn on Select Mode and drag across the grid."); return; }
+        String snap=ProjectIO.INSTANCE.save(project);
+        gridClipboard=GridSelection.INSTANCE.cut(project,selPattern,musicRowCount(),selection);
+        if(gridClipboard.isEmpty()){ status("That highlight has no blocks in it — nothing cut."); return; }
+        pushUndoSnapshot(snap); selVocalClip=null; changed();
+        status("Cut "+gridClipboard.describe()+". Paste (Ctrl+V) puts it back; Undo (Ctrl+Z) undoes the cut.");
+    }
+    void deleteSelectionAction(){
+        if(selection==null){ status("Highlight some rows first: turn on Select Mode and drag across the grid."); return; }
+        String snap=ProjectIO.INSTANCE.save(project);
+        int removed=GridSelection.INSTANCE.deleteSelection(project,selPattern,musicRowCount(),selection);
+        if(removed==0){ status("That highlight has no blocks in it — nothing deleted."); return; }
+        pushUndoSnapshot(snap); selVocalClip=null; changed();
+        status("Deleted "+removed+" highlighted block"+(removed==1?"":"s")+". Undo (Ctrl+Z) brings them back.");
+    }
+    void duplicateSelectionAction(){
+        if(selection==null){ status("Highlight some rows first: turn on Select Mode and drag across the grid."); return; }
+        String snap=ProjectIO.INSTANCE.save(project);
+        GridPasteResult result=GridSelection.INSTANCE.duplicateSelection(project,selPattern,musicRowCount(),selection);
+        if(!result.getSuccess()){ status(result.getMessage()); return; }
+        pushUndoSnapshot(snap);
+        selection=new GridSelectionRect(selection.getRowStart(),selection.getRowEnd(),
+            selection.getStepEnd()+1,selection.getStepEnd()+selection.getStepCount());
+        selStep=selection.getStepStart(); changed();
+        status("Duplicated right after itself. "+result.getMessage()+" Undo (Ctrl+Z) undoes it.");
+    }
+    void pasteAt(int row,int step,int repeat){
+        if(gridClipboard==null||gridClipboard.isEmpty()){
+            status("Nothing copied yet — highlight some blocks and Copy (Ctrl+C) first."); return; }
+        String snap=ProjectIO.INSTANCE.save(project);
+        GridPasteResult result=GridSelection.INSTANCE.paste(project,selPattern,musicRowCount(),gridClipboard,row,step,repeat);
+        if(!result.getSuccess()){ status(result.getMessage()); return; }
+        pushUndoSnapshot(snap);
+        selection=new GridSelectionRect(row,row+gridClipboard.getRowCount()-1,
+            step,step+gridClipboard.getWidthSteps()*repeat-1);
+        chooseCell(row,step); selVocalClip=null; changed();
+        status(result.getMessage()+" Undo (Ctrl+Z) undoes the paste.");
+    }
+    void pasteSelectedCell(){
+        int row=selection!=null&&gridClipboard!=null&&selection.getRowCount()==gridClipboard.getRowCount()
+            &&selection.getStepCount()==gridClipboard.getWidthSteps()
+            ?unifiedSelectedRow():unifiedSelectedRow();
+        pasteAt(row,selStep,1);
+    }
+    void pasteAtPlayhead(){
+        int step=Math.max(0,(int)Math.floor(session.getPlayheadStep()));
+        pasteAt(unifiedSelectedRow(),step,1);
+    }
+    void pasteRepeatDialog(){
+        if(gridClipboard==null||gridClipboard.isEmpty()){
+            status("Nothing copied yet — highlight some blocks and Copy (Ctrl+C) first."); return; }
+        String n=ask("Paste how many times side by side? (the chorus again and again)","4");
+        if(n==null) return;
+        try{
+            int repeat=Integer.parseInt(n.trim());
+            if(repeat<1||repeat>64){ status("Paste repeat needs a number from 1 to 64."); return; }
+            pasteAt(unifiedSelectedRow(),selStep,repeat);
+        }catch(NumberFormatException ex){ status("Paste repeat needs a number from 1 to 64."); }
+    }
+    // ---------- vocal block actions ----------
+    boolean needVocalBlock(){
+        if(selVocalClip==null||!project.getVocalClips().contains(selVocalClip)){
+            status("Click a vocal block on the grid first to choose it."); return false; }
+        return true;
+    }
+    void moveBlockHere(){
+        if(!needVocalBlock()) return;
+        String snap=ProjectIO.INSTANCE.save(project);
+        if(VocalGridRows.INSTANCE.moveBlock(project,selVocalClip,selTrack,selStep)){
+            pushUndoSnapshot(snap); changed();
+            status("Vocal block moved to "+track().getName()+" at step "+(selStep+1)+".");
+        } else status("That block cannot go there.");
+    }
+    void copyBlockHere(){
+        if(!needVocalBlock()) return;
+        String snap=ProjectIO.INSTANCE.save(project);
+        VocalClip copy=VocalGridRows.INSTANCE.copyBlock(project,selVocalClip,selTrack,selStep);
+        if(copy!=null){ pushUndoSnapshot(snap); selVocalClip=copy; changed();
+            status("Vocal block copied to "+track().getName()+" at step "+(selStep+1)+". The original stays where it was."); }
+        else status("That block cannot go there.");
+    }
+    void removeBlockAction(){
+        if(!needVocalBlock()) return;
+        if(!confirm("Remove this vocal block ("+selVocalClip.getFileName()+")? The recording stays in My Vocals files; Undo can bring the block back.")) return;
+        pushUndo(); VocalGridRows.INSTANCE.removeBlock(project,selVocalClip); selVocalClip=null; changed();
+        status("Vocal block removed. Undo (Ctrl+Z) brings it back.");
+    }
+    void splitBlockHere(){
+        if(!needVocalBlock()) return;
+        VocalGridRows.INSTANCE.ensureDuration(selVocalClip,
+            vocalAudio.getOrDefault(selVocalClip.getFileName(),new float[0]).length,project.getBpm(),trackForClip(selVocalClip).getSpeed());
+        double start=selVocalClip.startStep(project.getStepsPerBar());
+        double at=(selStep>start&&selStep<start+selVocalClip.getDurationSteps())
+            ?selStep:start+selVocalClip.getDurationSteps()/2.0;
+        String snap=ProjectIO.INSTANCE.save(project);
+        VocalClip second=VocalGridRows.INSTANCE.splitBlock(project,selVocalClip,at);
+        if(second==null){ status("That block cannot split there — click a square inside it first."); return; }
+        pushUndoSnapshot(snap); selVocalClip=second; selStep=(int)Math.round(at); changed();
+        status("Vocal block split at step "+((int)Math.round(at)+1)+". Both pieces play their own part of the take; move either one.");
+    }
+    void trimBlockAction(int deltaStart,int deltaDuration){
+        if(!needVocalBlock()) return;
+        VocalGridRows.INSTANCE.ensureDuration(selVocalClip,
+            vocalAudio.getOrDefault(selVocalClip.getFileName(),new float[0]).length,project.getBpm(),trackForClip(selVocalClip).getSpeed());
+        double start=selVocalClip.startStep(project.getStepsPerBar());
+        String snap=ProjectIO.INSTANCE.save(project);
+        boolean ok=VocalGridRows.INSTANCE.trimBlock(project,selVocalClip,
+            start+deltaStart,Math.max(1,selVocalClip.getDurationSteps()+deltaDuration));
+        if(!ok){ status("That trim cannot go any further."); return; }
+        pushUndoSnapshot(snap); selStep=(int)Math.round(selVocalClip.startStep(project.getStepsPerBar())); changed();
+        status("Vocal block trimmed: starts step "+(selStep+1)+", "+Math.round(selVocalClip.getDurationSteps())+" steps long. The recording itself is untouched.");
+    }
+    void removeVocalRow(int idx){
+        VocalGridRows.INSTANCE.ensure(project);
+        if(idx<0||idx>=project.getVocalTracks().size()) return;
+        VocalTrack t=project.getVocalTracks().get(idx);
+        if(!VocalGridRows.INSTANCE.canRemove(project,idx)){
+            status("The 3 starting vocal rows stay, so there is always somewhere to record. Remove the blocks on "+t.getName()+" instead, or add a row first and remove that one.");
+            return;
+        }
+        int blocks=TrackMix.INSTANCE.takesOn(project,t.getId()).size();
+        if(!confirm("Remove vocal row "+t.getName()+" and its "+blocks+" block"+(blocks==1?"":"s")+"? Undo can bring them back.")) return;
+        pushUndo();
+        if(VocalGridRows.INSTANCE.removeRow(project,idx)){
+            selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1));
+            if(selVocalClip!=null&&!project.getVocalClips().contains(selVocalClip)) selVocalClip=null;
+            changed(); status("Vocal row removed — "+project.getVocalTracks().size()+" vocal rows left.");
+        }
     }
     void paintCarry(NoteEvent target){
         if(carryBlock==null) return;
@@ -718,7 +1148,7 @@ public class Main {
                 if(on) cell.setBackground(accent); grid.add(cell); } }
         root.add(scroll(grid));
         root.add(head("Vocal tracks and loaded clips in the song"));
-        TrackMix.INSTANCE.ensureTracks(project);
+        VocalGridRows.INSTANCE.ensure(project);
         for(VocalTrack t:project.getVocalTracks())
             root.add(flow(lab(t.getName()+" — "+TrackMix.INSTANCE.takesOn(project,t.getId()).size()+" takes"),
                 btn("▶ Play With Grid",e->{session.setPatternVocalTrackId(t.getId()); playPattern(true);}),
@@ -873,6 +1303,92 @@ public class Main {
     int busIndex(String b){ String[] all={"","Drums","Bass","Music","Vocals","FX"}; for(int i=0;i<all.length;i++) if(all[i].equals(b)) return i; return 0; }
     int masterIndex(){ String[] all={"Club Loud","Streaming","Raw"}; for(int i=0;i<all.length;i++) if(all[i].equals(project.getMasterPreset())) return i; return 1; }
     // ---------- Vocals ----------
+    /** Per-row vocal adjustment boxes: this row's own volume, pan,
+     *  preset (all 36), pitch, tone, macros, distortion, space/reverb.
+     *  Non-modal and live: adjust while listening, like the Vocals tab. */
+    void vocalAdjustDialog(int rowIdx){
+        VocalGridRows.INSTANCE.ensure(project);
+        if(rowIdx<0||rowIdx>=project.getVocalTracks().size()) return;
+        selTrack=rowIdx; vocalRowSelected=true;
+        VocalTrack t=project.getVocalTracks().get(rowIdx);
+        JDialog dialog=new JDialog(frame,"Adjust vocal row — "+t.getName(),false);
+        JPanel root=vbox();
+        root.add(head("Adjust "+t.getName()+" — this row's own vocal boxes"));
+        root.add(lab("Everything here shapes only this row. Play it and adjust while listening; the original recording never changes."));
+        root.add(flow(
+            btn("▶ Play This Row With Grid",e->{session.setPatternVocalTrackId(t.getId());
+                session.setPatternVocals(true); session.setMode(PlayMode.PATTERN);
+                session.clearAuditionOverrides(); session.seekStep(0); startAudio();
+                status("Playing "+t.getName()+" with the grid. Adjust while it plays.");}),
+            btn("▶ Preview Take",e->{selTrack=rowIdx; previewVocal();}),
+            btn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped — music keeps playing.");}),
+            btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+            btn("My Vocals",e->myVocalsDialog(t)),
+            btn("✏ Rename Row",e->{String n=ask("Name for this vocal row:",t.getName());
+                if(n!=null){pushUndo(); VocalGridRows.INSTANCE.renameRow(project,rowIdx,n);
+                    dialog.dispose(); changed(); vocalAdjustDialog(rowIdx);}}),
+            btn("Close",e->dialog.dispose())));
+        root.add(sliderRow(t.getName()+" volume",0,1.5,t.getVolume(),v->t.setVolume((float)v)));
+        root.add(sliderRow(t.getName()+" pan (left–right)",-1,1,t.getPan(),v->t.setPan((float)v)));
+        root.add(flow(tog("Mute this row",t.getMute(),on->{t.setMute(on); autosave();}),
+            tog("Solo this row",t.getSolo(),on->{t.setSolo(on); autosave();})));
+        JPanel presetBox=section("Vocal preset — all 36, for "+t.getName());
+        String[] presetNames=new String[VocalPreset.values().length];
+        for(int i=0;i<presetNames.length;i++) presetNames[i]=VocalPreset.values()[i].getDisplayName();
+        presetBox.add(flow(lab("Preset:"),combo(presetNames,t.getPreset().ordinal(),i->{
+            pushUndo(); VocalPreset vp=VocalPreset.values()[i];
+            t.setPreset(vp); t.setParams(VocalChain.INSTANCE.paramsFor(vp)); syncClipParams(t);
+            dialog.dispose(); changed(); vocalAdjustDialog(rowIdx); previewVocal();
+            status(vp.getDisplayName()+" on "+t.getName()+". Adjust Pitch + Tone while it plays.");})));
+        VocalParams pp=t.getParams();
+        presetBox.add(sliderRow("Pitch (semitones)",-12,12,pp.getPitchShift(),v->{pp.setPitchShift(v); syncClipParams(t);}));
+        presetBox.add(sliderRow("Tone (dark–bright)",-1,1,pp.getToneEq(),v->{pp.setToneEq((float)v); syncClipParams(t);}));
+        root.add(presetBox);
+        JPanel macros=section("Macros — "+t.getName());
+        macros.add(sliderRow("Cluster (pitch-cluster voices)",0,1,pp.getCluster(),v->{pp.setCluster((float)v); syncClipParams(t);}));
+        macros.add(sliderRow("Monster (octave-down layer)",0,1,pp.getMonster(),v->{pp.setMonster((float)v); syncClipParams(t);}));
+        macros.add(sliderRow("Grit (saturation)",0,1,pp.getGrit(),v->{pp.setGrit((float)v); syncClipParams(t);}));
+        macros.add(sliderRow("Metal (ring mod + crush)",0,1,pp.getMetal(),v->{pp.setMetal((float)v); syncClipParams(t);}));
+        macros.add(sliderRow("Space / Reverb (echo + reverb)",0,1,pp.getSpace(),v->{pp.setSpace((float)v); syncClipParams(t);}));
+        macros.add(sliderRow("Words (clean blend)",0,1,pp.getWords(),v->{pp.setWords((float)v); syncClipParams(t);}));
+        macros.add(sliderRow("Distortion amount",0,1,pp.getDistortionAmount(),v->{pp.setDistortionAmount((float)v); syncClipParams(t);}));
+        macros.add(flow(lab("Distortion kind:"),combo(
+            java.util.Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            pp.getDistortionType().ordinal(),i->{pp.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
+        root.add(macros);
+        root.add(flow(btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+            btn("My Vocals",e->myVocalsDialog(t)),
+            btn("Full Vocal Rack (Vocals tab)",e->{selTrack=rowIdx; dialog.dispose(); tabs.setSelectedIndex(TAB_VOCALS);}),
+            btn("Close",e->dialog.dispose())));
+        JScrollPane sp=scroll(root); dialog.setContentPane(sp);
+        dialog.setSize(780,860); dialog.setLocationRelativeTo(frame); dialog.setVisible(true);
+    }
+    /** My Vocals for one row: every block on it, preview/remove. */
+    void myVocalsDialog(VocalTrack t){
+        JDialog dialog=new JDialog(frame,"My Vocals — "+t.getName(),false);
+        JPanel root=vbox();
+        root.add(head("My Vocals — blocks on "+t.getName()));
+        java.util.List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+        if(takes.isEmpty()) root.add(lab("No blocks on this row yet. Choose the row on the grid and record — it lands at the playhead / chosen square."));
+        for(VocalClip c:takes){
+            float[] a=vocalAudio.get(c.getFileName());
+            root.add(flow(lab(c.getFileName().replace(".wav","")
+                    +(a==null?"":" "+String.format("%.1fs",a.length/48000.0))
+                    +" — step "+((int)c.startStep(project.getStepsPerBar())+1)
+                    +", "+Math.round(vocalBlockDuration(c))+" steps"),
+                btn("▶ Preview",e->previewClip(c)),
+                btn("Use This Take",e->{pushUndo(); TrackMix.INSTANCE.useThisTake(project,c); changed();}),
+                tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}),
+                btn("Remove Block",e->{if(confirm("Remove this vocal block? Undo can bring it back.")){
+                    pushUndo(); VocalGridRows.INSTANCE.removeBlock(project,c);
+                    if(selVocalClip==c) selVocalClip=null;
+                    dialog.dispose(); changed(); myVocalsDialog(t);}})));
+        }
+        root.add(flow(btn("Open Vocals Tab (all My Vocals)",e->{dialog.dispose(); tabs.setSelectedIndex(TAB_VOCALS);}),
+            btn("Close",e->dialog.dispose())));
+        dialog.setContentPane(scroll(root));
+        dialog.setSize(760,520); dialog.setLocationRelativeTo(frame); dialog.setVisible(true);
+    }
     JPanel vocalsTab(){
         JPanel root=vbox(); VocalTrack t=track();
         root.add(head("Vocals — record, monster presets, adjust while listening"));
@@ -886,7 +1402,9 @@ public class Main {
             tog("Alone metronome clicks",vocalAloneMetronome,on->vocalAloneMetronome=on),
             tog("Over-music count-in",vocalOverCountIn,on->vocalOverCountIn=on),
             lab("Record onto:"),combo(trackNames(),selTrack,i->{selTrack=i; refreshAll();}),
-            btn("＋ Add Vocal Track",e->{pushUndo(); TrackMix.INSTANCE.addTrack(project,null); selTrack=project.getVocalTracks().size()-1; changed();})));
+            btn("＋ Add Vocal Row",e->{pushUndo(); selTrack=VocalGridRows.INSTANCE.addRow(project,null); vocalRowSelected=true; changed();}),
+            btn("Duplicate Vocal Row",e->{pushUndo(); int idx=VocalGridRows.INSTANCE.duplicateRow(project,selTrack);
+                if(idx>=0){selTrack=idx; vocalRowSelected=true; changed();}})));
         root.add(rec);
         JPanel play=section("Play");
         play.add(flow(btn("▶ Play Both",e->playBoth()),btn("▶ Just Vocals",e->playJustVocals()),btn("▶ Just Music",e->playJustMusic()),
@@ -895,14 +1413,15 @@ public class Main {
             btn("■ Stop Vocals + Grid Music",e->stopAll()),
             btn("🎹 Make Music Over Vocal",e->makeMusicOverVocal())));
         root.add(play);
-        JPanel tracks=section("Vocal tracks — stack them, each with its own volume");
+        JPanel tracks=section("Vocal rows — the same rows as the Pattern grid, each adjusted its own way");
         for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack vt=project.getVocalTracks().get(i); final int idx=i;
             JPanel row=flow(btn((i==selTrack?"▶ ":"")+(i+1)+". "+vt.getName(),e->{selTrack=idx; refreshAll();}),
                 btn("▶ Play Track "+(i+1),e->{session.setPatternVocalTrackId(vt.getId()); playPattern(true);}),
                 tog("Mute",vt.getMute(),on->{vt.setMute(on); autosave();}),
                 tog("Solo",vt.getSolo(),on->{vt.setSolo(on); autosave();}),
                 btn("✏ Rename",e->{String n=ask("Rename vocal track:",vt.getName()); if(n!=null){pushUndo(); vt.setName(n); changed();}}),
-                btn("Delete Track",e->{if(confirm("Delete "+vt.getName()+" and its takes?")){pushUndo(); TrackMix.INSTANCE.deleteTrack(project,vt.getId()); selTrack=0; changed();}}));
+                btn("Adjust",e->vocalAdjustDialog(idx)),
+                btn("Remove Row",e->removeVocalRow(idx)));
             tracks.add(row);
             tracks.add(sliderRow(vt.getName()+" volume",0,1.5,vt.getVolume(),v->vt.setVolume((float)v)));
             tracks.add(sliderRow(vt.getName()+" pan",-1,1,vt.getPan(),v->vt.setPan((float)v)));
@@ -995,16 +1514,19 @@ public class Main {
         if(project.getVocalClips().isEmpty()) p.add(lab("No vocals saved yet. Record one first with ● Record Vocals Alone or ● Record Over Music."));
         for(int i=0;i<project.getVocalClips().size();i++){ VocalClip c=project.getVocalClips().get(i); final int idx=i;
             float[] a=vocalAudio.get(c.getFileName()); String len=a==null?"":String.format(" %.1fs",a.length/48000.0);
-            p.add(flow(lab(c.getFileName().replace(".wav","")+len+" — "+c.getPreset().getDisplayName()+", bar "+(c.getStartBar()+1)),
+            p.add(flow(lab(c.getFileName().replace(".wav","")+len+" — "+trackForClip(c).getName()+", "+c.getPreset().getDisplayName()
+                    +", step "+((int)c.startStep(project.getStepsPerBar())+1)+", "+Math.round(vocalBlockDuration(c))+" steps"),
                 btn("▶ Preview",e->previewClip(c)),
                 btn("✏ Rename",e->renameClip(c)),
                 btn("Use This Take",e->{pushUndo(); TrackMix.INSTANCE.useThisTake(project,c); changed();}),
                 tog("Mute",c.getMute(),on->{c.setMute(on); autosave();}),
                 tog("Solo",c.getSolo(),on->{c.setSolo(on); autosave();}),
                 btn("Export WAV",e->exportClip(c)),
-                btn("Delete",e->{if(confirm("Delete "+c.getFileName()+"?")){pushUndo(); project.getVocalClips().remove(idx); changed();}})));
+                btn("Remove Block",e->{if(confirm("Remove this vocal block ("+c.getFileName()+")? Undo can bring it back.")){pushUndo(); project.getVocalClips().remove(idx); if(selVocalClip==c)selVocalClip=null; changed();}})));
             p.add(sliderRow(c.getFileName()+" volume",0,1.5,c.getVolume(),v->c.setVolume((float)v)));
-            p.add(sliderRow(c.getFileName()+" start bar",0,63,c.getStartBar(),v->c.setStartBar((int)Math.round(v))));
+            p.add(sliderRow(c.getFileName()+" start bar",0,255,c.getStartBar(),v->c.setStartBar((int)Math.round(v))));
+            p.add(sliderRow(c.getFileName()+" start step in bar",0,project.getStepsPerBar()-1,c.getStartStepOffset(),v->c.setStartStepOffset(Math.round(v))));
+            p.add(sliderRow(c.getFileName()+" block length steps",1,256,Math.max(1,vocalBlockDuration(c)),v->c.setDurationSteps(Math.round(v))));
         }
         return p;
     }
@@ -1024,8 +1546,8 @@ public class Main {
         if(takes.isEmpty()){ status("Record your voice first, then you can hear it with the effect."); return; }
         previewClip(takes.get(takes.size()-1));
     }
-    void saveVocalsThisWay(){
-        VocalTrack t=track(); List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
+    void saveVocalsThisWay(){ saveVocalsThisWay(track()); }
+    void saveVocalsThisWay(VocalTrack t){ List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
         if(takes.isEmpty()){status("Record a vocal first.");return;}
         VocalClip c=takes.get(takes.size()-1); float[] a=vocalAudio.get(c.getFileName());
         if(a==null){status("That vocal recording could not be found.");return;}
@@ -1037,8 +1559,11 @@ public class Main {
         for(int i=0;i<mono.length;i++) mono[i]=(baked[i*2]+baked[i*2+1])/2f;
         String file=n.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
         vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
-        project.getVocalClips().add(new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),t.getId(),false,false));
-        newSession(); changed(); status("Saved baked vocal: "+n+" (original kept too).");
+        VocalClip bakedClip=new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),t.getId(),false,false);
+        bakedClip.setStartStepOffset(c.getStartStepOffset());
+        bakedClip.setDurationSteps(VocalGridRows.INSTANCE.durationStepsFor(mono.length,project.getBpm()));
+        project.getVocalClips().add(bakedClip); selVocalClip=bakedClip;
+        newSession(); changed(); status("Saved baked vocal: "+n+" on "+t.getName()+" at step "+((int)bakedClip.startStep(project.getStepsPerBar())+1)+" (original kept too).");
     }
     void voiceSafety(){
         info("Voice safety — read before screaming\n\nWarm up first. Scream from your belly, not your throat.\n"
@@ -1077,7 +1602,7 @@ public class Main {
             root.add(sliderRow(c.displayName()+" pan",-1,1,c.getPan(),v->c.setPan((float)v)));
         }
         root.add(head("Vocal tracks"));
-        TrackMix.INSTANCE.ensureTracks(project);
+        VocalGridRows.INSTANCE.ensure(project);
         for(VocalTrack t:project.getVocalTracks()){
             root.add(flow(lab(t.getName()),tog("Mute",t.getMute(),on->{t.setMute(on); autosave();}),
                 tog("Solo",t.getSolo(),on->{t.setSolo(on); autosave();})));
@@ -1096,8 +1621,8 @@ public class Main {
         root.add(flow(lab("Song name:"),name,btn("Rename Song",e->{pushUndo(); project.setName(name.getText()); changed();})));
         root.add(flow(btn("New Empty Song",e->{if(confirm("Start a new empty song? Current song is autosaved first.")){autosave(); pushUndo();
                 project=new Project(); project.getPatterns().add(new Pattern("Pattern 1",32,Channel.Companion.defaultChannels()));
-                project.getBlocks().add(new Block(0,0)); TrackMix.INSTANCE.ensureTracks(project); selPattern=0; selRow=0; newSession(); changed();}}),
-            btn("New Demo Song",e->{autosave(); pushUndo(); project=DemoProject.INSTANCE.create(); TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed();}),
+                project.getBlocks().add(new Block(0,0)); VocalGridRows.INSTANCE.ensure(project); selPattern=0; selRow=0; newSession(); changed();}}),
+            btn("New Demo Song",e->{autosave(); pushUndo(); project=DemoProject.INSTANCE.create(); VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed();}),
             btn("Templates",e->templatesDialog()),
             btn("Guided Tour",e->guidedTour())));
         root.add(head("Save / open"));
@@ -1147,7 +1672,7 @@ public class Main {
         for(Pattern lp:Loops.INSTANCE.library())
             p.add(btn(lp.getName()+" template",e->{autosave(); pushUndo(); project=new Project();
                 project.setName(lp.getName()); project.getPatterns().add(lp.copy(lp.getName()));
-                project.getBlocks().add(new Block(0,0)); TrackMix.INSTANCE.ensureTracks(project);
+                project.getBlocks().add(new Block(0,0)); VocalGridRows.INSTANCE.ensure(project);
                 selPattern=0; newSession(); changed(); tabs.setSelectedIndex(0);}));
         JOptionPane.showMessageDialog(frame,scroll(p),"Templates",JOptionPane.PLAIN_MESSAGE);
     }
@@ -1156,6 +1681,8 @@ public class Main {
           +"2. Keys: play with mouse or computer keyboard (A S D F… white, Q W E R… black).\n"
           +"   ● Record My Keys fills the chosen row's chart.\n"
           +"3. Vocals: ● Record Vocals Alone (no music) or ● Record Over Music.\n"
+          +"   Vocal rows sit under the music rows on the Pattern grid (3 to start) — Adjust each row, move/copy/split/trim vocal blocks.\n"
+          +"   Select Mode + drag highlights rows; Ctrl+C/X/V/D copy/cut/paste/duplicate, Ctrl+Z undo.\n"
           +"   Pick a monster preset, move Pitch + Tone while it plays.\n"
           +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
@@ -1174,6 +1701,8 @@ public class Main {
     void playPattern(boolean vocals){ session.setMode(PlayMode.PATTERN); session.setPatternIndex(selPattern);
         session.setPatternVocals(vocals); session.clearAuditionOverrides(); session.seekStep(0); startAudio();
         status(vocals?"Playing vocals + grid music together. ■ Stop Vocals stops just the vocals.":"Playing pattern (repeats)."); }
+    void playPatternFrom(double step,boolean vocals){ session.setMode(PlayMode.PATTERN); session.setPatternIndex(selPattern);
+        session.setPatternVocals(vocals); session.clearAuditionOverrides(); session.seekStep(Math.max(0,step)); startAudio(); }
     void playSong(){ session.setMode(PlayMode.SONG); session.clearAuditionOverrides(); session.seekStep(0); startAudio(); status("Playing the whole song."); }
     void playBoth(){ session.setMode(PlayMode.SONG); session.setMusicOverride(true); session.setVocalsOverride(true); session.seekStep(0); startAudio();
         status("Playing music + all vocal tracks together."); }
@@ -1251,9 +1780,20 @@ public class Main {
             if(focus instanceof JTextField || focus instanceof JTextArea) return false;
             if(e.getID()==KeyEvent.KEY_PRESSED){
                 char ch=Character.toLowerCase(e.getKeyChar());
-                if(e.isControlDown()&&ch=='z'){undo();return true;}
-                if(e.isControlDown()&&ch=='y'){redo();return true;}
-                if(e.isControlDown()&&ch=='s'){saveProject();return true;}
+                if(e.isControlDown()){
+                    switch(e.getKeyCode()){
+                        case KeyEvent.VK_Z->{undo();return true;}
+                        case KeyEvent.VK_Y->{redo();return true;}
+                        case KeyEvent.VK_S->{saveProject();return true;}
+                        case KeyEvent.VK_C->{if(tabs!=null&&tabs.getSelectedIndex()==TAB_PATTERN){copySelection();return true;}}
+                        case KeyEvent.VK_X->{if(tabs!=null&&tabs.getSelectedIndex()==TAB_PATTERN){cutSelection();return true;}}
+                        case KeyEvent.VK_V->{if(tabs!=null&&tabs.getSelectedIndex()==TAB_PATTERN){pasteSelectedCell();return true;}}
+                        case KeyEvent.VK_D->{if(tabs!=null&&tabs.getSelectedIndex()==TAB_PATTERN){duplicateSelectionAction();return true;}}
+                        default->{}
+                    }
+                }
+                if(e.getKeyCode()==KeyEvent.VK_DELETE&&tabs!=null&&tabs.getSelectedIndex()==TAB_PATTERN){
+                    if(selection!=null) deleteSelectionAction(); else removeBlockAction(); return true; }
                 if(ch==' '){ if(playing) stopAll(); else playPattern(true); return true; }
                 if(ch=='z'){octave=Math.max(1,octave-1); refreshAll(); return true;}
                 if(ch=='x'){octave=Math.min(7,octave+1); refreshAll(); return true;}
@@ -1269,10 +1809,21 @@ public class Main {
     void startMic(String kind){
         if(micRecording){ status("Already recording — tap ■ Stop — Keep This Take first."); return; }
         micKind=kind; micRecording=true;
+        VocalGridRows.INSTANCE.ensure(project);
+        recTrackIndex=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1));
+        recFromTab=tabs==null?TAB_VOCALS:tabs.getSelectedIndex();
+        recStartStep=selStep; recStartCaptured=false;
         boolean over=kind.equals("vocalOver");
-        if(kind.equals("vocalAlone")) stopAll();
-        if(over) playPattern(true);
-        if(kind.equals("beatbox")) playPattern(false);
+        if(kind.equals("vocalAlone")){ stopAll(); recStartCaptured=true; }
+        if(over){
+            if(playing){ recStartStep=Math.floor(session.getPlayheadStep()); }
+            else playPatternFrom(selStep,true);
+            // With a count-in, the playhead where singing actually
+            // starts is captured after the count-in (mic thread).
+            recStartCaptured=!vocalOverCountIn;
+            if(recStartCaptured&&playing) recStartStep=Math.floor(session.getPlayheadStep());
+        }
+        if(kind.equals("beatbox")){ playPattern(false); recStartStep=0; recStartCaptured=true; }
         status(kind.equals("beatbox")?"● Beatbox It — mouth beat now (boom=Kick, ka=Snare, tss=Hat). Tap ■ Stop when done."
             :over?"● Recording vocals over music — sing! Tap ■ Stop — Keep This Take when done."
             :"● Recording vocals alone (NO music) — sing! Tap ■ Stop — Keep This Take when done.");
@@ -1282,6 +1833,10 @@ public class Main {
                 boolean ci=kind.equals("vocalAlone")?vocalAloneCountIn:kind.equals("vocalOver")?vocalOverCountIn:beatboxMetronome;
                 if(ci){ long beatMs=(long)(60000/project.getBpm());
                     for(int i=0;i<4&&micRecording;i++){ status("Count-in: "+(i+1)+" of 4…"); Toolkit.getDefaultToolkit().beep(); Thread.sleep(beatMs); } }
+                if(!recStartCaptured){
+                    recStartStep=playing?Math.floor(session.getPlayheadStep()):selStep;
+                    recStartCaptured=true;
+                }
                 AudioFormat fmt=new AudioFormat(48000,16,1,true,false);
                 TargetDataLine mic=AudioSystem.getTargetDataLine(fmt); mic.open(fmt); mic.start();
                 ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[4096];
@@ -1305,19 +1860,28 @@ public class Main {
             BeatboxLayer layer=Beatbox.INSTANCE.applyToPattern(project,pattern(),res.getHits(),beatboxBars,1f,0f,beatboxRows,"Beatbox layer");
             if(beatboxKeepClip){ String file="Beatbox "+System.currentTimeMillis()%100000+".wav";
                 vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
-                project.getVocalClips().add(new VocalClip(file,0,VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),track().getId(),false,false)); }
+                VocalClip keep=new VocalClip(file,0,VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),track().getId(),false,false);
+                keep.setDurationSteps(VocalGridRows.INSTANCE.durationStepsFor(mono.length,project.getBpm()));
+                project.getVocalClips().add(keep); }
             newSession(); changed(); tabs.setSelectedIndex(0);
             status("Beatbox filled the blocks: "+res.getHits().size()+" hits ("+layer.getName()+"). "+res.getGuidance());
             return;
         }
-        VocalTrack t=track();
+        VocalGridRows.INSTANCE.ensure(project);
+        int row=Math.max(0,Math.min(recTrackIndex,project.getVocalTracks().size()-1));
+        VocalTrack t=project.getVocalTracks().get(row);
         String suggested=VocalNaming.INSTANCE.suggestedTakeName(t.getName(),TrackMix.INSTANCE.takesOn(project,t.getId()).size()+1);
         String name=ask("Name this vocal take:",suggested); if(name==null) name=suggested;
         String file=name.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
         vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
-        project.getVocalClips().add(new VocalClip(file,0,t.getPreset(),0.9f,t.getParams().copy(),t.getId(),false,false));
-        newSession(); changed(); tabs.setSelectedIndex(TAB_VOCALS);
-        status("Saved vocal take: "+name+" on "+t.getName()+". ▶ Play Both to hear it with the music. Your pattern did not change.");
+        VocalClip take=new VocalClip(file,0,t.getPreset(),0.9f,t.getParams().copy(),t.getId(),false,false);
+        VocalGridRows.INSTANCE.placeRecording(project,take,row,recStartStep,mono.length);
+        selTrack=row; vocalRowSelected=true; selVocalClip=take;
+        selStep=(int)Math.floor(take.startStep(project.getStepsPerBar()));
+        newSession(); changed();
+        tabs.setSelectedIndex(recFromTab==TAB_PATTERN?TAB_PATTERN:TAB_VOCALS);
+        status("Saved vocal take: "+name+" on "+t.getName()+" at step "+(selStep+1)
+            +" ("+Math.round(take.getDurationSteps())+" steps long). ▶ Play Both to hear it with the music. Your pattern did not change.");
     }
     void startWholeMix(){
         if(capturingMix){ stopWholeMix(); return; }
@@ -1337,8 +1901,10 @@ public class Main {
         for(int i=0;i<mono.length;i++) mono[i]=(stereo[i*2]+stereo[i*2+1])/2f;
         String file=name.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
         vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
-        project.getVocalClips().add(new VocalClip(file,0,VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),track().getId(),false,false));
-        newSession(); changed(); status("Whole mix saved in My Vocals: "+name);
+        VocalClip mixClip=new VocalClip(file,0,VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),track().getId(),false,false);
+        mixClip.setDurationSteps(VocalGridRows.INSTANCE.durationStepsFor(mono.length,project.getBpm()));
+        project.getVocalClips().add(mixClip); selVocalClip=mixClip;
+        newSession(); changed(); status("Whole mix saved in My Vocals on "+track().getName()+": "+name);
     }
     // ---------- files: import / export ----------
     File pick(boolean save){ JFileChooser fc=new JFileChooser();
@@ -1355,7 +1921,7 @@ public class Main {
         catch(Exception e){ status(e.getMessage()); } }
     void openProject(){ File f=pick(false); if(f==null)return;
         try{ autosave(); pushUndo(); project=ProjectIO.INSTANCE.load(Files.readString(f.toPath()));
-            TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed(); status("Opened "+f.getName()); }
+            VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed(); status("Opened "+f.getName()); }
         catch(Exception e){ status("Could not open that project: "+e.getMessage()); } }
     void importAny(String purpose){
         File f=pick(false); if(f==null)return;
@@ -1396,13 +1962,13 @@ public class Main {
                     saveAudioFile("vocals",e.getName(),vocalAudio.get(e.getName()),1);
                 } }catch(Exception ignored){} }
             if(res.getProjectJson()!=null){ project=ProjectIO.INSTANCE.load(res.getProjectJson());
-                TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed(); status("Project bundle loaded: "+name); }
+                VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed(); status("Project bundle loaded: "+name); }
             else status("Zip loaded ("+res.getMedia().size()+" media files). "+String.join(" ",res.getWarnings()));
             return;
         }
         if(kind==ImportKind.PROJECT_JSON||name.toLowerCase().endsWith(".json")){
             project=ProjectIO.INSTANCE.load(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
-            TrackMix.INSTANCE.ensureTracks(project); selPattern=0; newSession(); changed(); status("Project loaded: "+name); return;
+            VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed(); status("Project loaded: "+name); return;
         }
         // audio
         float[] stereo=decodeAudioStereo(bytes,name);
@@ -1410,8 +1976,11 @@ public class Main {
         switch(purpose){
             case "vocal"->{ float[] mono=AudioTools.INSTANCE.toMono48k(stereo,2,48000);
                 vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
-                project.getVocalClips().add(new VocalClip(file,0,track().getPreset(),0.9f,track().getParams().copy(),track().getId(),false,false));
-                newSession(); changed(); tabs.setSelectedIndex(TAB_VOCALS); status("Vocal loaded into My Vocals: "+name); }
+                VocalClip loaded=new VocalClip(file,0,track().getPreset(),0.9f,track().getParams().copy(),track().getId(),false,false);
+                VocalGridRows.INSTANCE.placeRecording(project,loaded,selTrack,selStep,mono.length);
+                selVocalClip=loaded; vocalRowSelected=true;
+                newSession(); changed(); tabs.setSelectedIndex(TAB_VOCALS);
+                status("Vocal loaded into My Vocals on "+track().getName()+" at step "+(selStep+1)+": "+name); }
             case "sample"->{ sampleAudio.put(file,stereo); saveAudioFile("samples",file,stereo,2);
                 Channel c=channel(); c.setSampleFileName(file); c.setSampleDisplayName(name); c.setSampleRootMidi(60);
                 newSession(); changed(); status(name+" is now the sample for "+c.displayName()+" (root C4)."); }

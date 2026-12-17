@@ -750,7 +750,7 @@ enum class VocalPreset(val displayName: String) {
     CLUB_TERROR_SHOUT("Club Terror Shout")
 }
 
-class VocalClip(
+class VocalClip @JvmOverloads constructor(
     var fileName: String,
     var startBar: Int,
     // Volatile: the audio thread reads these every block while the UI
@@ -764,8 +764,44 @@ class VocalClip(
     /** Comping: muted takes stay saved but silent. */
     @Volatile var mute: Boolean = false,
     /** Comping: soloed takes are the only ones heard on their track. */
-    @Volatile var solo: Boolean = false
-)
+    @Volatile var solo: Boolean = false,
+    /**
+     * Where this vocal block starts inside its bar, in 16th-note steps
+     * (v2.4.2 vocal grid rows). 0 = on the bar, exactly as old songs
+     * behaved. Blocks are moved/copied on the grid like music blocks,
+     * so a take can start on any step, not only on a bar line.
+     */
+    @Volatile var startStepOffset: Double = 0.0,
+    /**
+     * How long the block is on the grid, in steps. 0 = the whole
+     * recording (old songs, and takes whose length is not known yet);
+     * a positive value cuts the block at that many steps, the way a
+     * music block has a length. The recording itself is never cut.
+     */
+    @Volatile var durationSteps: Double = 0.0,
+    /** Trim: play only from trimStartSec to trimEndSec of the recording
+     *  (-1 = to the end). Splitting/trimming a block moves these, so
+     *  each piece plays its own part of the one original recording. */
+    @Volatile var trimStartSec: Double = 0.0,
+    @Volatile var trimEndSec: Double = -1.0
+) {
+    /** Absolute start on the song grid, in steps. */
+    fun startStep(stepsPerBar: Int): Double =
+        startBar.coerceAtLeast(0) * stepsPerBar.coerceIn(4, 32).toDouble() +
+            startStepOffset.coerceAtLeast(0.0)
+
+    /** Absolute end on the song grid, in steps (start + block length;
+     *  a whole-recording block counts as one bar until its length is
+     *  known, matching how song length always treated it). */
+    fun endStep(stepsPerBar: Int): Double =
+        startStep(stepsPerBar) +
+            if (durationSteps > 0) durationSteps else stepsPerBar.coerceIn(4, 32).toDouble()
+
+    fun copy(): VocalClip = VocalClip(
+        fileName, startBar, preset, volume, params.copy(), trackId, mute, solo,
+        startStepOffset, durationSteps, trimStartSec, trimEndSec
+    )
+}
 
 /**
  * One named vocal track layered over the music (v2.2). Own volume,
@@ -1009,7 +1045,14 @@ class Project(
             val bars = if (b.patternIndex in patterns.indices) patterns[b.patternIndex].lengthBars else 1
             end = maxOf(end, b.startBar + bars)
         }
-        for (v in vocalClips) end = maxOf(end, v.startBar + 1)
+        for (v in vocalClips) {
+            // A vocal block counts to where it ends on the grid, so a
+            // block placed far along a Full grid lengthens the song
+            // (and its export) to fit, exactly like a music block.
+            val spb = stepsPerBar.coerceIn(4, 32)
+            val endBar = kotlin.math.ceil(v.endStep(spb) / spb).toInt()
+            end = maxOf(end, maxOf(v.startBar + 1, endBar))
+        }
         val barSec = 4.0 * 60.0 / bpm.coerceIn(30.0, 300.0)
         for (clip in audioClips) {
             val clipBars = kotlin.math.ceil(clip.playLengthSec() / barSec).toInt()

@@ -137,6 +137,12 @@ object ProjectIO {
                 .append(", \"track\": ").append(v.trackId)
                 .append(", \"mute\": ").append(v.mute)
                 .append(", \"solo\": ").append(v.solo)
+                // Vocal grid block placement (v2.4.2): step inside the
+                // bar, block length in steps, trim into the recording.
+                .append(", \"stepOffset\": ").append(v.startStepOffset)
+                .append(", \"durationSteps\": ").append(v.durationSteps)
+                .append(", \"trimStart\": ").append(v.trimStartSec)
+                .append(", \"trimEnd\": ").append(v.trimEndSec)
                 .append(", \"params\": ").append(paramsJson(v.params)).append("}")
         }
         sb.append("],\n  \"userVocalPresets\": [")
@@ -483,16 +489,33 @@ object ProjectIO {
             } catch (e: IllegalArgumentException) {
                 VocalPreset.CLASSIC_HELLEKTRO
             }
+            // Old songs have none of the grid-block fields: they load
+            // exactly as they always sounded (on the bar, whole take,
+            // no trim), then the vocal grid rows grow underneath them.
+            val trimStart = v.dbl("trimStart", 0.0).coerceAtLeast(0.0)
+            var trimEnd = v.dbl("trimEnd", -1.0)
+            if (trimEnd <= trimStart) trimEnd = -1.0
+            var bar = v.dbl("bar", 0.0).toInt().coerceAtLeast(0)
+            var stepOffset = v.dbl("stepOffset", 0.0).coerceAtLeast(0.0)
+            val spb = project.stepsPerBar.coerceIn(4, 32)
+            if (stepOffset >= spb) {
+                bar += (stepOffset / spb).toInt()
+                stepOffset -= (stepOffset / spb).toInt() * spb
+            }
             project.vocalClips.add(
                 VocalClip(
                     fileName = v.str("file", ""),
-                    startBar = v.dbl("bar", 0.0).toInt(),
+                    startBar = bar,
                     preset = preset,
                     volume = v.dbl("volume", 0.9).toFloat(),
                     params = paramsFrom(v["params"] as? Map<*, *>, VocalChain.paramsFor(preset)),
                     trackId = v.dbl("track", 1.0).toInt(),
                     mute = v.bool("mute", false),
-                    solo = v.bool("solo", false)
+                    solo = v.bool("solo", false),
+                    startStepOffset = stepOffset,
+                    durationSteps = v.dbl("durationSteps", 0.0).coerceAtLeast(0.0),
+                    trimStartSec = trimStart,
+                    trimEndSec = trimEnd
                 )
             )
         }

@@ -145,23 +145,43 @@ class RenderSession(
     private val stretchedVocalCache = HashMap<String, FloatArray>()
 
     /**
-     * A take's audio at its track speed, pitch kept by granular
-     * stretch (cached). Speed 110% = 10% shorter, same pitch; far
-     * from 100% can sound grainy — the UI says so plainly.
+     * A take's audio as its block plays it: only the trimmed piece of
+     * the recording (split/trim on the vocal grid), at its track
+     * speed, pitch kept by granular stretch (cached). The original
+     * recording is never modified. Speed 110% = 10% shorter, same
+     * pitch; far from 100% can sound grainy — the UI says so plainly.
      */
     private fun vocalAudioFor(clip: VocalClip, track: VocalTrack?): FloatArray? {
-        val raw = vocalAudio[clip.fileName] ?: return null
+        val whole = vocalAudio[clip.fileName] ?: return null
+        val from = (clip.trimStartSec.coerceAtLeast(0.0) * SAMPLE_RATE)
+            .roundToInt().coerceIn(0, whole.size)
+        val to = if (clip.trimEndSec > clip.trimStartSec) {
+            (clip.trimEndSec * SAMPLE_RATE).roundToInt().coerceIn(from, whole.size)
+        } else whole.size
+        val raw = if (from == 0 && to == whole.size) whole
+            else whole.copyOfRange(from, to)
         val speed = (track?.speed ?: 1.0).coerceIn(0.5, 1.5)
         if (kotlin.math.abs(speed - 1.0) < 0.001) return raw
-        val key = clip.fileName + "|" + speed + "|" +
-            System.identityHashCode(raw) + "|" + raw.size
+        val key = clip.fileName + "|" + speed + "|" + from + "|" + to + "|" +
+            System.identityHashCode(whole) + "|" + whole.size
         return stretchedVocalCache.getOrPut(key) {
             StudioTools.timeStretch(raw, 1.0 / speed)
         }
     }
 
+    /** Samples a vocal block actually sounds for: its grid length
+     *  when it has one, otherwise the whole (trimmed) recording. */
+    private fun vocalBlockSamples(clip: VocalClip, rawSize: Int): Int =
+        if (clip.durationSteps > 0) {
+            minOf(rawSize, (clip.durationSteps * samplesPerStep()).roundToInt())
+        } else rawSize
+
     private fun clipStartStep(clip: VocalClip, track: VocalTrack?): Double =
-        clip.startBar * project.stepsPerBar.coerceIn(4, 32).toDouble() +
+        // The block's own grid step (bar + step inside the bar), plus
+        // the track timing nudge. Everywhere vocals are scheduled —
+        // pattern, song, export, stems — goes through here, so a
+        // block moved on the grid sounds where it sits, everywhere.
+        clip.startStep(project.stepsPerBar) +
             TrackMix.offsetSteps(
                 (track?.offsetMs ?: 0.0) - project.vocalLatencyMs, project.bpm
             )
@@ -175,7 +195,12 @@ class RenderSession(
     /** Earliest audible vocal's bar: Play Vocals starts there, with the grid. */
     private fun patternVocalFromBar(): Int? =
         project.vocalClips.filter { patternClipIncluded(it) }
-            .minOfOrNull { it.startBar }
+            .minOfOrNull {
+                kotlin.math.floor(
+                    it.startStep(project.stepsPerBar) /
+                        project.stepsPerBar.coerceIn(4, 32)
+                ).toInt()
+            }
 
     /** Where a vocal starts inside the grid loop, in steps. */
     private fun patternVocalOffsetSteps(
@@ -200,7 +225,8 @@ class RenderSession(
             val track = TrackMix.trackFor(project, clip)
             val raw = vocalAudioFor(clip, track) ?: continue
             val end = patternVocalOffsetSteps(clip, track, fromBar) +
-                raw.size / samplesPerStep()
+                if (clip.durationSteps > 0) clip.durationSteps
+                else raw.size / samplesPerStep()
             if (end > extent) extent = end
         }
         return GridLength.vocalLoopSteps(grid, extent)
@@ -341,7 +367,8 @@ class RenderSession(
                     patternVocalOffsetSteps(clip, track, fromBar)
                 if (offsetSteps > 0) {
                     val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
-                    if (offsetSamples < raw.size + SAMPLE_RATE * 2) {
+                    if (offsetSamples < vocalBlockSamples(clip, raw.size) +
+                        SAMPLE_RATE * 2) {
                         vocalPlaybacks.add(
                             VocalPlayback(clip, raw, offsetSamples, track)
                         )
@@ -358,7 +385,8 @@ class RenderSession(
                 val offsetSteps = playheadStep - clipStart
                 if (offsetSteps > 0) {
                     val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
-                    if (offsetSamples < raw.size + SAMPLE_RATE * 2) {
+                    if (offsetSamples < vocalBlockSamples(clip, raw.size) +
+                        SAMPLE_RATE * 2) {
                         vocalPlaybacks.add(
                             VocalPlayback(clip, raw, offsetSamples, track)
                         )
@@ -765,7 +793,7 @@ class RenderSession(
                     // Muted/soloed away mid-play: keep time, stay silent,
                     // so unmuting lands back in place.
                     vp.posSamples += numSamples
-                    if (vp.posSamples >= vp.raw.size +
+                    if (vp.posSamples >= vocalBlockSamples(vp.clip, vp.raw.size) +
                         vp.processor.tailSamples(vp.track?.params ?: vp.clip.params)
                     ) vIter.remove()
                     continue
@@ -774,10 +802,13 @@ class RenderSession(
                 val params = vp.track?.params ?: vp.clip.params
                 vp.processor.setPreset(vp.track?.preset ?: vp.clip.preset)
                 val raw = vp.raw
+                // The block's grid length cuts the sound (the effect
+                // tail still rings out after it, like a music block).
+                val blockSamples = vocalBlockSamples(vp.clip, raw.size)
                 for (i in 0 until numSamples) {
                     val pos = vp.posSamples + i
-                    vocalInBuf[i] = if (pos in raw.indices) {
-                        if (params.reverse) raw[raw.size - 1 - pos] else raw[pos]
+                    vocalInBuf[i] = if (pos in raw.indices && pos < blockSamples) {
+                        if (params.reverse) raw[blockSamples - 1 - pos] else raw[pos]
                     } else 0f
                 }
                 vp.processor.processBlock(
@@ -793,7 +824,7 @@ class RenderSession(
                     mixBuf[i * 2 + 1] += vocalOutBuf[i * 2 + 1] * gainR
                 }
                 vp.posSamples += numSamples
-                if (vp.posSamples >= raw.size + vp.processor.tailSamples(params)) {
+                if (vp.posSamples >= blockSamples + vp.processor.tailSamples(params)) {
                     vIter.remove()
                 }
             }

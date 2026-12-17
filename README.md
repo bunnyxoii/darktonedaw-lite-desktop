@@ -17,6 +17,9 @@ Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
 **add as many rows as you want — no limit**), record your keys into the chart,
 record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
 loops, beatbox, export WAV/MIDI, project files move between phone and PC.
+Vocals live on the grid too: **3 vocal rows under the music rows** (add more
+any time), each with its own adjustments, and you can **highlight rows and
+copy / cut / paste / duplicate** whole sections — chorus and all.
 Offline, no account, no subscription, no ads.
 
 Computer keyboard plays the keys: **A S D F G H J K L ; '** are the white keys,
@@ -40,7 +43,7 @@ Made specifically for.... Goth, industrial, hellektro, aggrotech, EBM, dark elec
 *Real screenshot of the PC app — Vocals: Record Vocals Alone, Record Over Music, Record Whole Mix, Stop Vocals, stacked tracks, 36 monster presets.*
 
 ![DarkToneDAW Lite PC pattern grid and record options](screenshots/01-pc-pattern-grid-record.png)
-*Real screenshot — Pattern grid, Record My Keys, Beatbox It, Step Input, per-row volume.*
+*Real screenshot — Pattern grid with vocal rows under the music rows, highlight/copy/paste, Record My Keys, Beatbox It, Step Input, per-row volume.*
 
 ![DarkToneDAW Lite PC keys](screenshots/03-pc-keys-record.png)
 *Real screenshot — Keys: computer keyboard plays the keys, record into the chart.*
@@ -62,6 +65,28 @@ Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v2.4.2 — vocal rows on the grid, highlight + copy/paste
+- **Vocals on the grid, adjusted like the other sounds.** The Pattern grid
+  now has **3 vocal rows under the music rows** to start with — add or
+  duplicate vocal rows any time. Every vocal row has its own name, volume,
+  mute, solo and **Adjust** boxes: pan, all 36 vocal presets, pitch, tone,
+  the macro knobs, distortion and space/reverb, plus Save Vocals This Way
+  and My Vocals for that row. Old songs keep every vocal track and take
+  they had; the extra rows just grow underneath.
+- **Vocal blocks you can move.** A recorded take is a block on its row,
+  as long as the take. Click it to choose it, then Move / Copy / Remove /
+  Split / Trim it on the grid — a chorus sung once can be placed again
+  later, or doubled onto another row with its own sound. Recording lands
+  on the vocal row you chose, where the playhead is. Stop Vocals still
+  stops just the vocals while the music keeps playing.
+- **Highlight, copy, paste — one row or many.** Turn on **Select Mode**
+  and drag across the grid to highlight music rows, vocal rows, or both
+  together. **Copy / Cut / Paste / Duplicate / Delete** buttons and
+  **Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+D / Ctrl+Z** shortcuts, paste at the
+  chosen square or at the playhead, and Paste Repeat for the chorus
+  again and again. Music will not paste onto a vocal row (or the other
+  way round) — it tells you plainly and changes nothing.
 
 ## New in v2.4.1 — add as many rows as you want, no limit
 - The grid starts with 10 rows and there is **no row limit** any more
@@ -101,7 +126,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.1-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.2-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
