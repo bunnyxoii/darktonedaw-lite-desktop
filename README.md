@@ -45,6 +45,9 @@ Made specifically for.... Goth, industrial, witch house, hellektro, aggrotech, E
 #witchhouse #hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
 ## Screenshots
 
+![DarkToneDAW Lite PC Held Tone witch house drone, Section Loop and vocal rows](screenshots/08-pc-held-tone-witch-house.png)
+*Real screenshot of v2.4.4 — Held Tone / Long Tone: one Dark Pad tone held constant through the Section Loop, pitch bending while it holds, with Witch House Drone, Industrial Siren, Deep Sub Hold, Rising Dread and Falling Doom presets. Vocal rows sit under the music rows.*
+
 ![DarkToneDAW Lite PC vocals, record options and 36 presets](screenshots/02-pc-vocals-record-presets.png)
 *Real screenshot of the PC app — Vocals: Record Vocals Alone, Record Over Music, Record Whole Mix, Stop Vocals, stacked tracks, 36 monster presets.*
 
