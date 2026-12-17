@@ -21,6 +21,11 @@ import kotlin.math.roundToLong
  * brightness/resonance become standard controllers. Distortion has no
  * standard MIDI meaning, so it does not travel in MIDI — export WAV or
  * stems to keep the exact sound. Vocal clips are audio, not MIDI.
+ *
+ * Held Tones (v2.4.4) export as one long note plus real pitch-bend
+ * events following the bend shape (bend range set to +/-24 semitones
+ * with the standard RPN, bend sampled every half step, centred again
+ * after the note). The note itself is the start pitch.
  */
 object MidiExport {
 
@@ -179,16 +184,25 @@ object MidiExport {
                         .coerceIn(0, 127)
                 var dur = (note.lengthSteps * note.blockLength.coerceIn(0.05, 8.0) *
                     TICKS_PER_STEP).roundToLong().coerceAtLeast(30)
-                if (inst.isDrum) dur = minOf(dur, TICKS_PER_STEP.toLong())
+                val held = note.heldTone?.takeIf { it.enabled }
+                if (inst.isDrum && held == null) {
+                    dur = minOf(dur, TICKS_PER_STEP.toLong())
+                }
                 val next = nextOnSamePitch[pitch]
                 if (next != null && tick + dur > next) dur = maxOf(1, next - tick)
                 nextOnSamePitch[pitch] = tick
                 prepared.add(Triple(tick, dur, note))
             }
+            var bendRangeSet = false
             for ((tick, dur, note) in prepared) {
-                val pitch = if (inst.isDrum) drumNote(inst, note.midi)
-                    else (note.midi + pitchShift + note.blockPitch.roundToInt())
+                val held = note.heldTone?.takeIf { it.enabled }
+                val pitch = if (inst.isDrum && held == null) {
+                    drumNote(inst, note.midi)
+                } else {
+                    (note.midi + pitchShift + note.blockPitch.roundToInt() +
+                        (held?.startSemitones?.roundToInt() ?: 0))
                         .coerceIn(0, 127)
+                }
                 if (note.blockPan != 0f) {
                     val blockPan = (((channel.pan + note.blockPan)
                         .coerceIn(-1f, 1f) + 1f) * 63.5f).roundToInt()
@@ -197,8 +211,35 @@ object MidiExport {
                 }
                 val vel = (note.velocity.coerceIn(0.01f, 1f) * 127)
                     .roundToInt().coerceIn(1, 127)
+                if (held != null && !bendRangeSet) {
+                    // Pitch bend range +/-24 semitones (RPN 0,0).
+                    bendRangeSet = true
+                    for ((cc, v) in listOf(101 to 0, 100 to 0, 6 to 24, 38 to 0)) {
+                        events.add(Event(tick, 6, byteArrayOf(
+                            (0xB0 or ch).toByte(), cc.toByte(), v.toByte())))
+                    }
+                }
                 events.add(Event(tick, 10, byteArrayOf(
                     (0x90 or ch).toByte(), pitch.toByte(), vel.toByte())))
+                if (held != null) {
+                    // Bend follows the shape, sampled every half step.
+                    val steps = maxOf(2, (dur / (TICKS_PER_STEP / 2)).toInt())
+                    for (i in 0..steps) {
+                        val frac = i.toDouble() / steps
+                        val semis = HeldTone.pitchAt(held, frac) -
+                            held.startSemitones.roundToInt()
+                        val bend = (8192 + (semis / 24.0 * 8192)
+                            .roundToInt()).coerceIn(0, 16383)
+                        events.add(Event(
+                            tick + (dur * frac).roundToLong(), 7,
+                            byteArrayOf((0xE0 or ch).toByte(),
+                                (bend and 0x7F).toByte(),
+                                ((bend shr 7) and 0x7F).toByte())))
+                    }
+                    // Centre the bend again after the note ends.
+                    events.add(Event(tick + dur, 6, byteArrayOf(
+                        (0xE0 or ch).toByte(), 0x00, 0x40)))
+                }
                 events.add(Event(tick + dur, 5, byteArrayOf(
                     (0x80 or ch).toByte(), pitch.toByte(), 0x40)))
             }

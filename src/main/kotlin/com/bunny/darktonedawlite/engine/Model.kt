@@ -367,7 +367,7 @@ object SoundPresets {
     }
 }
 
-data class NoteEvent(
+data class NoteEvent @JvmOverloads constructor(
     var startStep: Double,
     var lengthSteps: Double,
     var midi: Int,
@@ -391,7 +391,15 @@ data class NoteEvent(
     /** Pan offset for this block only, added to channel pan. */
     var blockPan: Float = 0f,
     /** Distortion kind for this block only; null = use the channel's kind. */
-    var blockDistortionType: DistortionType? = null
+    var blockDistortionType: DistortionType? = null,
+    /**
+     * Held Tone / Long Tone (v2.4.4): when set and enabled, this block
+     * is one constant sustained tone for its whole length in steps,
+     * pitch bending while it holds. Immutable spec — the panel
+     * replaces it, so copies share it safely. Null = normal block
+     * (every old song loads and sounds exactly as before).
+     */
+    var heldTone: HeldToneSpec? = null
 ) {
     fun hasBlockAdjustments(): Boolean =
         blockPitch != 0.0 || blockTone != 0f || blockDistortion >= 0f ||

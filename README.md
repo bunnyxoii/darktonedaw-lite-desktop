@@ -70,6 +70,29 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v2.4.4 — Held Tone / Long Tone
+- **〰 Held Tone: one tone held constant through as many blocks as you
+  choose, pitch bending while it holds.** Press **〰 Held** on any music
+  row (or right-click a block → Held Tone). The block becomes one long
+  held tone — it never retriggers per square and never decays away.
+  Witch house drones, industrial sirens, deep sub holds.
+- **Every knob is yours, heard live:** length in blocks (quick 4/8/16/
+  32/64/128 or any number), sound — the row's own sound or **any of the
+  260 synth sounds** (with search), start pitch, end pitch, bend shape
+  (**Straight, Curve, Dip, Rise-Fall/S**), bend amount in semitones,
+  glide time, attack/fade-in, constant held level, release/fade-out,
+  block volume and note pitch. Move a knob while it plays and the
+  sounding tone changes right away — no Apply, no restart.
+- **Presets to start from:** Witch House Drone, Industrial Siren, Deep
+  Sub Hold, Rising Dread, Falling Doom — then change every knob your way.
+- Held blocks draw long on the grid with the bend curve inside them.
+  Drag, copy/paste, duplicate and highlight carry the held tone with
+  the block. With **Section Loop** on, a held tone ends cleanly at the
+  loop boundary and starts again from its block — never stacking up.
+  Export WAV and stems keep the exact held sound; MIDI export writes
+  the bend as real pitch-bend events. Old songs load and sound exactly
+  as before.
+
 ## New in v2.4.3 — full vocal panel on the grid, drag-and-drop, every knob
 - **Full vocal panel on the grid page.** **Adjust ▸** on any vocal row
   opens everything from the Vocals page right under the grid, for that
@@ -179,7 +202,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.3-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.4-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

@@ -3581,10 +3581,13 @@ object DesktopSynth {
     fun renderNoteInto(
         out: FloatArray, startSample: Int, patchIn: SynthPatch,
         midi: Int, velocity: Float, gateSec: Double, bpm: Double,
-        glideFromMidi: Int? = null, seed: Long = 12345L
+        glideFromMidi: Int? = null, seed: Long = 12345L,
+        /** Held Tone (v2.4.4): constant sustain + pitch bend shape. */
+        heldSpec: HeldToneSpec? = null
     ) {
         val patch = patchIn.copy().clampAll()
-        val totalSec = gateSec + patch.release + 0.05
+        val held = heldSpec?.clamped()
+        val totalSec = gateSec + (held?.releaseSec ?: patch.release.toDouble()) + 0.05
         val frames = (totalSec * SR).toInt()
         val velGain = (1.0 - patch.touchSensitivity) * 0.9 +
             patch.touchSensitivity * velocity.coerceIn(0.05f, 1f)
@@ -3610,9 +3613,20 @@ object DesktopSynth {
         var chorusPos = 0
         val panL = cos((patch.pan + 1.0) * PI / 4.0)
         val panR = sin((patch.pan + 1.0) * PI / 4.0)
+        var heldBend = held?.startSemitones ?: 0.0
         for (i in 0 until frames) {
             val t = i.toDouble() / SR
-            val env = adsr(t, gateSec, patch.attack, patch.decay, patch.sustain, patch.release)
+            val env = if (held != null) {
+                // Held Tone: fade in, hold flat at the held level for
+                // the whole gate, fade out over the release. Constant.
+                when {
+                    t < held.attackSec ->
+                        held.sustainLevel * (t / held.attackSec)
+                    t < gateSec -> held.sustainLevel.toDouble()
+                    else -> held.sustainLevel *
+                        exp(-3.0 * (t - gateSec) / held.releaseSec)
+                }
+            } else adsr(t, gateSec, patch.attack, patch.decay, patch.sustain, patch.release)
             if (env <= 0.0001 && t > gateSec) continue
             val fEnv = adsr(t, gateSec, patch.filterAttack, patch.filterDecay,
                 patch.filterSustain, patch.filterRelease)
@@ -3624,6 +3638,11 @@ object DesktopSynth {
             }
             if (patch.lfoTarget == SynthLfoTarget.PITCH) {
                 midiNow += lfo * patch.lfoDepth * 0.6
+            }
+            if (held != null) {
+                val target = HeldTone.pitchAt(held, t / gateSec)
+                heldBend = HeldTone.smoothPitch(heldBend, target, held.glideSec, SR)
+                midiNow += heldBend
             }
             val freq = midiFreq(midiNow)
             val pw = if (patch.lfoTarget == SynthLfoTarget.PULSE) {

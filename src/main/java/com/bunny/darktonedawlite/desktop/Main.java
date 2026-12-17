@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.3 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.4 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "2.4.3";
+    static final String VERSION = "2.4.4";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -97,6 +97,9 @@ public class Main {
     // everything DarkFamiliar has except the AI assistant, which
     // stays in DarkFamiliar only.
     boolean vocalPanelOpen=false; int vocalPanelRow=0;
+    // Held Tone / Long Tone panel on the grid (v2.4.4)
+    boolean heldPanelOpen=false; int heldRow=0; NoteEvent heldNote=null;
+    String heldSoundSearch="";
     boolean dragCopy=false, loopPreview=false, hearOriginal=false;
     int vocalStartsAtBar=0;
     NoteEvent dragMusicNote=null; int dragMusicFromRow=-1;
@@ -213,6 +216,22 @@ public class Main {
         }
         double loopPlayhead=loopSession.getPlayheadStep();
         boolean loopOk = loopPeak>0.01 && loopPlayhead>=8.0 && loopPlayhead<16.0;
+        // v2.4.4 Held Tone probe: constant sustain, bend, presets,
+        // MIDI pitch bend.
+        Project hp = new Project(); hp.setBpm(120.0);
+        NoteEvent heldProbe = new NoteEvent(0.0,32.0,50,0.9f);
+        heldProbe.setHeldTone(HeldTone.INSTANCE.preset("Falling Doom").getSpec());
+        hp.getPatterns().get(0).getChannels().get(7).getNotes().add(heldProbe);
+        hp.getBlocks().add(new Block(0,0));
+        float[] heldAudio = Engine.INSTANCE.renderProject(hp,Map.of(),Map.of(),Map.of(),Map.of());
+        double heldLate=0; int heldFrom=3*48000*2, heldTo=Math.min(heldAudio.length,4*48000*2);
+        for(int i=heldFrom;i<heldTo;i++) heldLate+=heldAudio[i]*heldAudio[i];
+        heldLate=Math.sqrt(heldLate/Math.max(1,heldTo-heldFrom));
+        byte[] heldMidi = MidiExport.INSTANCE.exportSong(hp);
+        int bendEvents=0; for(byte b:heldMidi) if((b&0xF0)==0xE0) bendEvents++;
+        boolean heldOk = heldLate>0.003 && bendEvents>=16
+            && HeldTone.INSTANCE.getPRESETS().size()==5
+            && Math.abs(HeldTone.INSTANCE.pitchAt(heldProbe.getHeldTone(),1.0)+12.0)<0.01;
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -229,7 +248,8 @@ public class Main {
           +" panelControls="+panelControls+" panelParamFields="+panelParamFields
           +" dragOk="+dragOk+" liveDiff="+liveDiff+" bypassPeak="+bypassPeak
           +" morph="+morphProbe.getName()+" mutate="+mutateProbe.getName()
-          +" loopOk="+loopOk+" loopPlayhead="+loopPlayhead);
+          +" loopOk="+loopOk+" loopPlayhead="+loopPlayhead
+          +" heldOk="+heldOk+" heldLateRms="+heldLate+" heldBendEvents="+bendEvents);
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
@@ -239,7 +259,7 @@ public class Main {
           || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
-          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk) System.exit(1);
+          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -262,6 +282,15 @@ public class Main {
         selectMode=true; vocalRowSelected=true; selTrack=0; selStep=8;
         vocalPanelOpen=true; vocalPanelRow=0;
         LoopRegion.INSTANCE.setFromUiNumbers(project,9,16);
+        // Held Tone demo block (v2.4.4): witch house drone held
+        // across the loop region, panel open under the grid.
+        int padRow=7;
+        project.getPatterns().get(0).getChannels().get(padRow).getNotes()
+            .removeIf(n->Math.round(n.getStartStep())>=8&&Math.round(n.getStartStep())<16);
+        NoteEvent heldDemo=new NoteEvent(8.0,8.0,45,0.9f);
+        heldDemo.setHeldTone(HeldTone.INSTANCE.preset("Witch House Drone").getSpec());
+        project.getPatterns().get(0).getChannels().get(padRow).getNotes().add(heldDemo);
+        heldRow=padRow; heldNote=heldDemo; heldPanelOpen=true; selRow=padRow; selStep=8;
     }
     Pattern pattern(){ selPattern=Math.max(0,Math.min(selPattern,project.getPatterns().size()-1)); return project.getPatterns().get(selPattern); }
     int wholeSongSteps(){ int furthest=0; for(Channel c:pattern().getChannels()) for(NoteEvent n:c.getNotes()) furthest=Math.max(furthest,(int)n.getStartStep());
@@ -615,19 +644,21 @@ public class Main {
         root.add(blockBar);
         // Row headers + grid in ONE scroll pane (row header view), so
         // music and vocal rows line up with their grid lines exactly.
-        JPanel headers=vbox(); headers.setPreferredSize(new Dimension(560,GRID_HEADER_H+(musicRows+vocalRows)*34));
+        JPanel headers=vbox(); headers.setPreferredSize(new Dimension(650,GRID_HEADER_H+(musicRows+vocalRows)*34));
         JPanel spacer=new JPanel(new FlowLayout(FlowLayout.LEFT,4,0)); spacer.setBackground(panel);
-        spacer.setPreferredSize(new Dimension(560,GRID_HEADER_H)); spacer.setMaximumSize(new Dimension(560,GRID_HEADER_H));
+        spacer.setPreferredSize(new Dimension(650,GRID_HEADER_H)); spacer.setMaximumSize(new Dimension(650,GRID_HEADER_H));
         spacer.add(lab("Music rows, then vocal rows ↓")); headers.add(spacer);
         for(int i=0;i<musicRows;i++){
             final int idx=i; Channel c=pat.getChannels().get(i);
             JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,3,2));
             row.setBackground(!vocalRowSelected&&i==selRow?new Color(80,44,105):panel);
-            row.setPreferredSize(new Dimension(560,34)); row.setMaximumSize(new Dimension(560,34));
+            row.setPreferredSize(new Dimension(650,34)); row.setMaximumSize(new Dimension(650,34));
             JButton name=smallBtn((i+1)+". "+c.displayName(),e->{selRow=idx; vocalRowSelected=false; refreshAll(); status("Row chosen: "+c.displayName()+". Keys sound like this row.");});
-            name.setPreferredSize(new Dimension(150,28)); row.add(name);
+            name.setPreferredSize(new Dimension(140,28)); row.add(name);
             JButton shape=smallBtn("🎛 Shape",e->{selRow=idx; vocalRowSelected=false; shapeDialog(idx);});
-            shape.setPreferredSize(new Dimension(72,28)); row.add(shape);
+            shape.setPreferredSize(new Dimension(66,28)); row.add(shape);
+            JButton held=smallBtn("〰 Held",e->{selRow=idx; vocalRowSelected=false; openHeldPanel(idx);});
+            held.setPreferredSize(new Dimension(62,28)); row.add(held);
             JSlider vol=new JSlider(0,100,(int)(c.getVolume()*100)); vol.setFocusable(false); vol.setPreferredSize(new Dimension(64,24));
             vol.addChangeListener(e->{c.setVolume(vol.getValue()/100f); autosave();});
             row.add(lab("Vol")); row.add(vol);
@@ -639,7 +670,7 @@ public class Main {
             final int idx=i; VocalTrack t=project.getVocalTracks().get(i);
             JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,3,2));
             row.setBackground(vocalRowSelected&&i==selTrack?new Color(24,84,88):new Color(22,48,54));
-            row.setPreferredSize(new Dimension(560,34)); row.setMaximumSize(new Dimension(560,34));
+            row.setPreferredSize(new Dimension(650,34)); row.setMaximumSize(new Dimension(650,34));
             JButton name=smallBtn("🎤 "+t.getName(),e->{selTrack=idx; vocalRowSelected=true; vocalPanelRow=idx; refreshAll();
                 status("Vocal row chosen: "+t.getName()+". Recording lands on this row at the playhead / chosen square (step "+(selStep+1)+").");});
             name.setPreferredSize(new Dimension(140,28)); row.add(name);
@@ -706,6 +737,13 @@ public class Main {
         JPanel main=new JPanel(new BorderLayout()); main.setBackground(bg);
         main.add(gridScroll,BorderLayout.CENTER);
         root.add(main);
+        if(heldPanelOpen && heldNote!=null){
+            root.add(heldTonePanel());
+        } else {
+            root.add(flow(btn("〰 Held Tone / Long Tone — one tone held through many blocks, pitch bending",
+                e->openHeldPanel(selRow)),
+                lab("Pick a music row, press 〰 Held on it: choose how many blocks it holds, start/end pitch, bend shape — witch house drone, industrial siren, deep sub. Heard live.")));
+        }
         if(vocalPanelOpen){
             vocalPanelRow=Math.max(0,Math.min(vocalPanelRow,project.getVocalTracks().size()-1));
             root.add(vocalPanelPanel(vocalPanelRow));
@@ -727,7 +765,7 @@ public class Main {
         vt.add(btn("● Record Whole Mix (bounce)",e->startWholeMix()));
         if(capturingMix) vt.add(btn("■ Stop — Save Whole Mix",e->stopWholeMix()));
         root.add(vt);
-        root.add(lab("Click a square to add/remove a music block. Drag any block — music or vocal — to move it (✋ Drag COPY duplicates instead); drag inside a highlight to move the whole highlight. 🎛 Shape on a music row and Adjust on a vocal row open every effect for that row, one click, heard live while it plays. Select Mode + drag highlights one or many rows for Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
+        root.add(lab("〰 Held on a music row makes one long held tone through many blocks with bending pitch. Click a square to add/remove a music block. Drag any block — music or vocal — to move it (✋ Drag COPY duplicates instead); drag inside a highlight to move the whole highlight. 🎛 Shape on a music row and Adjust on a vocal row open every effect for that row, one click, heard live while it plays. Select Mode + drag highlights one or many rows for Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
         return root;
     }
     double vocalBlockDuration(VocalClip c){
@@ -770,6 +808,27 @@ public class Main {
             if(!vocal){
                 Channel c=pat.getChannels().get(r);
                 for(NoteEvent n:c.getNotes()){ int s=(int)Math.round(n.getStartStep()); if(s<0||s>=steps)continue;
+                    boolean heldOn=n.getHeldTone()!=null&&n.getHeldTone().getEnabled();
+                    if(heldOn){
+                        // Held Tone: one long block spanning its length,
+                        // with the pitch bend drawn inside it.
+                        int w=Math.max(cw-4,(int)Math.round(n.getLengthSteps()*cw)-4);
+                        g.setColor(new Color(40,200,190));
+                        g.fillRoundRect(s*cw+2,r*ch+5,w,ch-10,6,6);
+                        g.setColor(new Color(10,40,44)); g.setFont(new Font("SansSerif",Font.BOLD,11));
+                        g.drawString("〰",(s*cw)+5,r*ch+17);
+                        g.setColor(new Color(10,60,66));
+                        int px=s*cw+4, py=r*ch+ch/2;
+                        for(int k=1;k<=24;k++){
+                            double frac=k/24.0;
+                            double semis=HeldTone.INSTANCE.pitchAt(n.getHeldTone(),frac);
+                            int x=s*cw+4+(int)((w-8)*frac);
+                            int y=r*ch+ch/2-(int)Math.max(-9,Math.min(9,semis*0.75));
+                            g.drawLine(px,py,x,y); px=x; py=y;
+                        }
+                        if(n.hasBlockAdjustments()){g.setColor(Color.BLACK); g.drawString("★",s*cw+w-13,r*ch+16);}
+                        continue;
+                    }
                     g.setColor(s>=loop?new Color(110,90,140):n.hasBlockAdjustments()?new Color(255,180,60):accent);
                     g.fillRoundRect(s*cw+2,r*ch+5,cw-4,ch-10,6,6);
                     if(n.hasBlockAdjustments()){g.setColor(Color.BLACK); g.setFont(new Font("SansSerif",Font.BOLD,11)); g.drawString("★",s*cw+3,r*ch+16);} }
@@ -1188,8 +1247,130 @@ public class Main {
             case "Volume only"->target.setVelocity(carryBlock.getVelocity());
             default->{target.setBlockPitch(carryBlock.getBlockPitch()); target.setBlockTone(carryBlock.getBlockTone());
                 target.setBlockDistortion(carryBlock.getBlockDistortion()); target.setBlockDistortionType(carryBlock.getBlockDistortionType());
-                target.setBlockLength(carryBlock.getBlockLength()); target.setBlockPan(carryBlock.getBlockPan()); target.setVelocity(carryBlock.getVelocity());}
+                target.setBlockLength(carryBlock.getBlockLength()); target.setBlockPan(carryBlock.getBlockPan()); target.setVelocity(carryBlock.getVelocity()); target.setHeldTone(carryBlock.getHeldTone());}
         }
+    }
+    /** Open the Held Tone panel for a music row: the block at the
+     *  chosen square, else the row's first held block, else its first
+     *  block, else a fresh long block at the chosen square. */
+    void openHeldPanel(int row){
+        Channel c=pattern().getChannels().get(row);
+        NoteEvent found=null;
+        for(NoteEvent n:c.getNotes()) if(Math.round(n.getStartStep())==selStep){found=n;break;}
+        if(found==null) for(NoteEvent n:c.getNotes())
+            if(n.getHeldTone()!=null&&n.getHeldTone().getEnabled()){found=n;break;}
+        if(found==null && !c.getNotes().isEmpty()) found=c.getNotes().get(0);
+        pushUndo();
+        if(found==null){
+            found=new NoteEvent(selStep,16,c.getInstrument().getDefaultMidi(),0.9f);
+            c.getNotes().add(found);
+        }
+        if(found.getHeldTone()==null){
+            if(found.getLengthSteps()<4) found.setLengthSteps(16);
+            found.setHeldTone(new HeldToneSpec());
+        }
+        heldRow=row; heldNote=found; heldPanelOpen=true;
+        changed();
+        status("〰 "+HeldTone.INSTANCE.describe(found)+" Every knob below is heard live while it plays.");
+    }
+    void heldSpec(java.util.function.Function<HeldToneSpec,HeldToneSpec> f){
+        if(heldNote==null||heldNote.getHeldTone()==null) return;
+        heldNote.setHeldTone(f.apply(heldNote.getHeldTone()));
+        autosave();
+        if(patternGridPanel!=null) patternGridPanel.repaint();
+    }
+    /** Held Tone / Long Tone panel under the grid: every parameter
+     *  its own control, all heard live, no Apply. */
+    JPanel heldTonePanel(){
+        Channel c=pattern().getChannels().get(Math.min(heldRow,pattern().getChannels().size()-1));
+        NoteEvent n=heldNote;
+        HeldToneSpec spec=n.getHeldTone()==null?new HeldToneSpec():n.getHeldTone();
+        JPanel p=section("〰 Held Tone / Long Tone — "+c.displayName()
+            +" block at step "+((int)Math.round(n.getStartStep())+1)
+            +" (one tone held constant, pitch bending — drag/copy/paste carries it)");
+        p.add(lab(HeldTone.INSTANCE.describe(n)
+            +" Length is in blocks (grid squares). Pitch is semitones from the block note. Changes are heard right away, even mid-tone."));
+        // Presets
+        JPanel presets=flow(lab("Presets:"));
+        for(HeldTone.Preset preset:HeldTone.INSTANCE.getPRESETS()){
+            presets.add(smallBtn(preset.getName(),e->{pushUndo();
+                n.setLengthSteps(preset.getLengthSteps());
+                n.setHeldTone(preset.getSpec());
+                changed(); status(preset.getName()+": "+preset.getPlainWords()+" Every knob below still changes it your way.");}));
+        }
+        p.add(presets);
+        // On/off + sound choice (row sound or any of the 260 synth sounds)
+        java.util.List<String> sounds=new ArrayList<>();
+        sounds.add("Row sound ("+c.displayName()+")");
+        for(SynthPatch patch:SynthPresets.INSTANCE.getALL()){
+            if(heldSoundSearch.isBlank()
+                || patch.getName().toLowerCase().contains(heldSoundSearch.toLowerCase())
+                || patch.getCategory().toLowerCase().contains(heldSoundSearch.toLowerCase()))
+                sounds.add(patch.getName()+"  ("+patch.getCategory()+")");
+        }
+        int soundSel=0;
+        for(int i=1;i<sounds.size();i++)
+            if(sounds.get(i).startsWith(spec.getSynthSound()+"  (")) soundSel=i;
+        JTextField search=new JTextField(heldSoundSearch,14);
+        search.setFont(new Font("SansSerif",Font.PLAIN,14));
+        p.add(flow(
+            tog("Held Tone ON",spec.getEnabled(),on->{heldSpec(sp->HeldTone.INSTANCE.withEnabled(sp,on));
+                status(on?"Held tone on — one constant tone for "+(int)n.getLengthSteps()+" blocks.":"Held tone off — block plays normally again."); refreshAll();}),
+            lab("Sound (row sound or 260 synth sounds):"),
+            combo(sounds.toArray(new String[0]),soundSel,i->{
+                String pick=i==0?"":sounds.get(i).substring(0,sounds.get(i).lastIndexOf("  ("));
+                heldSpec(sp->HeldTone.INSTANCE.withSound(sp,pick));
+                status(pick.isBlank()?"Held tone uses the row sound — Shape Sound still shapes it."
+                    :"Held tone sound: "+pick+"."); refreshAll();}),
+            lab("Search sounds:"),search,
+            smallBtn("Search",e->{heldSoundSearch=search.getText().trim(); refreshAll();}),
+            smallBtn("Show All 260",e->{heldSoundSearch=""; refreshAll();})));
+        // Length in blocks + quick lengths
+        JPanel lenRow=flow(lab("Length (blocks/squares held):"),
+            spinnerStep((int)Math.round(n.getLengthSteps()),v->{
+                n.setLengthSteps(Math.max(1,Math.min(1024,v))); autosave();
+                if(patternGridPanel!=null) patternGridPanel.repaint();}));
+        for(int q:new int[]{4,8,16,32,64,128}){
+            final int blocks=q;
+            lenRow.add(smallBtn(blocks+" blocks",e->{pushUndo(); n.setLengthSteps(blocks); changed();
+                status("Held tone length: "+blocks+" blocks, constant the whole way.");}));
+        }
+        p.add(lenRow);
+        // Pitch bend: start, end, shape, amount — each its own control
+        p.add(flow(lab("Bend shape:"),
+            combo(Arrays.stream(HeldBendShape.values()).map(HeldBendShape::getDisplayName).toArray(String[]::new),
+                spec.getShape().ordinal(),i->{heldSpec(sp->HeldTone.INSTANCE.withShape(sp,HeldBendShape.values()[i]));
+                    status("Bend shape: "+HeldBendShape.values()[i].getDisplayName()+"."); refreshAll();}),
+            lab("Dip/Rise-Fall use Bend Amount as the dip/climb in the middle; Straight/Curve amount moves the end pitch.")));
+        p.add(sliderRow("Start pitch (semitones)",-24,24,spec.getStartSemitones(),
+            v->heldSpec(sp->HeldTone.INSTANCE.withStart(sp,v))));
+        p.add(sliderRow("End pitch (semitones)",-24,24,spec.getEndSemitones(),
+            v->heldSpec(sp->HeldTone.INSTANCE.withEnd(sp,v))));
+        p.add(sliderRow("Bend amount (semitones)",-24,24,HeldTone.INSTANCE.amountShown(spec),
+            v->heldSpec(sp->HeldTone.INSTANCE.withAmount(sp,v))));
+        p.add(sliderRow("Glide time (seconds)",0,4,spec.getGlideSec(),
+            v->heldSpec(sp->HeldTone.INSTANCE.withGlide(sp,v))));
+        // Envelope: attack, constant held level, release
+        p.add(sliderRow("Attack / fade-in (seconds)",0.001,8,spec.getAttackSec(),
+            v->heldSpec(sp->HeldTone.INSTANCE.withAttack(sp,v))));
+        p.add(sliderRow("Held level (constant)",0,1,spec.getSustainLevel(),
+            v->heldSpec(sp->HeldTone.INSTANCE.withSustain(sp,(float)v))));
+        p.add(sliderRow("Release / fade-out (seconds)",0.01,8,spec.getReleaseSec(),
+            v->heldSpec(sp->HeldTone.INSTANCE.withRelease(sp,v))));
+        p.add(sliderRow("Block volume",0,1,n.getVelocity(),v->{n.setVelocity((float)v); autosave();}));
+        p.add(sliderRow("Block note pitch (MIDI)",12,108,n.getMidi(),v->{n.setMidi((int)Math.round(v)); autosave();}));
+        p.add(flow(
+            btn("▶ Preview Held Tone",e->{
+                double gateSec=n.getLengthSteps()*60.0/project.getBpm()/4.0;
+                float[] audio=HeldTone.INSTANCE.renderTone(c,n,gateSec,project.getBpm(),null,60,true);
+                session.queueSynthBuffer(audio,false); startAudio();
+                status("Previewing: "+HeldTone.INSTANCE.describe(n));}),
+            btn("■ Stop Preview",e->{session.stopSynthPlaybacks(); status("Preview stopped.");}),
+            btn("Remove Held Tone (block stays)",e->{pushUndo(); n.setHeldTone(null); heldPanelOpen=false; changed();
+                status("Held tone removed — the block plays normally again.");}),
+            btn("Close Panel",e->{heldPanelOpen=false; refreshAll();})));
+        p.add(lab("Section Loop: a held tone ends cleanly at the loop boundary and starts again from its block inside the loop — it never stacks up. Export WAV/stems keep the exact held sound; MIDI export writes the bend as pitch-bend events."));
+        return p;
     }
     void blockAdjustDialog(int row,NoteEvent n){
         JPanel p=vbox(); p.add(head("Adjust this block — "+pattern().getChannels().get(row).displayName()));
@@ -1204,13 +1385,16 @@ public class Main {
             n.getBlockDistortionType()==null?0:n.getBlockDistortionType().ordinal(),i->n.setBlockDistortionType(DistortionType.values()[i]))));
         p.add(sliderRow("Length ×",0.1,4,n.getBlockLength(),v->n.setBlockLength(v)));
         p.add(sliderRow("Pan",-1,1,n.getBlockPan(),v->n.setBlockPan((float)v)));
-        p.add(flow(btn("Copy This Block Sound",e->{blockClipboard=n.copy(n.getStartStep(),n.getLengthSteps(),n.getMidi(),n.getVelocity(),n.getSampleOffsetSec(),n.getLayerId(),n.getBlockPitch(),n.getBlockTone(),n.getBlockDistortion(),n.getBlockLength(),n.getBlockPan(),n.getBlockDistortionType()); status("Block sound copied.");}),
+        p.add(flow(btn("Copy This Block Sound",e->{blockClipboard=n.copy(n.getStartStep(),n.getLengthSteps(),n.getMidi(),n.getVelocity(),n.getSampleOffsetSec(),n.getLayerId(),n.getBlockPitch(),n.getBlockTone(),n.getBlockDistortion(),n.getBlockLength(),n.getBlockPan(),n.getBlockDistortionType(),n.getHeldTone()); status("Block sound copied.");}),
             btn("Paste Block Sound",e->{if(blockClipboard!=null){carryBlock=blockClipboard; carrySetting="Whole block sound"; paintCarry(n); changed();}}),
             btn("Reset This Block",e->{pushUndo(); n.clearBlockAdjustments(); changed();}),
             btn("Carry / Paint This Sound…",e->{carryBlock=n; String[] opts={"Whole block sound","Pitch only","Tone only","Distortion only","Length only","Pan only","Volume only"};
                 String pick=(String)JOptionPane.showInputDialog(frame,"Paint which setting onto blocks you click?","Carry a sound",JOptionPane.PLAIN_MESSAGE,null,opts,opts[0]);
                 if(pick!=null){carrySetting=pick; status("Carry ON: click blocks to paint "+pick+". Right-click a block and choose Stop Carry to end.");}}),
-            btn("Stop Carry",e->{carryBlock=null; status("Carry off.");})));
+            btn("Stop Carry",e->{carryBlock=null; status("Carry off.");}),
+            btn("〰 Held Tone / Long Tone…",e->{heldRow=row; heldNote=n;
+                if(n.getHeldTone()==null){pushUndo(); n.setHeldTone(new HeldToneSpec());}
+                heldPanelOpen=true; status(HeldTone.INSTANCE.describe(n));})));
         JOptionPane.showMessageDialog(frame,scroll(p),"Block Adjust",JOptionPane.PLAIN_MESSAGE); changed();
     }
     void stepInputDialog(){

@@ -110,7 +110,28 @@ object ProjectIO {
                         .append(", \"blockLength\": ").append(n.blockLength)
                         .append(", \"blockPan\": ").append(n.blockPan)
                         .append(", \"blockDistortionType\": \"")
-                        .append(n.blockDistortionType?.name ?: "").append("\"}")
+                        .append(n.blockDistortionType?.name ?: "").append("\"")
+                    // Held Tone (v2.4.4): only written when present,
+                    // so songs without one save exactly as before.
+                    val held = n.heldTone
+                    if (held != null) {
+                        sb.append(", \"heldTone\": {\"enabled\": ")
+                            .append(held.enabled)
+                            .append(", \"synthSound\": ")
+                            .append(jsonString(held.synthSound))
+                            .append(", \"start\": ").append(held.startSemitones)
+                            .append(", \"end\": ").append(held.endSemitones)
+                            .append(", \"shape\": ")
+                            .append(jsonString(held.shape.name))
+                            .append(", \"amount\": ")
+                            .append(held.amountSemitones)
+                            .append(", \"attack\": ").append(held.attackSec)
+                            .append(", \"release\": ").append(held.releaseSec)
+                            .append(", \"sustain\": ").append(held.sustainLevel)
+                            .append(", \"glide\": ").append(held.glideSec)
+                            .append("}")
+                    }
+                    sb.append("}")
                 }
                 sb.append("]}")
                 if (ci < pattern.channels.size - 1) sb.append(",")
@@ -448,7 +469,28 @@ object ProjectIO {
                             blockDistortionType = try {
                                 val t = n["blockDistortionType"] as? String
                                 if (t.isNullOrEmpty()) null else DistortionType.valueOf(t)
-                            } catch (e: Exception) { null }
+                            } catch (e: Exception) { null },
+                            // Held Tone (v2.4.4); absent in old songs.
+                            heldTone = (n["heldTone"] as? Map<*, *>)?.let { h ->
+                                HeldToneSpec(
+                                    enabled = h.bool("enabled", true),
+                                    synthSound = h.str("synthSound", ""),
+                                    startSemitones = h.dbl("start", 0.0),
+                                    endSemitones = h.dbl("end", 0.0),
+                                    shape = try {
+                                        HeldBendShape.valueOf(
+                                            h.str("shape", "STRAIGHT"))
+                                    } catch (e: Exception) {
+                                        HeldBendShape.STRAIGHT
+                                    },
+                                    amountSemitones = h.dbl("amount", 0.0),
+                                    attackSec = h.dbl("attack", 0.05),
+                                    releaseSec = h.dbl("release", 0.4),
+                                    sustainLevel = h.dbl("sustain", 0.9)
+                                        .toFloat(),
+                                    glideSec = h.dbl("glide", 0.0)
+                                ).clamped()
+                            }
                         )
                     )
                 }

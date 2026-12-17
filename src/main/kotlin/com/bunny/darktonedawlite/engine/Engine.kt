@@ -54,6 +54,28 @@ private class ClipPlayback(
 )
 
 /**
+ * A Held Tone (v2.4.4) sounding with one of the 260 synth sounds:
+ * pre-rendered at its block (constant sustain, pitch bend shape),
+ * mixed with the row's volume/pan/sends read live every block. If
+ * the panel changes the spec mid-tone, the buffer re-renders in
+ * place (throttled) keeping its position, so changes are heard
+ * live without restarting the tone.
+ */
+private class HeldPlayback(
+    val channel: Channel,
+    val channelIndex: Int,
+    val note: NoteEvent,
+    var audio: FloatArray,
+    var posSamples: Int,
+    val gateSec: Double
+) {
+    var specSeen: HeldToneSpec? = note.heldTone
+    var lastRenderPos: Int = 0
+    /** >=0: fading out, this many samples left (Section Loop wrap). */
+    var fadeRemaining: Int = -1
+}
+
+/**
  * Stateful renderer: persistent voices, delay/reverb/chorus tails and
  * sidechain envelope across blocks. The realtime player calls renderBlock()
  * from its audio thread; offline export uses the same code path, so what
@@ -101,6 +123,15 @@ class RenderSession(
         patternFinished = false
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
+        // Held Tones end at the Section Loop boundary: row-sound
+        // tones release, synth-sound tones fade fast — the loop
+        // restarts clean, nothing rings over or stacks up. A held
+        // tone starting inside the region plays again from its block.
+        for (v in heldVoices.values) v.noteOff()
+        heldVoices.clear()
+        for (hp in heldPlaybacks) {
+            if (hp.fadeRemaining < 0) hp.fadeRemaining = 256
+        }
         if (!includeVocalClips || !vocalsAudible()) return
         if (mode == PlayMode.PATTERN && !patternVocals) return
         for (clip in project.vocalClips) {
@@ -380,6 +411,9 @@ class RenderSession(
     /** Pre-rendered synth buffers (live keys / synth songs) mixed in. */
     private class SynthPlayback(val audio: FloatArray, var pos: Int = 0, val loop: Boolean = false)
     private val synthPlaybacks = ArrayList<SynthPlayback>()
+    /** Sounding synth-sound Held Tones + row-sound held voices by row. */
+    private val heldPlaybacks = ArrayList<HeldPlayback>()
+    private val heldVoices = HashMap<Int, Voice>()
 
     /** Queue a rendered synth buffer to sound with everything else. */
     fun queueSynthBuffer(audio: FloatArray, loop: Boolean = false) {
@@ -419,6 +453,8 @@ class RenderSession(
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
         synthPlaybacks.clear()
+        heldPlaybacks.clear()
+        heldVoices.clear()
         duckEnv = 0f
         // If seeking into the middle of a vocal clip, start it mid-clip.
         if (mode == PlayMode.PATTERN && patternVocals &&
@@ -487,7 +523,13 @@ class RenderSession(
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
         synthPlaybacks.clear()
+        heldPlaybacks.clear()
+        heldVoices.clear()
     }
+
+    /** Held Tones sounding right now (tests / UI honesty). */
+    fun heldToneCount(): Int = heldPlaybacks.size +
+        heldVoices.values.count { !it.finished }
 
     fun liveNoteOn(
         instrument: InstrumentId, midi: Int, velocity: Float = 0.9f,
@@ -871,6 +913,28 @@ class RenderSession(
             if (s.duckOnly) continue
             val gate = (s.note.lengthSteps * s.note.blockLength.coerceIn(0.05, 8.0) * sps)
                 .roundToLong().coerceAtLeast(1)
+            val heldSpec = s.note.heldTone?.takeIf { it.enabled }
+            if (heldSpec != null) {
+                // One held tone per row at a time: a new held block
+                // releases the row's previous held tone instead of
+                // stacking copies when a tone outlasts the loop.
+                heldVoices.remove(s.channelIndex)?.noteOff()
+                heldPlaybacks.removeAll { it.channelIndex == s.channelIndex }
+                if (heldSpec.synthSound.isNotBlank()) {
+                    val gateSec = gate.toDouble() / SAMPLE_RATE
+                    val audio = HeldTone.renderTone(
+                        s.channel, s.note, gateSec, project.bpm,
+                        applyChannelGain = false
+                    )
+                    heldPlaybacks.add(HeldPlayback(
+                        s.channel, s.channelIndex, s.note, audio,
+                        -s.offsetSamples.coerceIn(0, numSamples - 1), gateSec
+                    ))
+                    lastPitch[glideKey(s.channelIndex, s.channel.instrument)] =
+                        s.note.midi.toDouble()
+                    continue
+                }
+            }
             val glideKey = glideKey(s.channelIndex, s.channel.instrument)
             val voice = Voice.fromChannel(
                 automatedChannel(s.channel, s.channelIndex, startStep + s.offsetSamples / sps),
@@ -882,6 +946,7 @@ class RenderSession(
                 sampleRootOverride = sampleRootFor(s.channel)
             )
             lastPitch[glideKey] = s.note.midi.toDouble()
+            if (heldSpec != null) heldVoices[s.channelIndex] = voice
             val offset = s.offsetSamples.coerceIn(0, numSamples - 1)
             voice.render(mixBuf, delayBus, reverbBus, chorusBus, offset, numSamples - offset, duckBuf)
             if (!voice.finished) addVoice(voice)
@@ -1017,6 +1082,66 @@ class RenderSession(
             }
             sp.pos += numSamples
             if (!sp.loop && sp.pos >= total) sIter.remove()
+        }
+
+        // Held Tones with a synth sound: row volume/pan/sends live,
+        // spec changes re-render in place (throttled to ~150 ms).
+        if (heldPlaybacks.isNotEmpty()) {
+            val hIter = heldPlaybacks.iterator()
+            while (hIter.hasNext()) {
+                val hp = hIter.next()
+                val specNow = hp.note.heldTone
+                if (specNow == null || !specNow.enabled) {
+                    hIter.remove(); continue
+                }
+                if (specNow !== hp.specSeen &&
+                    hp.posSamples - hp.lastRenderPos >= 7200
+                ) {
+                    hp.audio = HeldTone.renderTone(
+                        hp.channel, hp.note, hp.gateSec, project.bpm,
+                        applyChannelGain = false
+                    )
+                    hp.specSeen = specNow
+                    hp.lastRenderPos = hp.posSamples
+                }
+                val total = hp.audio.size / 2
+                val panTmp = FloatArray(2)
+                Dsp.panGains((hp.channel.pan + hp.note.blockPan)
+                    .coerceIn(-1f, 1f), panTmp)
+                val gainL = hp.channel.volume * panTmp[0] * 1.4142f
+                val gainR = hp.channel.volume * panTmp[1] * 1.4142f
+                for (i in 0 until numSamples) {
+                    val pos = hp.posSamples + i
+                    if (pos in 0 until total) {
+                        var fade = 1f
+                        if (hp.fadeRemaining >= 0) {
+                            fade = (hp.fadeRemaining / 256f)
+                                .coerceIn(0f, 1f)
+                        }
+                        val l = hp.audio[pos * 2] * gainL * fade
+                        val r = hp.audio[pos * 2 + 1] * gainR * fade
+                        mixBuf[i * 2] += l
+                        mixBuf[i * 2 + 1] += r
+                        if (hp.channel.delaySend > 0f) {
+                            delayBus[i * 2] += l * hp.channel.delaySend
+                            delayBus[i * 2 + 1] += r * hp.channel.delaySend
+                        }
+                        if (hp.channel.reverbSend > 0f) {
+                            reverbBus[i * 2] += l * hp.channel.reverbSend
+                            reverbBus[i * 2 + 1] += r * hp.channel.reverbSend
+                        }
+                        if (hp.channel.chorusSend > 0f) {
+                            chorusBus[i * 2] += l * hp.channel.chorusSend
+                            chorusBus[i * 2 + 1] += r * hp.channel.chorusSend
+                        }
+                    }
+                    if (hp.fadeRemaining > 0) hp.fadeRemaining--
+                }
+                hp.posSamples += numSamples
+                if (hp.posSamples >= total || hp.fadeRemaining == 0) {
+                    hIter.remove()
+                }
+            }
         }
 
         // Vocal Loop Preview buffers, same mixing as synth buffers.

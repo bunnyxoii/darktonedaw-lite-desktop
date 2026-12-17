@@ -48,7 +48,14 @@ class Voice(
     private val compAmount: Float = 0f,
     private val blockLength: Double = 1.0,
     /** Previous note pitch on this channel, for glide/portamento. */
-    private val glideFromMidi: Double? = null
+    private val glideFromMidi: Double? = null,
+    /**
+     * Held Tone (v2.4.4): the block this voice came from, read live
+     * every sample so panel changes bend/sustain the sounding tone
+     * right away. Null (or heldTone null/disabled) = normal voice,
+     * exactly the old sound.
+     */
+    private val heldNote: NoteEvent? = null
 ) {
     private enum class Recipe {
         KICK, SNARE, HAT, CLAP, METAL, TOM, NOISE, BASS, LEAD, PAD, PLUCK,
@@ -145,6 +152,14 @@ class Voice(
     private val sampleTargetRatio: Double = sampleRateRatio
     private val sampleFilter = Biquad(sampleRate)
     private var sampleGateGain = 1f
+    // Held Tone state: current smoothed bend + cached envelope coeffs.
+    private var heldBendSemis: Double = heldNote?.heldTone
+        ?.takeIf { it.enabled }?.startSemitones ?: 0.0
+    private var heldBendRatio: Double = HeldTone.ratio(heldBendSemis)
+    private var heldSpecSeen: HeldToneSpec? = null
+    private var heldAttackInc = 0f
+    private var heldReleaseCoeff = 1f
+    val isHeldTone: Boolean get() = heldNote?.heldTone?.enabled == true
     private var sampleAttackGain = 0f
     private var kickFreq = 155.0 * pitchRatio * tweak.pitchMult
     private var bodyEnv = 1f
@@ -177,6 +192,10 @@ class Voice(
         if (recipe == Recipe.TOM) kickFreq = freq * 1.6
         if (instrument == InstrumentId.IMPACT) kickFreq = 150.0 * pitchRatio
         setupOscillators()
+        // Held Tone starts at its start pitch from the first sample.
+        if (heldBendRatio != 1.0) {
+            for (o in 0..7) if (phaseInc[o] != 0.0) phaseInc[o] *= heldBendRatio
+        }
         setupFilters()
         // Tone stage: dark = lowpass sweeping down, bright = high shelf lift.
         if (effectiveTone < 0f) {
@@ -324,6 +343,33 @@ class Voice(
     }
 
     private fun envelope(): Float {
+        val held = heldNote?.heldTone?.takeIf { it.enabled }
+        if (held != null) {
+            // Constant sustain: fade in to the held level, stay there
+            // flat for the whole length (never decays, never
+            // retriggers), fade out over the release after the gate.
+            if (held !== heldSpecSeen) {
+                heldSpecSeen = held
+                val spec = held.clamped()
+                heldAttackInc = (spec.sustainLevel /
+                    (spec.attackSec * sampleRate)).toFloat()
+                heldReleaseCoeff = exp(
+                    -1.0 / (spec.releaseSec * 0.35 * sampleRate)).toFloat()
+            }
+            val releasing = releasedAt >= 0 ||
+                (gate != Long.MAX_VALUE && age >= gate)
+            if (releasing) {
+                envLevel *= heldReleaseCoeff
+                if (envLevel < 0.0008f) finished = true
+            } else if (envLevel < held.sustainLevel) {
+                envLevel = minOf(held.sustainLevel, envLevel + heldAttackInc)
+            } else if (envLevel > held.sustainLevel) {
+                // Held level lowered live: ease down to it, no jump.
+                envLevel = maxOf(held.sustainLevel,
+                    envLevel * 0.9995f)
+            }
+            return envLevel
+        }
         if (sampleData != null) {
             if (releasedAt >= 0) {
                 envLevel *= releaseCoeff
@@ -362,8 +408,15 @@ class Voice(
         val data = sampleData
         if (data != null) {
             if (samplePos >= data.size - 1) {
-                finished = true
-                return 0f
+                if (isHeldTone && releasedAt < 0 &&
+                    (gate == Long.MAX_VALUE || age < gate)) {
+                    // Held tone on a loaded sound: loop the sound so
+                    // the tone holds for the whole chosen length.
+                    samplePos = 0.0
+                } else {
+                    finished = true
+                    return 0f
+                }
             }
             // Glide for samples: playback rate eases to the target rate.
             if (glideCoeff > 0.0 && sampleRateRatio != sampleTargetRatio) {
@@ -373,7 +426,8 @@ class Voice(
             val i0 = samplePos.toInt()
             val frac = (samplePos - i0).toFloat()
             val v = data[i0] + (data[i0 + 1] - data[i0]) * frac
-            samplePos += sampleRateRatio
+            samplePos += sampleRateRatio *
+                (if (isHeldTone) heldBendRatio else 1.0)
             val edge = minOf(samplePos, data.size - samplePos)
             val edgeGain = if (edge < 96.0) (edge / 96.0).toFloat().coerceIn(0f, 1f) else 1f
             val shaped = sampleFilter.process(Dsp.drive(v, drive * 0.5f))
@@ -389,7 +443,9 @@ class Voice(
                         maxOf(1.0, data.size - fadeStart)).toFloat().coerceIn(0f, 1f)
                 }
             }
-            if (releasedAt >= 0) {
+            if (isHeldTone) {
+                sampleGateGain = env
+            } else if (releasedAt >= 0) {
                 sampleGateGain = env
             } else if (gate != Long.MAX_VALUE && age >= gate) {
                 sampleGateGain *= 0.9993f
@@ -400,7 +456,7 @@ class Voice(
         val driveAmt = (drive + tweak.driveAdd).coerceIn(0f, 1f)
         return when (recipe) {
             Recipe.KICK -> {
-                phaseInc[0] = kickFreq / sampleRate
+                phaseInc[0] = kickFreq * heldBendRatio / sampleRate
                 val floor = 44.0 * pitchRatio * tweak.pitchMult
                 kickFreq = floor + (kickFreq - floor) * tweak.kickDecay
                 var v = sine(0)
@@ -408,14 +464,14 @@ class Voice(
                 Dsp.drive(v * env, 0.25f + driveAmt * 0.6f)
             }
             Recipe.TOM -> {
-                phaseInc[0] = kickFreq / sampleRate
+                phaseInc[0] = kickFreq * heldBendRatio / sampleRate
                 val floor = freq * 0.72
                 kickFreq = floor + (kickFreq - floor) * 0.99965
                 val v = sine(0) + sine(2) * 0.25f
                 Dsp.drive(v * env, driveAmt * 0.4f)
             }
             Recipe.SNARE -> {
-                phaseInc[0] = 192.0 * pitchRatio * tweak.pitchMult / sampleRate
+                phaseInc[0] = 192.0 * pitchRatio * tweak.pitchMult * heldBendRatio / sampleRate
                 val body = filter.process(sine(0)) * 1.6f * bodyEnv
                 bodyEnv *= 0.999537f
                 val snap = hp.process(noise()) * (0.8f * tweak.noiseMix)
@@ -554,7 +610,7 @@ class Voice(
                 if (age % 64L == 0L) {
                     val mult = if (tweak.sweep > 0) Math.pow(8.0, progress)
                         else Math.pow(0.125, progress)
-                    phaseInc[0] = freq * mult / sampleRate
+                    phaseInc[0] = freq * mult * heldBendRatio / sampleRate
                     filter.setBandpass(
                         (500.0 * mult * pitchRatio).coerceIn(60.0, 16000.0), 1.2)
                 }
@@ -578,11 +634,11 @@ class Voice(
                     }
                     InstrumentId.SIREN -> {
                         val wail = 0.75 + 0.45 * sin(2.0 * PI * 0.22 * t)
-                        phaseInc[0] = freq * 2.0 * wail / sampleRate
+                        phaseInc[0] = freq * 2.0 * wail * heldBendRatio / sampleRate
                         filter.process(sine(0) * 0.8f + sine(2) * 0.15f) * env
                     }
                     else -> { // IMPACT
-                        phaseInc[0] = kickFreq / sampleRate
+                        phaseInc[0] = kickFreq * heldBendRatio / sampleRate
                         val floor = 34.0 * pitchRatio
                         kickFreq = floor + (kickFreq - floor) * 0.9995
                         val v = sine(0) + noise() * tweak.noiseMix * 0.5f * env
@@ -710,8 +766,27 @@ class Voice(
             if (filterEnv && i % 64 == 0) {
                 filter.setLowpass(cutoffHz(180.0, 6500.0) * (0.30 + 0.70 * env), 2.2 * resonanceQ)
             }
+            // Held Tone bend: pitch follows the shape over the gate,
+            // smoothed by the glide time, read live from the block so
+            // panel moves are heard mid-tone. Oscillator increments
+            // scale by the ratio change, so every recipe bends.
+            val heldSpec = heldNote?.heldTone?.takeIf { it.enabled }
+            if (heldSpec != null) {
+                val frac = if (gate == Long.MAX_VALUE || gate <= 0) 0.0
+                    else age.toDouble() / gate.toDouble()
+                val target = HeldTone.pitchAt(heldSpec.clamped(), frac)
+                val smoothed = HeldTone.smoothPitch(
+                    heldBendSemis, target, heldSpec.glideSec, sampleRate)
+                if (smoothed != heldBendSemis) {
+                    val newRatio = HeldTone.ratio(smoothed)
+                    val delta = newRatio / heldBendRatio
+                    for (o in 0..7) if (phaseInc[o] != 0.0) phaseInc[o] *= delta
+                    heldBendSemis = smoothed
+                    heldBendRatio = newRatio
+                }
+            }
             // Glide: ease oscillator frequency toward the target.
-            if (glideCoeff > 0.0 && freq != targetFreq && sampleData == null) {
+            if (heldSpec == null && glideCoeff > 0.0 && freq != targetFreq && sampleData == null) {
                 freq = targetFreq + (freq - targetFreq) * glideCoeff
                 if (abs(freq - targetFreq) < 0.01) freq = targetFreq
                 for (o in 0..7) {
@@ -1029,7 +1104,10 @@ class Voice(
             eqLow = channel.eqLow, eqMid = channel.eqMid, eqHigh = channel.eqHigh,
             compAmount = channel.compAmount,
             blockLength = note?.blockLength ?: 1.0,
-            glideFromMidi = glideFromMidi
+            glideFromMidi = glideFromMidi,
+            heldNote = note?.takeIf {
+                it.heldTone?.enabled == true && it.heldTone!!.synthSound.isBlank()
+            }
         )
     }
 }
