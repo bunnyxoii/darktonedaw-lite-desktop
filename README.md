@@ -75,6 +75,21 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.21 — highlight blocks and move the screen, both
+- **▦ Select blocks ON/OFF:** ON = drag highlights squares; OFF = drag
+  scrolls the grid and clicks edit as before. The highlight stays put.
+- **The grid scrolls with your highlight:** hold the pointer (mouse or
+  touchscreen finger) near any edge while highlighting and the grid
+  auto-scrolls that way — faster closer to the edge, diagonal in
+  corners — while the highlight keeps growing across everything that
+  scrolls past, so one drag can capture the whole grid.
+- **Middle-button drag pans** the grid any time, even while
+  highlighting, without changing the highlight.
+- **Select by numbers — no dragging needed:** type first/last row
+  (blank = all rows) and start/end square, or start/end bar, press
+  Select. Copy/Cut/Paste/Duplicate/Delete work the same from any
+  highlight. Same sounds, same songs; old songs load as before.
+
 ## New in v3.20 — same version number across all the music apps
 - Version renumber only, so every DarkToneDAW / CryptWave / DarkFamiliar
   app shows the same number. Same sounds, same songs, same everything
@@ -238,7 +253,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.20-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.21-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

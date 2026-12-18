@@ -38,6 +38,14 @@ class GridSelectionRect(
     fun contains(row: Int, step: Int): Boolean =
         row in rowStart..rowEnd && step in stepStart..stepEnd
 
+    override fun equals(other: Any?): Boolean =
+        other is GridSelectionRect && rowStart == other.rowStart &&
+            rowEnd == other.rowEnd && stepStart == other.stepStart &&
+            stepEnd == other.stepEnd
+
+    override fun hashCode(): Int =
+        ((rowStart * 31 + rowEnd) * 31 + stepStart) * 31 + stepEnd
+
     /** True when the highlight covers music rows and vocal rows both. */
     fun isMixed(musicRowCount: Int): Boolean =
         rowStart < musicRowCount && rowEnd >= musicRowCount

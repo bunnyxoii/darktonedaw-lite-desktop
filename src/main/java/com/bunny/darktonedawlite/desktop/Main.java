@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.20 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.21 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.20";
+    static final String VERSION = "3.21";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -98,6 +98,12 @@ public class Main {
     GridClipboard gridClipboard=null;
     VocalClip selVocalClip=null;
     JPanel patternGridPanel=null;
+    // Touch/mouse selection (v3.21): edge auto-scroll while
+    // highlighting + middle-drag pan + select by numbers.
+    JScrollPane patternGridScroll=null;
+    javax.swing.Timer selectAutoScroll=null;
+    Point lastSelectPoint=null; boolean panningGrid=false;
+    Point panStartPoint=null, panStartView=null;
     int dragRow=-1, dragStep=-1; boolean dragSelecting=false, justDraggedVocal=false;
     VocalClip dragVocalClip=null; int dragVocalGrabOffset=0;
     // full vocal panel on the grid + drag-and-drop (v2.4.3):
@@ -655,9 +661,9 @@ public class Main {
         root.add(tools);
         // Highlight / copy / paste over one or many rows.
         JPanel selectBar=flow(
-            tog("Select Mode — drag to highlight",selectMode,on->{selectMode=on;
-                status(on?"Select Mode on: drag across music rows, vocal rows, or both to highlight. Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+D duplicate."
-                         :"Select Mode off: click squares to add/remove blocks, click a vocal block to choose it."); refreshAll();}),
+            tog("▦ Select blocks: "+(selectMode?"ON":"OFF"),selectMode,on->{selectMode=on;
+                status(on?"Select blocks ON: drag across music rows, vocal rows, or both to highlight — hold near an edge and the grid scrolls with you, so one drag can capture the whole grid. Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+D duplicate."
+                         :"Select blocks OFF: drag scrolls the grid (middle-button drag pans any time), click squares to add/remove blocks, click a vocal block to choose it. The highlight stays put."); refreshAll();}),
             smallBtn("Copy",e->copySelection()),
             smallBtn("Cut",e->cutSelection()),
             smallBtn("Paste",e->pasteSelectedCell()),
@@ -671,6 +677,29 @@ public class Main {
                          :"Drag MOVE on: dragging a block or highlight moves it. Ctrl+Z undoes.");}),
             lab(selection==null?"No highlight yet.":"Highlighted: "+selection.getRowCount()+" rows × "+selection.getStepCount()+" steps from step "+(selection.getStepStart()+1)+"."));
         root.add(selectBar);
+        // Select by numbers — no dragging needed (v3.21).
+        JTextField firstRowF=new JTextField(4), lastRowF=new JTextField(4);
+        JTextField startSqF=new JTextField(5), endSqF=new JTextField(5);
+        JTextField startBarF=new JTextField(4), endBarF=new JTextField(4);
+        for(JTextField f:new JTextField[]{firstRowF,lastRowF,startSqF,endSqF,startBarF,endBarF}){
+            f.setFont(new Font("SansSerif",Font.BOLD,14)); }
+        JPanel numbersBar=flow(lab("Select by numbers — First row:"),firstRowF,
+            lab("Last row:"),lastRowF,
+            smallBtn("All rows",e->{firstRowF.setText(""); lastRowF.setText("");
+                status("All rows — now type squares or bars and press Select.");}),
+            lab("Start square:"),startSqF,lab("End square:"),endSqF,
+            smallBtn("Select these squares",e->selectByNumbers(
+                TouchSelect.INSTANCE.manualBySquares(startSqF.getText(),endSqF.getText(),
+                    firstRowF.getText(),lastRowF.getText(),
+                    musicRows+vocalRows,GridLength.INSTANCE.columnsShown(pat.getLengthSteps())))),
+            lab("Start bar:"),startBarF,lab("End bar:"),endBarF,
+            smallBtn("Select these bars",e->selectByNumbers(
+                TouchSelect.INSTANCE.manualByBars(startBarF.getText(),endBarF.getText(),
+                    firstRowF.getText(),lastRowF.getText(),
+                    musicRows+vocalRows,GridLength.INSTANCE.columnsShown(pat.getLengthSteps()),
+                    project.getStepsPerBar()))),
+            lab("(blank rows = all rows; bar 1 = squares 1–"+project.getStepsPerBar()+")"));
+        root.add(numbersBar);
         // Vocal rows + chosen vocal block.
         VocalTrack chosen=track();
         JPanel vocalBar=flow(
@@ -784,6 +813,7 @@ public class Main {
             }
         });
         JScrollPane gridScroll=new JScrollPane(grid);
+        patternGridScroll=gridScroll;
         gridScroll.setRowHeaderView(headers);
         gridScroll.getVerticalScrollBar().setUnitIncrement(24);
         gridScroll.getHorizontalScrollBar().setUnitIncrement(GRID_CELL_W);
@@ -821,7 +851,7 @@ public class Main {
         vt.add(btn("● Record Whole Mix (bounce)",e->startWholeMix()));
         if(capturingMix) vt.add(btn("■ Stop — Save Whole Mix",e->stopWholeMix()));
         root.add(vt);
-        root.add(lab("〰 Held on a music row makes one long held tone through many blocks with bending pitch. Click a square to add/remove a music block. Drag any block — music or vocal — to move it (✋ Drag COPY duplicates instead); drag inside a highlight to move the whole highlight. 🎛 Shape on a music row and Adjust on a vocal row open every effect for that row, one click, heard live while it plays. Select Mode + drag highlights one or many rows for Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
+        root.add(lab("〰 Held on a music row makes one long held tone through many blocks with bending pitch. Click a square to add/remove a music block. Drag any block — music or vocal — to move it (✋ Drag COPY duplicates instead); drag inside a highlight to move the whole highlight. 🎛 Shape on a music row and Adjust on a vocal row open every effect for that row, one click, heard live while it plays. ▦ Select blocks ON + drag highlights one or many rows — hold near an edge and the grid scrolls with the highlight; middle-button drag pans any time; or select by typed numbers. Copy/Cut/Paste (Ctrl+C/X/V/D, Ctrl+Z undo). Right-click a music block to adjust just that block. ★ = block has its own tweak."));
         return root;
     }
     double vocalBlockDuration(VocalClip c){
@@ -966,12 +996,97 @@ public class Main {
         if(row>=musicRowCount()){ selTrack=Math.min(row-musicRowCount(),project.getVocalTracks().size()-1); vocalRowSelected=true; }
         else { selRow=row; vocalRowSelected=false; }
     }
+    int[] gridCellClamped(MouseEvent e){
+        Pattern pat=pattern();
+        int steps=GridLength.INSTANCE.columnsShown(pat.getLengthSteps());
+        int totalRows=pat.getChannels().size()+project.getVocalTracks().size();
+        kotlin.Pair<Integer,Integer> c=TouchSelect.INSTANCE.cellClamped(
+            e.getX(),e.getY(),GRID_CELL_W,34,GRID_HEADER_H,steps,totalRows);
+        return c==null?null:new int[]{c.getFirst(),c.getSecond()};
+    }
+    // While highlighting, holding the pointer near any edge of the
+    // visible grid scrolls the grid that way (faster closer to the
+    // edge, diagonal in corners) and the highlight keeps extending
+    // across everything that scrolls past — even held still.
+    void startSelectAutoScroll(){
+        stopSelectAutoScroll();
+        selectAutoScroll=new javax.swing.Timer(30,e->{
+            if(!dragSelecting||patternGridScroll==null||lastSelectPoint==null){
+                stopSelectAutoScroll(); return; }
+            JViewport vp=patternGridScroll.getViewport();
+            Point pos=vp.getViewPosition(); Dimension ext=vp.getExtentSize();
+            TouchSelect.EdgeScroll d=TouchSelect.INSTANCE.edgeScroll(
+                lastSelectPoint.x,lastSelectPoint.y,
+                pos.x,pos.y,pos.x+ext.width,pos.y+ext.height,80f,30f);
+            if(d.isZero()) return;
+            Dimension view=vp.getViewSize();
+            int nx=TouchSelect.INSTANCE.clampScroll(pos.x+d.getDx(),
+                Math.max(0,view.width-ext.width));
+            int ny=TouchSelect.INSTANCE.clampScroll(pos.y+d.getDy(),
+                Math.max(0,view.height-ext.height));
+            if(nx==pos.x&&ny==pos.y) return;
+            vp.setViewPosition(new Point(nx,ny));
+            // Pointer stays put on screen; in grid coordinates it
+            // moved with the scroll, so the highlight grows.
+            lastSelectPoint=new Point(lastSelectPoint.x+(nx-pos.x),
+                lastSelectPoint.y+(ny-pos.y));
+            Pattern pat=pattern();
+            int steps=GridLength.INSTANCE.columnsShown(pat.getLengthSteps());
+            int totalRows=pat.getChannels().size()+project.getVocalTracks().size();
+            kotlin.Pair<Integer,Integer> c=TouchSelect.INSTANCE.cellClamped(
+                lastSelectPoint.x,lastSelectPoint.y,GRID_CELL_W,34,GRID_HEADER_H,
+                steps,totalRows);
+            if(c!=null) selection=new GridSelectionRect(dragRow,c.getFirst(),
+                dragStep,c.getSecond());
+            if(patternGridPanel!=null) patternGridPanel.repaint();
+        });
+        selectAutoScroll.start();
+    }
+    void stopSelectAutoScroll(){
+        if(selectAutoScroll!=null){ selectAutoScroll.stop(); selectAutoScroll=null; }
+    }
+    void selectByNumbers(TouchSelect.ManualResult r){
+        if(r.getProblem()!=null){ status(r.getProblem()); return; }
+        selection=r.getSelection(); selectMode=false;
+        chooseCell(selection.getRowStart(),selection.getStepStart());
+        GridClipboard picked=GridSelection.INSTANCE.capture(project,selPattern,
+            musicRowCount(),selection);
+        status("Highlighted "+selection.getRowCount()+" rows × "
+            +selection.getStepCount()+" steps from square "
+            +(selection.getStepStart()+1)+" — "+picked.describe()
+            +". Copy (Ctrl+C), Cut (Ctrl+X), Duplicate (Ctrl+D) or Delete."
+            +(r.getNote()==null?"":" "+r.getNote()));
+        refreshAll();
+        // Scroll the start of the highlight on screen.
+        SwingUtilities.invokeLater(()->{ if(patternGridScroll!=null&&selection!=null){
+            JViewport vp=patternGridScroll.getViewport();
+            Dimension view=vp.getViewSize(), ext=vp.getExtentSize();
+            int nx=TouchSelect.INSTANCE.clampScroll(
+                selection.getStepStart()*GRID_CELL_W-40,
+                Math.max(0,view.width-ext.width));
+            int ny=TouchSelect.INSTANCE.clampScroll(
+                GRID_HEADER_H+selection.getRowStart()*34-40,
+                Math.max(0,view.height-ext.height));
+            vp.setViewPosition(new Point(nx,ny)); }});
+    }
     void gridPressed(MouseEvent e){
-        int[] cell=gridRowStep(e); if(cell==null) return;
+        // Middle-button drag pans the grid any time, even while
+        // highlighting (two-finger pan on a touchscreen laptop).
+        if(SwingUtilities.isMiddleMouseButton(e) && patternGridScroll!=null){
+            panningGrid=true; panStartPoint=e.getPoint();
+            panStartView=patternGridScroll.getViewport().getViewPosition();
+            if(patternGridPanel!=null) patternGridPanel.setCursor(
+                Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+            return;
+        }
+        int[] cell=gridRowStep(e);
+        if(cell==null && (selectMode||e.isShiftDown())) cell=gridCellClamped(e);
+        if(cell==null) return;
         justDraggedVocal=false; justDraggedBlock=false;
         dragGhostRow=-1; dragGhostStep=-1;
         if(selectMode||e.isShiftDown()){
             dragSelecting=true; dragRow=cell[0]; dragStep=cell[1];
+            lastSelectPoint=e.getPoint(); startSelectAutoScroll();
             selection=new GridSelectionRect(cell[0],cell[0],cell[1],cell[1]);
             chooseCell(cell[0],cell[1]);
             if(patternGridPanel!=null) patternGridPanel.repaint();
@@ -1003,12 +1118,24 @@ public class Main {
         }
     }
     void gridDragged(MouseEvent e){
-        int[] cell=gridRowStep(e); if(cell==null) return;
+        if(panningGrid && patternGridScroll!=null){
+            JViewport vp=patternGridScroll.getViewport();
+            Dimension view=vp.getViewSize(), ext=vp.getExtentSize();
+            kotlin.Pair<Integer,Integer> t=TouchSelect.INSTANCE.panTarget(
+                panStartView.x,panStartView.y,panStartPoint.x,panStartPoint.y,
+                e.getX(),e.getY(),
+                Math.max(0,view.width-ext.width),Math.max(0,view.height-ext.height));
+            vp.setViewPosition(new Point(t.getFirst(),t.getSecond()));
+            return;
+        }
         if(dragSelecting){
+            lastSelectPoint=e.getPoint();
+            int[] cell=gridCellClamped(e); if(cell==null) return;
             selection=new GridSelectionRect(dragRow,cell[0],dragStep,cell[1]);
             if(patternGridPanel!=null) patternGridPanel.repaint();
             return;
         }
+        int[] cell=gridRowStep(e); if(cell==null) return;
         if(dragHighlight && selection!=null){
             dragGhostRow=Math.max(0,selection.getRowStart()+(cell[0]-dragGrabRow));
             dragGhostStep=Math.max(0,selection.getStepStart()+(cell[1]-dragGrabStep));
@@ -1028,8 +1155,12 @@ public class Main {
     }
     void gridReleased(MouseEvent e){
         int[] cell=gridRowStep(e);
+        if(panningGrid){ panningGrid=false;
+            if(patternGridPanel!=null) patternGridPanel.setCursor(
+                Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+            return; }
         if(dragSelecting){
-            dragSelecting=false;
+            dragSelecting=false; stopSelectAutoScroll();
             if(selection!=null){
                 GridClipboard picked=GridSelection.INSTANCE.capture(project,selPattern,musicRowCount(),selection);
                 status("Highlighted "+selection.getRowCount()+" rows × "+selection.getStepCount()+" steps — "+picked.describe()
