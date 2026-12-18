@@ -50,8 +50,14 @@ object VocalGridRows {
                     preset = last.preset,
                     params = last.params.copy(),
                     offsetMs = 0.0,
-                    speed = 1.0
-                )
+                    speed = 1.0,
+                    effectLayers = last.effectLayers.map { it.copy() }.toMutableList()
+                ).also { track ->
+                    if (track.effectLayers.isNotEmpty()) {
+                        track.preset = track.effectLayers[0].preset
+                        track.params = track.effectLayers[0].params
+                    }
+                }
             )
         }
         return project.vocalTracks
@@ -274,6 +280,12 @@ object VocalGridRows {
         val track = project.vocalTracks[row]
         clip.preset = track.preset
         clip.params = track.params.copy()
+        clip.effectLayers.clear()
+        clip.effectLayers.addAll(track.effectLayers.map { it.copy(keepId = true) })
+        if (clip.effectLayers.isNotEmpty()) {
+            clip.preset = clip.effectLayers[0].preset
+            clip.params = clip.effectLayers[0].params
+        }
         ensureDuration(clip, audioSamples, project.bpm, track.speed)
         if (clip !in project.vocalClips) project.vocalClips.add(clip)
         return row
