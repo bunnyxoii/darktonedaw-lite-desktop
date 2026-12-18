@@ -69,10 +69,31 @@ object StudioTools {
 
     fun hzToMidi(hz: Double): Double = 69.0 + 12.0 * (ln(hz / 440.0) / ln(2.0))
 
-    /** Nearest scale note (midi float) for a pitch, key root + major/minor. */
-    fun nearestScaleMidi(midi: Double, rootPc: Int, minor: Boolean): Double {
-        val scale = if (minor) intArrayOf(0, 2, 3, 5, 7, 8, 10)
-        else intArrayOf(0, 2, 4, 5, 7, 9, 11)
+    /** Scales pitch correction can snap to (generic names). */
+    val CORRECTION_SCALES: List<String> = listOf(
+        "Major", "Minor", "Harmonic Minor", "Dorian", "Phrygian",
+        "Major Pentatonic", "Minor Pentatonic", "Chromatic"
+    )
+
+    fun scaleIntervals(scaleName: String, minor: Boolean): IntArray =
+        when (scaleName) {
+            "Major" -> intArrayOf(0, 2, 4, 5, 7, 9, 11)
+            "Minor" -> intArrayOf(0, 2, 3, 5, 7, 8, 10)
+            "Harmonic Minor" -> intArrayOf(0, 2, 3, 5, 7, 8, 11)
+            "Dorian" -> intArrayOf(0, 2, 3, 5, 7, 9, 10)
+            "Phrygian" -> intArrayOf(0, 1, 3, 5, 7, 8, 10)
+            "Major Pentatonic" -> intArrayOf(0, 2, 4, 7, 9)
+            "Minor Pentatonic" -> intArrayOf(0, 3, 5, 7, 10)
+            "Chromatic" -> intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+            else -> if (minor) intArrayOf(0, 2, 3, 5, 7, 8, 10)
+                else intArrayOf(0, 2, 4, 5, 7, 9, 11)
+        }
+
+    /** Nearest scale note (midi float) for a pitch, key root + scale. */
+    fun nearestScaleMidi(
+        midi: Double, rootPc: Int, minor: Boolean, scaleName: String = ""
+    ): Double {
+        val scale = scaleIntervals(scaleName, minor)
         var best = midi.roundToInt().toDouble()
         var bestDist = Double.MAX_VALUE
         for (candidate in (midi.roundToInt() - 6)..(midi.roundToInt() + 6)) {
@@ -92,9 +113,10 @@ object StudioTools {
      * approximated by granular shifting (formants move less than resample).
      * Returns corrected mono audio, same length.
      */
+    @JvmOverloads
     fun pitchCorrect(
         input: FloatArray, sampleRate: Int, rootPc: Int, minor: Boolean,
-        strength: Float, speed: Float
+        strength: Float, speed: Float, scaleName: String = ""
     ): FloatArray {
         if (strength <= 0.001f || input.isEmpty()) return input.copyOf()
         val frameSize = 2048
@@ -112,7 +134,7 @@ object StudioTools {
             var shiftSemis = 0.0
             if (hz > 0) {
                 val midi = hzToMidi(hz)
-                val target = nearestScaleMidi(midi, rootPc, minor)
+                val target = nearestScaleMidi(midi, rootPc, minor, scaleName)
                 shiftSemis = (target - midi) * strength
             }
             smoothedShift += (shiftSemis - smoothedShift) * smoothCoeff
