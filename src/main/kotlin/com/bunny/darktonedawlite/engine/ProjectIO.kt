@@ -159,7 +159,11 @@ object ProjectIO {
                 .append(", \"preset\": ").append(jsonString(t.preset.name))
                 .append(", \"offsetMs\": ").append(t.offsetMs)
                 .append(", \"speed\": ").append(t.speed)
-                .append(", \"params\": ").append(paramsJson(t.params)).append("}")
+                .append(", \"params\": ").append(paramsJson(t.params))
+            if (t.effectLayers.isNotEmpty()) {
+                sb.append(", \"effectLayers\": ").append(layersJson(t.effectLayers))
+            }
+            sb.append("}")
         }
         sb.append("],\n  \"vocalClips\": [")
         for ((vi, v) in project.vocalClips.withIndex()) {
@@ -177,14 +181,22 @@ object ProjectIO {
                 .append(", \"durationSteps\": ").append(v.durationSteps)
                 .append(", \"trimStart\": ").append(v.trimStartSec)
                 .append(", \"trimEnd\": ").append(v.trimEndSec)
-                .append(", \"params\": ").append(paramsJson(v.params)).append("}")
+                .append(", \"params\": ").append(paramsJson(v.params))
+            if (v.effectLayers.isNotEmpty()) {
+                sb.append(", \"effectLayers\": ").append(layersJson(v.effectLayers))
+            }
+            sb.append("}")
         }
         sb.append("],\n  \"userVocalPresets\": [")
         for ((ui, u) in project.userVocalPresets.withIndex()) {
             if (ui > 0) sb.append(", ")
             sb.append("{\"name\": ").append(jsonString(u.name))
                 .append(", \"basePreset\": ").append(jsonString(u.basePreset.name))
-                .append(", \"params\": ").append(paramsJson(u.params)).append("}")
+                .append(", \"params\": ").append(paramsJson(u.params))
+            if (u.effectLayers.isNotEmpty()) {
+                sb.append(", \"effectLayers\": ").append(layersJson(u.effectLayers))
+            }
+            sb.append("}")
         }
         sb.append("],\n  \"audioClips\": [")
         for ((ai, a) in project.audioClips.withIndex()) {
@@ -210,7 +222,11 @@ object ProjectIO {
                 .append(", \"fadeIn\": ").append(a.fadeInSec)
                 .append(", \"fadeOut\": ").append(a.fadeOutSec)
                 .append(", \"reversed\": ").append(a.reversed)
-                .append(", \"stretch\": ").append(a.stretch).append("}")
+                .append(", \"stretch\": ").append(a.stretch)
+            if (a.effectLayers.isNotEmpty()) {
+                sb.append(", \"effectLayers\": ").append(layersJson(a.effectLayers))
+            }
+            sb.append("}")
         }
         sb.append("],\n  \"beatboxLayers\": [")
         for ((li, layer) in project.beatboxLayers.withIndex()) {
@@ -256,7 +272,27 @@ object ProjectIO {
             "\"whisperEnhance\": ${p.whisperEnhance}, " +
             "\"growlEnhance\": ${p.growlEnhance}, \"reverse\": ${p.reverse}, " +
             "\"stutter\": ${p.stutter}, \"vocoderAmount\": ${p.vocoderAmount}, " +
-            "\"normalize\": ${p.normalize}}"
+            "\"normalize\": ${p.normalize}, \"chorusAmount\": ${p.chorusAmount}, " +
+            "\"delayAmount\": ${p.delayAmount}, \"reverbAmount\": ${p.reverbAmount}, " +
+            "\"ringModAmount\": ${p.ringModAmount}, " +
+            "\"bitcrushAmount\": ${p.bitcrushAmount}, " +
+            "\"correctionScale\": " + jsonString(p.correctionScale) + ", " +
+            "\"formantKeep\": ${p.formantKeep}}"
+
+    /** Voice-effect stack (v3.22), in order, top first. Only
+     *  written when a stack exists, so old songs save unchanged
+     *  and older versions ignore the extra field. */
+    private fun layersJson(layers: List<VocalEffectLayer>): String {
+        val sb = StringBuilder("[")
+        for ((i, l) in layers.withIndex()) {
+            if (i > 0) sb.append(", ")
+            sb.append("{\"name\": ").append(jsonString(l.name))
+                .append(", \"preset\": ").append(jsonString(l.preset.name))
+                .append(", \"bypass\": ").append(l.bypass)
+                .append(", \"params\": ").append(paramsJson(l.params)).append("}")
+        }
+        return sb.append("]").toString()
+    }
 
     private fun shapeJson(sh: SoundShape): String =
         "{\"distortion\": ${sh.distortion}, \"distortionType\": " +
@@ -344,7 +380,45 @@ object ProjectIO {
         p.stutter = map.dbl("stutter", p.stutter.toDouble()).toFloat()
         p.vocoderAmount = map.dbl("vocoderAmount", p.vocoderAmount.toDouble()).toFloat()
         p.normalize = map.bool("normalize", p.normalize)
+        p.chorusAmount = map.dbl("chorusAmount", p.chorusAmount.toDouble())
+            .toFloat().coerceIn(0f, 2f)
+        p.delayAmount = map.dbl("delayAmount", p.delayAmount.toDouble())
+            .toFloat().coerceIn(0f, 2f)
+        p.reverbAmount = map.dbl("reverbAmount", p.reverbAmount.toDouble())
+            .toFloat().coerceIn(0f, 2f)
+        p.ringModAmount = map.dbl("ringModAmount", p.ringModAmount.toDouble())
+            .toFloat().coerceIn(0f, 2f)
+        p.bitcrushAmount = map.dbl("bitcrushAmount", p.bitcrushAmount.toDouble())
+            .toFloat().coerceIn(0f, 2f)
+        p.correctionScale = map.str("correctionScale", p.correctionScale)
+            .takeIf { it in StudioTools.CORRECTION_SCALES } ?: ""
+        p.formantKeep = map.bool("formantKeep", p.formantKeep)
         return p
+    }
+
+    /** Read a saved stack. Absent in old songs: empty list, and
+     *  the single preset/params sound exactly as they always did.
+     *  A damaged layer is skipped, never fatal. */
+    private fun layersFrom(owner: Map<*, *>): MutableList<VocalEffectLayer> {
+        val out = mutableListOf<VocalEffectLayer>()
+        for (lAny in owner.list("effectLayers")) {
+            val l = lAny as? Map<*, *> ?: continue
+            if (out.size >= VocalStack.MAX_LAYERS) break
+            val preset = try {
+                VocalPreset.valueOf(l.str("preset", "CLEAN"))
+            } catch (e: IllegalArgumentException) {
+                VocalPreset.CLEAN
+            }
+            out.add(
+                VocalEffectLayer(
+                    name = l.str("name", preset.displayName),
+                    preset = preset,
+                    params = paramsFrom(l["params"] as? Map<*, *>, VocalChain.paramsFor(preset)),
+                    bypass = l.bool("bypass", false)
+                )
+            )
+        }
+        return out
     }
 
     fun toJson(project: Project): String = save(project)
@@ -546,8 +620,14 @@ object ProjectIO {
                         t["params"] as? Map<*, *>, VocalChain.paramsFor(preset)
                     ),
                     offsetMs = t.dbl("offsetMs", 0.0).coerceIn(-4000.0, 4000.0),
-                    speed = t.dbl("speed", 1.0).coerceIn(0.5, 1.5)
-                )
+                    speed = t.dbl("speed", 1.0).coerceIn(0.5, 1.5),
+                    effectLayers = layersFrom(t)
+                ).also { track ->
+                    if (track.effectLayers.isNotEmpty()) {
+                        track.preset = track.effectLayers[0].preset
+                        track.params = track.effectLayers[0].params
+                    }
+                }
             )
         }
         for (vAny in root.list("vocalClips")) {
@@ -583,8 +663,14 @@ object ProjectIO {
                     startStepOffset = stepOffset,
                     durationSteps = v.dbl("durationSteps", 0.0).coerceAtLeast(0.0),
                     trimStartSec = trimStart,
-                    trimEndSec = trimEnd
-                )
+                    trimEndSec = trimEnd,
+                    effectLayers = layersFrom(v)
+                ).also { clip ->
+                    if (clip.effectLayers.isNotEmpty()) {
+                        clip.preset = clip.effectLayers[0].preset
+                        clip.params = clip.effectLayers[0].params
+                    }
+                }
             )
         }
         for (uAny in root.list("userVocalPresets")) {
@@ -598,8 +684,14 @@ object ProjectIO {
                 UserVocalPreset(
                     name = u.str("name", "My Preset"),
                     basePreset = base,
-                    params = paramsFrom(u["params"] as? Map<*, *>, VocalChain.paramsFor(base))
-                )
+                    params = paramsFrom(u["params"] as? Map<*, *>, VocalChain.paramsFor(base)),
+                    effectLayers = layersFrom(u)
+                ).also { user ->
+                    if (user.effectLayers.isNotEmpty()) {
+                        user.basePreset = user.effectLayers[0].preset
+                        user.params = user.effectLayers[0].params
+                    }
+                }
             )
         }
         for (aAny in root.list("audioClips")) {
@@ -634,8 +726,14 @@ object ProjectIO {
                     fadeInSec = a.dbl("fadeIn", 0.0).coerceAtLeast(0.0),
                     fadeOutSec = a.dbl("fadeOut", 0.0).coerceAtLeast(0.0),
                     reversed = a.bool("reversed", false),
-                    stretch = a.dbl("stretch", 1.0).coerceIn(0.25, 4.0)
-                )
+                    stretch = a.dbl("stretch", 1.0).coerceIn(0.25, 4.0),
+                    effectLayers = layersFrom(a)
+                ).also { clip ->
+                    if (clip.effectLayers.isNotEmpty()) {
+                        clip.preset = clip.effectLayers[0].preset
+                        clip.params = clip.effectLayers[0].params
+                    }
+                }
             )
         }
         for (lAny in root.list("beatboxLayers")) {
