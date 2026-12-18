@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.21 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.22 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.21";
+    static final String VERSION = "3.22";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -110,6 +110,8 @@ public class Main {
     // everything DarkFamiliar has except the AI assistant, which
     // stays in DarkFamiliar only.
     boolean vocalPanelOpen=false; int vocalPanelRow=0;
+    // Voice-effect stack (v3.22): which layer the knobs edit.
+    int selVocalLayer=0, addLayerPresetIdx=0, addLayerSavedIdx=0, selAudioLayer=0;
     // Held Tone / Long Tone panel on the grid (v2.4.4)
     boolean heldPanelOpen=false; int heldRow=0; NoteEvent heldNote=null;
     String heldSoundSearch="";
@@ -252,6 +254,44 @@ public class Main {
         boolean guardOk = UndoGuard.totalChars(undoProbe)<=UndoGuard.MAX_CHARS
             && undoProbe.size()>=UndoGuard.KEEP_AT_LEAST
             && RenderSession.MAX_VOICES==40;
+        // v3.22 voice stack probe: add/reorder/bypass/remove,
+        // presets as layers, bake keeps original, bake again,
+        // own chorus/delay/reverb/ring/crush controls, pitch
+        // correction scale + formant keep, save/load stack.
+        Project sp=new Project(); sp.setBpm(120.0); VocalGridRows.INSTANCE.ensure(sp);
+        VocalTrack st=sp.getVocalTracks().get(0);
+        VocalStack.INSTANCE.ensure(st);
+        int stackAdded=VocalStack.INSTANCE.addPreset(st,VocalPreset.HARPY_SHRIEK);
+        VocalStack.INSTANCE.addPreset(st,VocalPreset.DEMON_GROWL);
+        VocalStack.INSTANCE.move(st,2,-1);
+        VocalStack.INSTANCE.setBypass(st,1,true);
+        String stackOrder=VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(st));
+        float[] stackIn=tone.clone();
+        float[] stackBaked=LiveVocalKt.bakeVocalStack(stackIn,
+            VocalStack.INSTANCE.effective(st),120.0,48000);
+        double stackPeak=0; for(float f:stackBaked) stackPeak=Math.max(stackPeak,Math.abs(f));
+        boolean stackOriginalKept=true;
+        for(int i=0;i<tone.length;i++) if(stackIn[i]!=tone[i]) stackOriginalKept=false;
+        float[] monoBaked=new float[stackBaked.length/2];
+        for(int i=0;i<monoBaked.length;i++) monoBaked[i]=(stackBaked[i*2]+stackBaked[i*2+1])/2f;
+        java.util.List<VocalEffectLayer> again=new ArrayList<>();
+        again.add(VocalEffectLayer.fromPreset(VocalPreset.WITCH_SHRIEK));
+        float[] bakedTwice=LiveVocalKt.bakeVocalStack(monoBaked,again,120.0,48000);
+        double twicePeak=0; for(float f:bakedTwice) twicePeak=Math.max(twicePeak,Math.abs(f));
+        VocalParams own=VocalChain.INSTANCE.paramsFor(VocalPreset.CLASSIC_HELLEKTRO);
+        own.setChorusAmount(0f); own.setDelayAmount(0f); own.setReverbAmount(2f);
+        own.setRingModAmount(0f); own.setBitcrushAmount(2f);
+        own.setCorrectionStrength(0.9f); own.setCorrectionSpeed(0.95f);
+        own.setCorrectionKey(2); own.setCorrectionScale("Harmonic Minor");
+        own.setFormantKeep(true); own.setPitchShift(7.0);
+        Project sp2=ProjectIO.INSTANCE.load(ProjectIO.INSTANCE.save(sp));
+        int stackRoundtrip=sp2.getVocalTracks().get(0).getEffectLayers().size();
+        boolean stackOk=stackAdded==1 && st.getEffectLayers().size()==3
+            && stackOrder.contains("Demon Growl (bypassed)")
+            && stackPeak>0.01 && twicePeak>0.01 && stackOriginalKept
+            && stackRoundtrip==3
+            && StudioTools.INSTANCE.getCORRECTION_SCALES().size()==8
+            && VocalPreset.values().length==48;
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -270,8 +310,10 @@ public class Main {
           +" morph="+morphProbe.getName()+" mutate="+mutateProbe.getName()
           +" loopOk="+loopOk+" loopPlayhead="+loopPlayhead
           +" heldOk="+heldOk+" heldLateRms="+heldLate+" heldBendEvents="+bendEvents
-          +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size());
-        if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36
+          +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size()
+          +" stackOk="+stackOk+" stackOrder="+stackOrder
+          +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak);
+        if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=48
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
           || GridLength.INSTANCE.fiveMinuteSteps(140)!=2800
@@ -280,7 +322,8 @@ public class Main {
           || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
-          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk) System.exit(1);
+          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
+          || !stackOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -1842,9 +1885,65 @@ public class Main {
         p.add(sliderRow("Reverb send",0,1,c.getReverbSend(),v->c.setReverbSend((float)v)));
         p.add(sliderRow("Chorus send",0,1,c.getChorusSend(),v->c.setChorusSend((float)v)));
         p.add(flow(tog("Reverse clip",c.getReversed(),on->c.setReversed(on)),
-            tog("Use vocal preset on clip",c.getUseVocalPreset(),on->c.setUseVocalPreset(on)),
-            combo(Arrays.stream(VocalPreset.values()).map(VocalPreset::getDisplayName).toArray(String[]::new),c.getPreset().ordinal(),
-                i->{c.setPreset(VocalPreset.values()[i]); c.setParams(VocalChain.INSTANCE.paramsFor(c.getPreset()));})));
+            tog("Use voice layers on clip",c.getUseVocalPreset(),on->c.setUseVocalPreset(on))));
+        // Voice-effect layers on this clip, in order (v3.22).
+        java.util.List<VocalEffectLayer> clipLayers=VocalStack.INSTANCE.ensure(c);
+        selAudioLayer=Math.max(0,Math.min(selAudioLayer,clipLayers.size()-1));
+        p.add(head("Voice effect layers — in order, top first"));
+        for(int i=0;i<clipLayers.size();i++){
+            VocalEffectLayer layer=clipLayers.get(i); final int idx=i;
+            p.add(flow(lab((idx==selAudioLayer?"▶ ":"")+(idx+1)+". "+layer.getName()
+                    +(layer.getBypass()?" (bypassed)":"")),
+                btn("✏ Edit",e->{selAudioLayer=idx; session.invalidateProcessed(); changed();}),
+                tog("Bypass",layer.getBypass(),on->{VocalStack.INSTANCE.setBypass(c,idx,on);
+                    session.invalidateProcessed(); autosave();}),
+                btn("⬆ Up",e->{selAudioLayer=VocalStack.INSTANCE.move(c,idx,-1);
+                    session.invalidateProcessed(); autosave();}),
+                btn("⬇ Down",e->{selAudioLayer=VocalStack.INSTANCE.move(c,idx,1);
+                    session.invalidateProcessed(); autosave();}),
+                btn("✕ Remove",e->{VocalStack.INSTANCE.remove(c,idx);
+                    selAudioLayer=Math.max(0,Math.min(selAudioLayer,c.getEffectLayers().size()-1));
+                    session.invalidateProcessed(); autosave();})));
+        }
+        VocalEffectLayer editLayer=clipLayers.get(selAudioLayer);
+        VocalParams cp=editLayer.getParams();
+        p.add(flow(lab("Preset for layer "+(selAudioLayer+1)+":"),
+            combo(presetNames(),editLayer.getPreset().ordinal(),i->{
+                VocalPreset vp=VocalPreset.values()[i];
+                editLayer.setName(vp.getDisplayName()); editLayer.setPreset(vp);
+                editLayer.setParams(VocalChain.INSTANCE.paramsFor(vp));
+                if(selAudioLayer==0){c.setPreset(vp); c.setParams(editLayer.getParams());}
+                session.invalidateProcessed(); autosave();})));
+        p.add(flow(lab("Add preset as layer:"),
+            combo(presetNames(),addLayerPresetIdx,i->addLayerPresetIdx=i),
+            btn("＋ Add Preset As Layer",e->{
+                int at=VocalStack.INSTANCE.addPreset(c,VocalPreset.values()[addLayerPresetIdx]);
+                if(at<0){status("Most layers is "+VocalStack.MAX_LAYERS+".");return;}
+                selAudioLayer=at; session.invalidateProcessed(); autosave();
+                status("Layer added on clip. Close and reopen Edit Clip to see the list.");})));
+        p.add(sliderRow("Layer pitch (semitones)",-12,12,cp.getPitchShift(),v->{cp.setPitchShift(v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer formant shift",-12,12,cp.getFormantShift(),v->{cp.setFormantShift(v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer distortion amount",0,1,cp.getDistortionAmount(),v->{cp.setDistortionAmount((float)v); session.invalidateProcessed();}));
+        p.add(flow(lab("Layer distortion kind:"),combo(
+            Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            cp.getDistortionType().ordinal(),i->{cp.setDistortionType(DistortionType.values()[i]);
+                session.invalidateProcessed();})));
+        p.add(sliderRow("Layer chorus amount",0,2,cp.getChorusAmount(),v->{cp.setChorusAmount((float)v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer delay / echo amount",0,2,cp.getDelayAmount(),v->{cp.setDelayAmount((float)v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer reverb amount",0,2,cp.getReverbAmount(),v->{cp.setReverbAmount((float)v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer ring mod amount",0,2,cp.getRingModAmount(),v->{cp.setRingModAmount((float)v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer bitcrush amount",0,2,cp.getBitcrushAmount(),v->{cp.setBitcrushAmount((float)v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer correction strength",0,1,cp.getCorrectionStrength(),v->{cp.setCorrectionStrength((float)v); session.invalidateProcessed();}));
+        p.add(sliderRow("Layer correction speed",0,1,cp.getCorrectionSpeed(),v->{cp.setCorrectionSpeed((float)v); session.invalidateProcessed();}));
+        String[] clipScales=StudioTools.INSTANCE.getCORRECTION_SCALES().toArray(new String[0]);
+        int clipScaleIdx=java.util.Arrays.asList(clipScales).indexOf(
+            cp.getCorrectionScale().isEmpty()?(cp.getCorrectionMinor()?"Minor":"Major"):cp.getCorrectionScale());
+        p.add(flow(lab("Correction key:"),combo(new String[]{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},
+                cp.getCorrectionKey(),i->{cp.setCorrectionKey(i); session.invalidateProcessed();}),
+            lab("Scale:"),combo(clipScales,Math.max(0,clipScaleIdx),i->{
+                cp.setCorrectionScale(clipScales[i]); session.invalidateProcessed();}),
+            tog("Formant keep",cp.getFormantKeep(),on->{cp.setFormantKeep(on);
+                session.invalidateProcessed();})));
         JOptionPane.showMessageDialog(frame,scroll(p),"Edit Clip",JOptionPane.PLAIN_MESSAGE); session.invalidateProcessed(); changed();
     }
     // ---------- Instruments / Effects ----------
@@ -1978,18 +2077,112 @@ public class Main {
     int masterIndex(){ String[] all={"Club Loud","Streaming","Raw"}; for(int i=0;i<all.length;i++) if(all[i].equals(project.getMasterPreset())) return i; return 1; }
     // ---------- Vocals ----------
     /** Per-row vocal adjustment boxes: this row's own volume, pan,
-     *  preset (all 36), pitch, tone, macros, distortion, space/reverb.
+     *  preset (all 48), pitch, tone, macros, distortion, space/reverb.
      *  Non-modal and live: adjust while listening, like the Vocals tab. */
 
+
+    /** The layer the preset/rack knobs are editing right now. */
+    VocalEffectLayer selLayer(VocalTrack t){
+        java.util.List<VocalEffectLayer> layers=VocalStack.INSTANCE.ensure(t);
+        selVocalLayer=Math.max(0,Math.min(selVocalLayer,layers.size()-1));
+        return layers.get(selVocalLayer);
+    }
+    VocalParams selParams(VocalTrack t){ return selLayer(t).getParams(); }
+    String[] presetNames(){
+        String[] names=new String[VocalPreset.values().length];
+        for(int i=0;i<names.length;i++) names[i]=VocalPreset.values()[i].getDisplayName();
+        return names;
+    }
+    /**
+     * Voice-effect stack (v3.22), plain list in order, top first:
+     * Layer 1 hears the recording, Layer 2 hears Layer 1, and so
+     * on. Add any preset (or saved version) as a new layer, move
+     * layers up/down, bypass one to hear without it, remove one,
+     * Edit chooses which layer every knob below shapes. All of it
+     * is heard live while the vocal plays. Apply / Bake makes a
+     * new copy with the whole stack baked in; the original row
+     * and recording stay exactly as they were, so she can layer
+     * and bake again on the copy.
+     */
+    JPanel vocalStackPanel(VocalTrack t,Runnable after){
+        java.util.List<VocalEffectLayer> layers=VocalStack.INSTANCE.ensure(t);
+        selVocalLayer=Math.max(0,Math.min(selVocalLayer,layers.size()-1));
+        JPanel box=section("🧱 Voice effect layers — "+t.getName()
+            +" (in order, top first — heard live)");
+        box.add(lab("Layer 1 hears your recording. Layer 2 hears Layer 1, and so on. "
+            +"Order matters: distortion before reverb sounds different from reverb before distortion."));
+        for(int i=0;i<layers.size();i++){
+            VocalEffectLayer layer=layers.get(i); final int idx=i;
+            box.add(flow(
+                lab((idx==selVocalLayer?"▶ ":"")+(idx+1)+". "+layer.getName()
+                    +(layer.getBypass()?" (bypassed — not heard)":"")),
+                btn(idx==selVocalLayer?"✏ Editing this layer":"✏ Edit",e->{
+                    selVocalLayer=idx; after.run();
+                    status("Editing layer "+(idx+1)+" ("+layer.getName()+") — every knob below shapes this layer, live.");}),
+                tog("Bypass",layer.getBypass(),on->{pushUndo();
+                    VocalStack.INSTANCE.setBypass(t,idx,on);
+                    VocalStack.INSTANCE.syncToClips(project,t); after.run();
+                    status("Layer "+(idx+1)+" "+(on?"bypassed — hear the stack without it.":"back on."));}),
+                btn("⬆ Up",e->{pushUndo(); selVocalLayer=VocalStack.INSTANCE.move(t,idx,-1);
+                    VocalStack.INSTANCE.syncToClips(project,t); after.run();
+                    status("Layers now: "+VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(t)));}),
+                btn("⬇ Down",e->{pushUndo(); selVocalLayer=VocalStack.INSTANCE.move(t,idx,1);
+                    VocalStack.INSTANCE.syncToClips(project,t); after.run();
+                    status("Layers now: "+VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(t)));}),
+                btn("✕ Remove",e->{pushUndo(); VocalStack.INSTANCE.remove(t,idx);
+                    selVocalLayer=Math.max(0,Math.min(selVocalLayer,t.getEffectLayers().size()-1));
+                    VocalStack.INSTANCE.syncToClips(project,t); after.run();
+                    status("Layer removed. Layers now: "
+                        +VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(t)));})));
+        }
+        box.add(flow(lab("Add a preset as a new layer:"),
+            combo(presetNames(),addLayerPresetIdx,i->addLayerPresetIdx=i),
+            btn("＋ Add Preset As Layer",e->{pushUndo();
+                VocalPreset vp=VocalPreset.values()[addLayerPresetIdx];
+                int at=VocalStack.INSTANCE.addPreset(t,vp);
+                if(at<0){ status("That is "+VocalStack.MAX_LAYERS+" layers — the most this computer should run at once. Remove or bypass one first."); return; }
+                selVocalLayer=at; VocalStack.INSTANCE.syncToClips(project,t); after.run(); previewVocal();
+                status(vp.getDisplayName()+" added as layer "+(at+1)+". Layers now: "
+                    +VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(t)));})));
+        if(!project.getUserVocalPresets().isEmpty()){
+            String[] saved=project.getUserVocalPresets().stream()
+                .map(UserVocalPreset::getName).toArray(String[]::new);
+            addLayerSavedIdx=Math.max(0,Math.min(addLayerSavedIdx,saved.length-1));
+            box.add(flow(lab("Add a saved version as a layer:"),
+                combo(saved,addLayerSavedIdx,i->addLayerSavedIdx=i),
+                btn("＋ Add Saved As Layer",e->{pushUndo();
+                    UserVocalPreset uv=project.getUserVocalPresets().get(
+                        Math.min(addLayerSavedIdx,project.getUserVocalPresets().size()-1));
+                    int at=VocalStack.INSTANCE.addUserPreset(t,uv);
+                    if(at<0){ status("Not enough layer room for that saved version (most is "
+                        +VocalStack.MAX_LAYERS+" layers). Remove one first."); return; }
+                    selVocalLayer=at; VocalStack.INSTANCE.syncToClips(project,t); after.run(); previewVocal();
+                    status(uv.getName()+" added as layer(s) from "+(at+1)+".");})));
+        }
+        box.add(flow(
+            btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay(t)),
+            lab("Bakes every layer into a new vocal on its own new row. "
+                +"Add more layers on that copy and bake again, as many times as you want.")));
+        return box;
+    }
     /** Save My Version: name this row's preset+rack as her own
      *  preset, saved inside the song (DarkFamiliar parity). */
     void saveMyVersion(VocalTrack t){
-        String n=ask("Name your voice preset:",t.getPreset().getDisplayName()+" (mine)");
+        VocalStack.INSTANCE.ensure(t);
+        String fallback=t.getEffectLayers().size()>1
+            ? t.getName()+" stack ("+t.getEffectLayers().size()+" layers)"
+            : t.getPreset().getDisplayName()+" (mine)";
+        String n=ask("Name your voice preset / stack:",fallback);
         if(n==null) return;
         pushUndo();
         project.getUserVocalPresets().removeIf(u->u.getName().equals(n));
-        project.getUserVocalPresets().add(new UserVocalPreset(n,t.getPreset(),t.getParams().copy()));
-        changed(); status("Saved your voice preset \""+n+"\" — it is in the panel and Vocals page, saved inside this song.");
+        java.util.List<VocalEffectLayer> savedLayers=new ArrayList<>();
+        for(VocalEffectLayer l:t.getEffectLayers()) savedLayers.add(l.copy());
+        project.getUserVocalPresets().add(new UserVocalPreset(
+            n,t.getPreset(),t.getParams().copy(),savedLayers));
+        changed(); status("Saved \""+n+"\" — all "+savedLayers.size()
+            +" layer(s), in the panel and Vocals page, saved inside this song. "
+            +"Add it as a layer anywhere.");
     }
     /** Hear All Takes on a row, one after another with its effect. */
     void hearAllTakes(VocalTrack t){
@@ -2000,7 +2193,7 @@ public class Main {
             float[] a=vocalAudio.get(c.getFileName()); if(a==null) continue;
             float[] rendered=hearOriginal
                 ? stereoOf(a)
-                : VocalChain.INSTANCE.process(a,48000,t.getPreset(),t.getParams(),project.getBpm());
+                : LiveVocalKt.bakeVocalStack(a,VocalStack.INSTANCE.effective(t),project.getBpm(),48000);
             parts.add(rendered); total+=rendered.length+4800;
         }
         if(parts.isEmpty()){ status("Those recordings could not be found on this computer."); return; }
@@ -2024,7 +2217,10 @@ public class Main {
         pushUndo();
         int step=vocalStartsAtBar*project.getStepsPerBar();
         VocalGridRows.INSTANCE.moveBlock(project,c,project.getVocalTracks().indexOf(t),step);
-        c.setPreset(t.getPreset()); c.setParams(t.getParams().copy());
+        VocalStack.INSTANCE.ensure(t);
+        c.getEffectLayers().clear();
+        for(VocalEffectLayer l:t.getEffectLayers()) c.getEffectLayers().add(l.copy(true));
+        c.setPreset(t.getPreset()); c.setParams(c.getEffectLayers().get(0).getParams());
         selVocalClip=c; changed();
         status(c.getFileName().replace(".wav","")+" is in the song on "+t.getName()
             +" at bar "+(vocalStartsAtBar+1)+" with "+t.getPreset().getDisplayName()+".");
@@ -2049,10 +2245,10 @@ public class Main {
         rowIdx=Math.max(0,Math.min(rowIdx,project.getVocalTracks().size()-1));
         final int idx=rowIdx;
         VocalTrack t=project.getVocalTracks().get(idx);
-        VocalParams pp=t.getParams();
+        VocalParams pp=selParams(t);
         JPanel root=section("🎛 Full vocal panel — "+t.getName()
-            +" (every adjustment, live while it plays — no Apply, no restart)");
-        root.add(lab(GridVocalPanel.INSTANCE.presetDescription(t.getPreset())));
+            +" (every adjustment, live while it plays — no restart)");
+        root.add(lab(GridVocalPanel.INSTANCE.presetDescription(selLayer(t).getPreset())));
         // Record / play deck, grouped like the Vocals page.
         JPanel deck=section("Record & Play — "+t.getName());
         deck.add(flow(
@@ -2107,21 +2303,33 @@ public class Main {
                 status("Tracks aligned.");}),
             btn("Remove Row",e->removeVocalRow(idx))));
         root.add(rowBox);
-        // Preset + shape.
-        JPanel presetBox=section("Vocal preset — all 36 + your saved versions, for "+t.getName());
-        String[] presetNames=new String[VocalPreset.values().length];
-        for(int i=0;i<presetNames.length;i++) presetNames[i]=VocalPreset.values()[i].getDisplayName();
-        presetBox.add(flow(lab("Preset:"),combo(presetNames,t.getPreset().ordinal(),i->{
+        root.add(vocalStackPanel(t,()->{selTrack=idx; vocalPanelRow=idx; changed();}));
+        // Preset + shape, for the layer being edited.
+        JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 48 + your saved versions, for "+t.getName());
+        presetBox.add(lab("Picking a preset here changes only layer "+(selVocalLayer+1)
+            +". To stack another preset on top, use ＋ Add Preset As Layer above."));
+        presetBox.add(flow(lab("Preset for layer "+(selVocalLayer+1)+":"),
+            combo(presetNames(),selLayer(t).getPreset().ordinal(),i->{
             pushUndo(); VocalPreset vp=VocalPreset.values()[i];
-            GridVocalPanel.INSTANCE.applyLive(project,t.getId(),vp,VocalChain.INSTANCE.paramsFor(vp));
+            VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,vp,VocalChain.INSTANCE.paramsFor(vp));
+            VocalStack.INSTANCE.syncToClips(project,t);
             selTrack=idx; changed(); previewVocal();
-            status(vp.getDisplayName()+" on "+t.getName()+" — heard right away. Adjust Pitch + Tone while it plays.");})));
+            status(vp.getDisplayName()+" is now layer "+(selVocalLayer+1)+" on "+t.getName()
+                +" — heard right away. Adjust Pitch + Tone while it plays.");})));
         JPanel userPresets=flow(lab("My saved versions:"));
         if(project.getUserVocalPresets().isEmpty()) userPresets.add(lab("none yet — Save My Version keeps this sound."));
         for(UserVocalPreset uv:new ArrayList<>(project.getUserVocalPresets())){
-            userPresets.add(btn(uv.getName(),e->{pushUndo();
-                GridVocalPanel.INSTANCE.applyLive(project,t.getId(),uv.getBasePreset(),uv.getParams());
+            userPresets.add(btn(uv.getName()+" (replace layer "+(selVocalLayer+1)+")",e->{pushUndo();
+                if(!VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,uv)){
+                    status("Not enough layer room for that saved version."); return; }
+                VocalStack.INSTANCE.syncToClips(project,t);
                 selTrack=idx; changed(); previewVocal(); status(uv.getName()+" on "+t.getName()+".");}));
+            userPresets.add(smallBtn("＋ "+uv.getName()+" as layer",e->{pushUndo();
+                int at=VocalStack.INSTANCE.addUserPreset(t,uv);
+                if(at<0){ status("Not enough layer room (most is "+VocalStack.MAX_LAYERS+")."); return; }
+                selVocalLayer=at; VocalStack.INSTANCE.syncToClips(project,t);
+                selTrack=idx; changed(); previewVocal();
+                status(uv.getName()+" added as layer "+(at+1)+".");}));
             userPresets.add(smallBtn("🗑 Delete "+uv.getName(),e->{
                 if(confirm("Delete saved preset \""+uv.getName()+"\"?")){
                     pushUndo(); project.getUserVocalPresets().remove(uv); changed();
@@ -2142,14 +2350,17 @@ public class Main {
             pp.getDistortionType().ordinal(),i->{pp.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
         JPanel macroBtns=flow(lab("Macros (one tap, live):"));
         String[][] macroDefs={{"Cluster","cluster"},{"Monster","monster"},{"Grit","grit"},{"Metal","metal"},{"Space","space"},{"Words","words"}};
-        for(String[] md:macroDefs) macroBtns.add(btn(md[0],e->{pushUndo(); applyMacro(t.getParams(),md[1]);
+        for(String[] md:macroDefs) macroBtns.add(btn(md[0],e->{pushUndo(); applyMacro(selParams(t),md[1]);
             syncClipParams(t); changed(); selTrack=idx; previewVocal();}));
         presetBox.add(macroBtns);
         presetBox.add(flow(
-            btn("Reset Rack To Preset",e->{pushUndo();
-                GridVocalPanel.INSTANCE.applyLive(project,t.getId(),t.getPreset(),
-                    VocalChain.INSTANCE.paramsFor(t.getPreset()));
-                changed(); status("Back to plain "+t.getPreset().getDisplayName()+".");}),
+            btn("Reset This Layer To Its Preset",e->{pushUndo();
+                VocalEffectLayer layer=selLayer(t);
+                VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,layer.getPreset(),
+                    VocalChain.INSTANCE.paramsFor(layer.getPreset()));
+                VocalStack.INSTANCE.syncToClips(project,t);
+                changed(); status("Layer "+(selVocalLayer+1)+" back to plain "
+                    +layer.getPreset().getDisplayName()+". Other layers untouched.");}),
             btn("↩ Undo Voice Changes",e->undo())));
         root.add(presetBox);
         // The whole Vocal Rack.
@@ -2189,7 +2400,7 @@ public class Main {
         // Save / library / safety / timing.
         JPanel saveBox=section("Save, library, safety — "+t.getName());
         saveBox.add(flow(
-            btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+            btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay(t)),
             btn("Save My Version",e->saveMyVersion(t)),
             btn("My Vocals",e->myVocalsDialog(t)),
             btn("Load Voice File…",e->importAny("vocal")),
@@ -2281,7 +2492,7 @@ public class Main {
                 status("Playing "+t.getName()+" with the grid. Adjust while it plays.");}),
             btn("▶ Preview Take",e->{selTrack=rowIdx; previewVocal();}),
             btn("■ Stop Vocals",e->{session.stopVocalPlaybacks(); status("Vocals stopped — music keeps playing.");}),
-            btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+            btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay(t)),
             btn("My Vocals",e->myVocalsDialog(t)),
             btn("✏ Rename Row",e->{String n=ask("Name for this vocal row:",t.getName());
                 if(n!=null){pushUndo(); VocalGridRows.INSTANCE.renameRow(project,rowIdx,n);
@@ -2291,15 +2502,17 @@ public class Main {
         root.add(sliderRow(t.getName()+" pan (left–right)",-1,1,t.getPan(),v->t.setPan((float)v)));
         root.add(flow(tog("Mute this row",t.getMute(),on->{t.setMute(on); autosave();}),
             tog("Solo this row",t.getSolo(),on->{t.setSolo(on); autosave();})));
-        JPanel presetBox=section("Vocal preset — all 36, for "+t.getName());
-        String[] presetNames=new String[VocalPreset.values().length];
-        for(int i=0;i<presetNames.length;i++) presetNames[i]=VocalPreset.values()[i].getDisplayName();
-        presetBox.add(flow(lab("Preset:"),combo(presetNames,t.getPreset().ordinal(),i->{
+        root.add(vocalStackPanel(t,()->{dialog.dispose(); changed(); vocalAdjustDialog(rowIdx);}));
+        JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 48, for "+t.getName());
+        presetBox.add(flow(lab("Preset for layer "+(selVocalLayer+1)+":"),
+            combo(presetNames(),selLayer(t).getPreset().ordinal(),i->{
             pushUndo(); VocalPreset vp=VocalPreset.values()[i];
-            t.setPreset(vp); t.setParams(VocalChain.INSTANCE.paramsFor(vp)); syncClipParams(t);
+            VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,vp,VocalChain.INSTANCE.paramsFor(vp));
+            syncClipParams(t);
             dialog.dispose(); changed(); vocalAdjustDialog(rowIdx); previewVocal();
-            status(vp.getDisplayName()+" on "+t.getName()+". Adjust Pitch + Tone while it plays.");})));
-        VocalParams pp=t.getParams();
+            status(vp.getDisplayName()+" is layer "+(selVocalLayer+1)+" on "+t.getName()
+                +". Adjust Pitch + Tone while it plays.");})));
+        VocalParams pp=selParams(t);
         presetBox.add(sliderRow("Pitch (semitones)",-12,12,pp.getPitchShift(),v->{pp.setPitchShift(v); syncClipParams(t);}));
         presetBox.add(sliderRow("Tone (dark–bright)",-1,1,pp.getToneEq(),v->{pp.setToneEq((float)v); syncClipParams(t);}));
         root.add(presetBox);
@@ -2316,7 +2529,7 @@ public class Main {
             pp.getDistortionType().ordinal(),i->{pp.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
         root.add(macros);
         root.add(vocalRackPanel(t));
-        root.add(flow(btn("Save Vocals This Way",e->saveVocalsThisWay(t)),
+        root.add(flow(btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay(t)),
             btn("Save My Version",e->saveMyVersion(t)),
             btn("🎛 Full Panel On Grid",e->{dialog.dispose(); vocalPanelOpen=true;
                 vocalPanelRow=rowIdx; selTrack=rowIdx; tabs.setSelectedIndex(TAB_PATTERN); refreshAll();}),
@@ -2394,14 +2607,19 @@ public class Main {
         tracks.add(flow(btn("Sync — Align All Tracks",e->{pushUndo(); int n=TrackMix.INSTANCE.alignAll(project); changed(); status("Aligned "+n+" tracks.");}),
             btn("Layer All Takes On Chosen Track",e->{pushUndo(); int n=TrackMix.INSTANCE.layerAllTakes(project,t.getId()); changed(); status(n+" takes layered.");})));
         root.add(tracks);
-        JPanel preset=section("Vocal preset — "+t.getName()+" (36 presets)");
+        root.add(vocalStackPanel(t,()->changed()));
+        JPanel preset=section("Layer "+(selVocalLayer+1)+" preset — "+t.getName()
+            +" (48 presets; picking one changes only this layer)");
         JPanel grid=new JPanel(new GridLayout(0,4,6,6)); grid.setBackground(bg);
         for(VocalPreset vp:VocalPreset.values())
-            grid.add(btn((vp==t.getPreset()?"▶ ":"")+vp.getDisplayName(),e->{pushUndo(); t.setPreset(vp); t.setParams(VocalChain.INSTANCE.paramsFor(vp));
-                for(VocalClip clip:TrackMix.INSTANCE.takesOn(project,t.getId())){clip.setPreset(vp); clip.setParams(t.getParams().copy());}
-                changed(); previewVocal(); status(vp.getDisplayName()+" on "+t.getName()+". Adjust Pitch + Tone below while it plays.");}));
+            grid.add(btn((vp==selLayer(t).getPreset()?"▶ ":"")+vp.getDisplayName(),e->{pushUndo();
+                VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,vp,VocalChain.INSTANCE.paramsFor(vp));
+                VocalStack.INSTANCE.syncToClips(project,t);
+                changed(); previewVocal();
+                status(vp.getDisplayName()+" is layer "+(selVocalLayer+1)+" on "+t.getName()
+                    +". Adjust Pitch + Tone below while it plays.");}));
         preset.add(grid);
-        VocalParams pp=t.getParams();
+        VocalParams pp=selParams(t);
         preset.add(sliderRow("Pitch (semitones)",-12,12,pp.getPitchShift(),v->{pp.setPitchShift(v); syncClipParams(t);}));
         preset.add(sliderRow("Tone (dark–bright)",-1,1,pp.getToneEq(),v->{pp.setToneEq((float)v); syncClipParams(t);}));
         preset.add(flow(lab("Macros:")));
@@ -2409,18 +2627,26 @@ public class Main {
         String[][] macroDefs={{"Cluster","cluster"},{"Monster","monster"},{"Grit","grit"},{"Metal","metal"},{"Space","space"},{"Words","words"}};
         for(String[] md:macroDefs) macros.add(btn(md[0],e->{pushUndo(); applyMacro(pp,md[1]); syncClipParams(t); changed(); previewVocal();}));
         preset.add(macros);
-        preset.add(lab(GridVocalPanel.INSTANCE.presetDescription(t.getPreset())));
+        preset.add(lab(GridVocalPanel.INSTANCE.presetDescription(selLayer(t).getPreset())));
         preset.add(flow(btn("▶ Play Vocal With Effect (adjust while listening)",e->previewVocal()),
             btn("■ Stop Vocals",e->session.stopVocalPlaybacks()),
             tog("Loop Preview: "+(loopPreview?"On":"Off"),loopPreview,on->{loopPreview=on; refreshAll();}),
             tog("Hear Original: "+(hearOriginal?"On":"Off"),hearOriginal,on->{
                 hearOriginal=on; session.setVocalBypass(on); refreshAll();
                 status(on?"Hearing your original recording, no effect.":"Effect back on.");}),
-            btn("Save Vocals This Way",e->saveVocalsThisWay()),
+            btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay()),
             btn("Save My Version",e->saveMyVersion(t)),
             btn("Voice safety",e->voiceSafety())));
         for(UserVocalPreset uv:new ArrayList<>(project.getUserVocalPresets()))
-            preset.add(flow(btn(uv.getName(),e->{pushUndo(); t.setPreset(uv.getBasePreset()); t.setParams(uv.getParams().copy()); syncClipParams(t); changed(); previewVocal();}),
+            preset.add(flow(btn(uv.getName()+" (replace layer "+(selVocalLayer+1)+")",e->{pushUndo();
+                    if(!VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,uv)){
+                        status("Not enough layer room for that saved version."); return; }
+                    syncClipParams(t); changed(); previewVocal();}),
+                smallBtn("＋ "+uv.getName()+" as layer",e->{pushUndo();
+                    int at=VocalStack.INSTANCE.addUserPreset(t,uv);
+                    if(at<0){ status("Not enough layer room (most is "+VocalStack.MAX_LAYERS+")."); return; }
+                    selVocalLayer=at; syncClipParams(t); changed(); previewVocal();
+                    status(uv.getName()+" added as layer "+(at+1)+".");}),
                 smallBtn("🗑 Delete "+uv.getName(),e->{
                     if(confirm("Delete saved preset \""+uv.getName()+"\"?")){
                         pushUndo(); project.getUserVocalPresets().remove(uv); changed();}})));
@@ -2435,7 +2661,7 @@ public class Main {
         return root;
     }
     String[] trackNames(){ return project.getVocalTracks().stream().map(VocalTrack::getName).toArray(String[]::new); }
-    void syncClipParams(VocalTrack t){ for(VocalClip c:TrackMix.INSTANCE.takesOn(project,t.getId())){c.setPreset(t.getPreset()); c.setParams(t.getParams().copy());} autosave(); }
+    void syncClipParams(VocalTrack t){ VocalStack.INSTANCE.syncToClips(project,t); autosave(); }
     void applyMacro(VocalParams p,String which){
         switch(which){ case "cluster"->p.setCluster(Math.min(1,p.getCluster()+0.25f));
             case "monster"->{p.setMonster(Math.min(1,p.getMonster()+0.3f)); p.setPitchShift(Math.max(-12,p.getPitchShift()-2));}
@@ -2445,21 +2671,41 @@ public class Main {
             case "words"->p.setWords(Math.min(1,p.getWords()+0.3f)); }
     }
     JPanel vocalRackPanel(VocalTrack t){
-        JPanel p=section("Vocal rack — every adjustment, live while listening"); VocalParams q=t.getParams();
+        VocalEffectLayer rackLayer=selLayer(t);
+        JPanel p=section("Vocal rack — layer "+(selVocalLayer+1)+" ("+rackLayer.getName()
+            +"), every adjustment live while listening");
+        VocalParams q=rackLayer.getParams();
+        p.add(sliderRow("Pitch (semitones)",-12,12,q.getPitchShift(),v->{q.setPitchShift(v); syncClipParams(t);}));
+        p.add(sliderRow("Formant shift",-12,12,q.getFormantShift(),v->{q.setFormantShift(v); syncClipParams(t);}));
         p.add(sliderRow("Cluster (pitch-cluster voices)",0,1,q.getCluster(),v->{q.setCluster((float)v); syncClipParams(t);}));
         p.add(sliderRow("Monster (octave-down layer)",0,1,q.getMonster(),v->{q.setMonster((float)v); syncClipParams(t);}));
         p.add(sliderRow("Grit (saturation)",0,1,q.getGrit(),v->{q.setGrit((float)v); syncClipParams(t);}));
         p.add(sliderRow("Metal (ring mod + crush)",0,1,q.getMetal(),v->{q.setMetal((float)v); syncClipParams(t);}));
         p.add(sliderRow("Space (echo + reverb)",0,1,q.getSpace(),v->{q.setSpace((float)v); syncClipParams(t);}));
         p.add(sliderRow("Words (clean blend)",0,1,q.getWords(),v->{q.setWords((float)v); syncClipParams(t);}));
-        p.add(sliderRow("Formant shift",-12,12,q.getFormantShift(),v->{q.setFormantShift(v); syncClipParams(t);}));
+        p.add(lab("Each effect its own knob (1 = as the preset sounds, 0 = off, 2 = double):"));
+        p.add(sliderRow("Chorus amount",0,2,q.getChorusAmount(),v->{q.setChorusAmount((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Delay / echo amount",0,2,q.getDelayAmount(),v->{q.setDelayAmount((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Reverb amount",0,2,q.getReverbAmount(),v->{q.setReverbAmount((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Ring mod amount",0,2,q.getRingModAmount(),v->{q.setRingModAmount((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Bitcrush amount",0,2,q.getBitcrushAmount(),v->{q.setBitcrushAmount((float)v); syncClipParams(t);}));
         p.add(sliderRow("Distortion amount",0,1,q.getDistortionAmount(),v->{q.setDistortionAmount((float)v); syncClipParams(t);}));
         p.add(flow(lab("Distortion kind:"),combo(Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
             q.getDistortionType().ordinal(),i->{q.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
-        p.add(sliderRow("Pitch Correction strength",0,1,q.getCorrectionStrength(),v->{q.setCorrectionStrength((float)v); syncClipParams(t);}));
-        p.add(sliderRow("Pitch Correction speed",0,1,q.getCorrectionSpeed(),v->{q.setCorrectionSpeed((float)v); syncClipParams(t);}));
+        p.add(lab("Pitch correction — snap singing to the key/scale (this layer, live):"));
+        p.add(sliderRow("Correction strength (snap amount)",0,1,q.getCorrectionStrength(),v->{q.setCorrectionStrength((float)v); syncClipParams(t);}));
+        p.add(sliderRow("Correction speed (0 natural – 1 hard snap)",0,1,q.getCorrectionSpeed(),v->{q.setCorrectionSpeed((float)v); syncClipParams(t);}));
+        String[] scaleNames=StudioTools.INSTANCE.getCORRECTION_SCALES().toArray(new String[0]);
+        int scaleIdx=java.util.Arrays.asList(scaleNames).indexOf(
+            q.getCorrectionScale().isEmpty()?(q.getCorrectionMinor()?"Minor":"Major"):q.getCorrectionScale());
         p.add(flow(lab("Correction key:"),combo(new String[]{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},q.getCorrectionKey(),i->{q.setCorrectionKey(i); syncClipParams(t);}),
-            tog("Minor",q.getCorrectionMinor(),on->{q.setCorrectionMinor(on); syncClipParams(t);})));
+            lab("Scale:"),combo(scaleNames,Math.max(0,scaleIdx),i->{
+                q.setCorrectionScale(scaleNames[i]);
+                q.setCorrectionMinor(scaleNames[i].contains("Minor")||scaleNames[i].equals("Dorian")
+                    ||scaleNames[i].equals("Phrygian"));
+                syncClipParams(t);}),
+            tog("Formant keep (voice keeps its body)",q.getFormantKeep(),
+                on->{q.setFormantKeep(on); syncClipParams(t);})));
         JPanel corrPresets=flow(lab("Correction preset:"));
         for(kotlin.Triple<String,Float,Float> cp:GridVocalPanel.INSTANCE.getCORRECTION_PRESETS())
             corrPresets.add(btn(cp.getFirst(),e->{pushUndo();
@@ -2489,7 +2735,11 @@ public class Main {
         p.add(sliderRow("Vocoder",0,1,q.getVocoderAmount(),v->{q.setVocoderAmount((float)v); syncClipParams(t);}));
         p.add(flow(tog("Reverse vocal",q.getReverse(),on->{q.setReverse(on); syncClipParams(t);}),
             tog("Loudness normalize",q.getNormalize(),on->{q.setNormalize(on); syncClipParams(t);}),
-            btn("Reset Rack To Preset",e->{pushUndo(); t.setParams(VocalChain.INSTANCE.paramsFor(t.getPreset())); syncClipParams(t); changed();})));
+            btn("Reset This Layer To Its Preset",e->{pushUndo();
+                VocalEffectLayer layer=selLayer(t);
+                VocalStack.INSTANCE.replaceLayer(t,selVocalLayer,layer.getPreset(),
+                    VocalChain.INSTANCE.paramsFor(layer.getPreset()));
+                syncClipParams(t); changed();})));
         return p;
     }
     JPanel myVocalsPanel(){
@@ -2523,11 +2773,11 @@ public class Main {
         float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal recording could not be found on this computer.");return;}
         VocalTrack owner=trackForClip(c);
         float[] rendered=hearOriginal?stereoOf(a)
-            :VocalChain.INSTANCE.process(a,48000,owner.getPreset(),owner.getParams(),project.getBpm());
+            :LiveVocalKt.bakeVocalStack(a,VocalStack.INSTANCE.effective(owner),project.getBpm(),48000);
         if(loopPreview){ session.queueVocalPreview(rendered,true); startAudio(); }
         else playFloat(rendered);
         status("Previewing "+c.getFileName()+(hearOriginal?" — original, no effect."
-            :" with "+owner.getPreset().getDisplayName()+".")
+            :" with "+VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(owner))+".")
             +(loopPreview?" Looping — ■ Stop Vocals stops it.":""));
     }
     void previewVocal(){
@@ -2536,23 +2786,54 @@ public class Main {
         previewClip(takes.get(takes.size()-1));
     }
     void saveVocalsThisWay(){ saveVocalsThisWay(track()); }
+    /**
+     * Apply / Bake the whole layer stack (v3.22): renders every
+     * layer, in order, into a NEW vocal copy on its own new row
+     * with one Clean layer. The original row, its layers and the
+     * original recording are kept exactly as they were — nothing
+     * is overwritten, even if the name matches. The baked copy is
+     * selected, so she can add more layers on it and bake again,
+     * as many times as she wants.
+     */
     void saveVocalsThisWay(VocalTrack t){ List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
         if(takes.isEmpty()){status("Record a vocal first.");return;}
-        VocalClip c=takes.get(takes.size()-1); float[] a=vocalAudio.get(c.getFileName());
+        VocalClip c=(selVocalClip!=null&&selVocalClip.getTrackId()==t.getId())
+            ? selVocalClip : takes.get(takes.size()-1);
+        float[] a=vocalAudio.get(c.getFileName());
         if(a==null){status("That vocal recording could not be found.");return;}
-        String n=ask("Name the baked vocal:",c.getFileName().replace(".wav","")+" — "+t.getPreset().getDisplayName());
+        java.util.List<VocalEffectLayer> layers=VocalStack.INSTANCE.effective(t);
+        String n=ask("Name the baked vocal (new copy — original kept):",
+            c.getFileName().replace(".wav","")+" — baked");
         if(n==null) return; pushUndo();
-        float[] baked=LiveVocalKt.bakeAdjustedVocal(a,t.getPreset(),t.getParams(),project.getBpm(),48000);
+        float[] baked=LiveVocalKt.bakeVocalStack(a,layers,project.getBpm(),48000);
         // baked is stereo; store mono mix for the vocal library
         float[] mono=new float[baked.length/2];
         for(int i=0;i<mono.length;i++) mono[i]=(baked[i*2]+baked[i*2+1])/2f;
-        String file=n.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
+        String base=n.replaceAll("[^A-Za-z0-9 _-]","").trim();
+        if(base.isEmpty()) base="Baked vocal";
+        String file=base+".wav"; int suffix=2;
+        while(vocalAudio.containsKey(file)) file=base+" "+(suffix++)+".wav";
         vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
-        VocalClip bakedClip=new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,0.9f,VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),t.getId(),false,false);
+        // Its own new row, one Clean layer: the stack is IN the
+        // copy now, so playing it must not run the stack again.
+        int newRow=VocalGridRows.INSTANCE.addRow(project,base);
+        VocalTrack bakedTrack=project.getVocalTracks().get(newRow);
+        bakedTrack.getEffectLayers().clear();
+        bakedTrack.getEffectLayers().add(VocalEffectLayer.fromPreset(VocalPreset.CLEAN));
+        bakedTrack.setPreset(VocalPreset.CLEAN);
+        bakedTrack.setParams(bakedTrack.getEffectLayers().get(0).getParams());
+        VocalClip bakedClip=new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,0.9f,
+            bakedTrack.getParams().copy(),bakedTrack.getId(),false,false);
+        bakedClip.getEffectLayers().add(VocalEffectLayer.fromPreset(VocalPreset.CLEAN));
+        bakedClip.setParams(bakedClip.getEffectLayers().get(0).getParams());
         bakedClip.setStartStepOffset(c.getStartStepOffset());
         bakedClip.setDurationSteps(VocalGridRows.INSTANCE.durationStepsFor(mono.length,project.getBpm()));
         project.getVocalClips().add(bakedClip); selVocalClip=bakedClip;
-        newSession(); changed(); status("Saved baked vocal: "+n+" on "+t.getName()+" at step "+((int)bakedClip.startStep(project.getStepsPerBar())+1)+" (original kept too).");
+        selTrack=newRow; vocalPanelRow=newRow; selVocalLayer=0;
+        newSession(); changed();
+        status("Baked "+layers.size()+" layer(s) into new copy \""+base+"\" on its own row at step "
+            +((int)bakedClip.startStep(project.getStepsPerBar())+1)
+            +". Original row and recording kept. Add more layers on the copy and bake again any time.");
     }
     void voiceSafety(){
         info("Voice safety — read before screaming\n\nWarm up first. Scream from your belly, not your throat.\n"
@@ -2654,7 +2935,7 @@ public class Main {
                     status("Glass colour set to your own colour.");
                 }})));
         root.add(head("About"));
-        root.add(lab("DarkToneDAW Lite "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 260 synth sounds, 36 vocal presets, offline, no account, no ads."));
+        root.add(lab("DarkToneDAW Lite "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 260 synth sounds, 48 vocal presets, offline, no account, no ads."));
         root.add(flow(btn("Donate: Cash App $Zoeflapjacks",e->about()),
             btn("Report a problem (email)",e->reportProblem()),btn("About / Licenses",e->about())));
         root.add(lab("You can find me Bunny Xoii on Facebook"));
@@ -2685,7 +2966,7 @@ public class Main {
           +"3. Vocals: ● Record Vocals Alone (no music) or ● Record Over Music. Adjust on a vocal row opens the FULL vocal panel on the grid — every filter and voice effect, live. 🎛 Shape on a music row does the same for that sound. Drag blocks to move them.\n"
           +"   Vocal rows sit under the music rows on the Pattern grid (3 to start) — Adjust each row, move/copy/split/trim vocal blocks.\n"
           +"   Select Mode + drag highlights rows; Ctrl+C/X/V/D copy/cut/paste/duplicate, Ctrl+Z undo.\n"
-          +"   Pick a monster preset, move Pitch + Tone while it plays.\n"
+          +"   Pick a monster preset, move Pitch + Tone while it plays. Stack presets as layers (🧱 Voice effect layers): add, reorder, bypass, remove — heard live. Apply / Bake makes a new copy, original kept; layer and bake again.\n"
           +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
           +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"
@@ -2696,7 +2977,7 @@ public class Main {
     void reportProblem(){ info("Email zoeflapjacks@gmail.com\nSubject: DarkToneDAW Lite desktop "+VERSION+" problem report\n"
         +"Say what happened, your system, and the version. Nothing is sent automatically — you send it yourself."); }
     void about(){ info("DarkToneDAW Lite "+VERSION+" — Free DAW for Android, Windows and Linux\n"
-        +"109 instruments · 260 synth sounds · 36 vocal presets · offline · no account · no ads\n\n"
+        +"109 instruments · 260 synth sounds · 48 vocal presets · offline · no account · no ads\n\n"
         +"Donate: Cash App $Zoeflapjacks\nYou can find me Bunny Xoii on Facebook\n"
         +"Report a problem: zoeflapjacks@gmail.com\nCopyright (c) 2026 Bunny Xii — MIT License"); }
     // ---------- playback ----------
@@ -3065,7 +3346,9 @@ public class Main {
             status("Exported MIDI: "+f.getName()); }catch(Exception e){ status(e.getMessage()); } }
     void exportClip(VocalClip c){ File f=pick(true); if(f==null)return;
         float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal could not be found.");return;}
-        new Thread(()->{ try{ float[] out=VocalChain.INSTANCE.process(a,48000,c.getPreset(),c.getParams(),project.getBpm());
+        VocalTrack owner=trackForClip(c);
+        new Thread(()->{ try{ float[] out=LiveVocalKt.bakeVocalStack(a,
+                VocalStack.INSTANCE.effective(owner),project.getBpm(),48000);
             writeWav(f.toPath(),out,2); SwingUtilities.invokeLater(()->status("Exported vocal WAV.")); }
             catch(Exception e){ SwingUtilities.invokeLater(()->status(e.getMessage())); } }).start(); }
     void exportBundle(){ File f=pick(true); if(f==null)return;
