@@ -75,6 +75,11 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.20 — same version number across all the music apps
+- Version renumber only, so every DarkToneDAW / CryptWave / DarkFamiliar
+  app shows the same number. Same sounds, same songs, same everything
+  else as v2.4.6 below. Old songs load and sound exactly as before.
+
 ## New in v2.4.6 — long sessions and complex long songs stay steady
 - A long session of tweaking and a complex, long song (many rows,
   sections, held tones, vocals and synth together) no longer pile
@@ -233,7 +238,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.6-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.20-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
