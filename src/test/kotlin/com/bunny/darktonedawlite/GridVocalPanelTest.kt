@@ -604,8 +604,8 @@ class GridVocalPanelParityTest {
 
     @Test
     fun correctionAndCleanupPresetsMatchDarkFamiliar() {
-        assertEquals(listOf("Clean & Natural", "Pop Polish",
-            "Hard Tune Robot", "Emo Clean"),
+        assertEquals(listOf("Natural (gentle)", "Polished",
+            "Hard Snap (robotic)", "Soft Emo"),
             GridVocalPanel.CORRECTION_PRESETS.map { it.first })
         assertEquals(1f, GridVocalPanel.CORRECTION_PRESETS[2].second)
         assertEquals(listOf("Clean Vocal", "Bright Pop", "Warm",
