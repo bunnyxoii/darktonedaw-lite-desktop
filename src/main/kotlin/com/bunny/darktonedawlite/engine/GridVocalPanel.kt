@@ -46,9 +46,17 @@ object GridVocalPanel {
         "pitch", "tone", "cluster", "monster", "grit", "metal",
         "space", "words", "distortion", "distortion-kind",
         "macro-buttons", "reset-to-preset", "undo-voice-changes",
+        // Voice-effect stack (v3.22): ordered layers, presets as layers
+        "effect-stack", "add-layer-preset", "add-layer-saved",
+        "layer-edit", "layer-bypass", "layer-up", "layer-down",
+        "layer-remove", "apply-bake-stack",
+        // Own live controls (v3.22)
+        "chorus-amount", "delay-amount", "reverb-amount",
+        "ring-mod-amount", "bitcrush-amount",
         // Vocal Rack: pitch correction
         "correction-strength", "correction-speed", "correction-key",
-        "correction-minor", "correction-preset",
+        "correction-minor", "correction-preset", "correction-scale",
+        "formant-keep",
         // Vocal Rack: cleanup filters
         "noise-gate", "de-esser", "breath-reducer", "hum-remover",
         "mouth-click-reducer", "cleanup-eq-preset", "normalize",
@@ -103,7 +111,14 @@ object GridVocalPanel {
         "whisper-enhancer" to "whisperEnhance",
         "growl-enhancer" to "growlEnhance",
         "stutter" to "stutter",
-        "reverse" to "reverse"
+        "reverse" to "reverse",
+        "chorus-amount" to "chorusAmount",
+        "delay-amount" to "delayAmount",
+        "reverb-amount" to "reverbAmount",
+        "ring-mod-amount" to "ringModAmount",
+        "bitcrush-amount" to "bitcrushAmount",
+        "correction-scale" to "correctionScale",
+        "formant-keep" to "formantKeep"
     )
 
     /** Adjust button toggles: same row closes, another row switches. */
@@ -124,25 +139,18 @@ object GridVocalPanel {
     ): Int {
         val track = project.vocalTracks.firstOrNull { it.id == trackId }
             ?: return 0
-        track.preset = preset
-        track.params = params.copy()
-        var updated = 0
-        for (clip in project.vocalClips) {
-            if (clip.trackId == trackId) {
-                clip.preset = preset
-                clip.params = params.copy()
-                updated++
-            }
-        }
-        return updated
+        // Aimed at Layer 1: other layers in the stack stay as
+        // they are, in their order (v3.22).
+        VocalStack.replaceLayer(track, 0, preset, params)
+        return VocalStack.syncToClips(project, track)
     }
 
     /** Pitch-correction starting points (same as DarkFamiliar). */
     val CORRECTION_PRESETS: List<Triple<String, Float, Float>> = listOf(
-        Triple("Clean & Natural", 0.45f, 0.25f),
-        Triple("Pop Polish", 0.75f, 0.55f),
-        Triple("Hard Tune Robot", 1f, 0.98f),
-        Triple("Emo Clean", 0.35f, 0.2f)
+        Triple("Natural (gentle)", 0.45f, 0.25f),
+        Triple("Polished", 0.75f, 0.55f),
+        Triple("Hard Snap (robotic)", 1f, 0.98f),
+        Triple("Soft Emo", 0.35f, 0.2f)
     )
 
     /** Cleanup EQ starting points, as tone shaping (same values). */
@@ -227,5 +235,29 @@ object GridVocalPanel {
             "Grave Choir: the dead sing harmony."
         VocalPreset.CLUB_TERROR_SHOUT ->
             "Club Terror Shout: terror shout for the club."
+        VocalPreset.HARPY_SHRIEK ->
+            "Harpy Shriek: high pitched-up shriek, bright and torn."
+        VocalPreset.WITCH_SHRIEK ->
+            "Witch Shriek: shrieking witch voice in a big echoing space."
+        VocalPreset.SIREN_SCREAM ->
+            "Siren Scream: highest scream, siren-bright and crushed."
+        VocalPreset.DEMON_GROWL ->
+            "Demon Growl: deep pitched-down demon growl."
+        VocalPreset.GORE_GROWL ->
+            "Gore Growl: lowest, nastiest growl, heavily distorted."
+        VocalPreset.DEATH_GROWL ->
+            "Death Growl: huge dark growl in a cathedral of reverb."
+        VocalPreset.AGGROTECH_SCREAM ->
+            "Aggrotech Scream: hard cluster scream, fuzz mids, machine edge."
+        VocalPreset.AGGROTECH_GROWL ->
+            "Aggrotech Growl: pitched-down aggrotech growl, crunch and crush."
+        VocalPreset.HELLEKTRO_SHRIEK ->
+            "Hellektro Shriek: classic cluster pushed up into a shriek, wide chorus."
+        VocalPreset.HELLEKTRO_TERROR_SCREAM ->
+            "Hellektro Terror Scream: full classic cluster, terror distortion."
+        VocalPreset.HARSH_EBM_SCREAM ->
+            "Harsh EBM Scream: dry barked scream, slapback, words clear."
+        VocalPreset.HARSH_EBM_SHOUT ->
+            "Harsh EBM Shout: dry commanding shout, tight and distorted."
     }
 }
