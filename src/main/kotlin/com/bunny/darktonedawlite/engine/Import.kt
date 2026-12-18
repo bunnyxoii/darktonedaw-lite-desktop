@@ -243,7 +243,11 @@ object AudioTools {
             val frames = piece.size / 2
             val mono = FloatArray(frames)
             for (i in 0 until frames) mono[i] = (piece[i * 2] + piece[i * 2 + 1]) * 0.5f
-            piece = VocalChain.process(mono, SAMPLE_RATE, clip.preset, clip.params, bpm)
+            piece = if (clip.effectLayers.isNotEmpty()) {
+                bakeVocalStack(mono, VocalStack.effective(clip), bpm, SAMPLE_RATE)
+            } else {
+                VocalChain.process(mono, SAMPLE_RATE, clip.preset, clip.params, bpm)
+            }
         }
 
         // Loop repeats with a tiny crossfade-free join (2 ms fade each end
