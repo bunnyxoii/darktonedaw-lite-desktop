@@ -173,6 +173,101 @@ object VocalChain {
             monster = 0.70f, words = 0.45f, pitchShift = -2.0, formantShift = -2.0,
             distortionAmount = 0.60f, distortionType = DistortionType.CRUNCH,
             vocoderAmount = 0.25f, deEss = 0.5f, gateAmount = 0.5f)
+        // v3.22 high screams / shrieks: whole voice pitched UP,
+        // formant up with it, bright tone, hard distortion kind
+        // each, strong de-ess so the top does not tear ears off.
+        VocalPreset.HARPY_SHRIEK -> VocalParams(
+            cluster = 0.90f, grit = 0.65f, metal = 0.45f, space = 0.50f,
+            monster = 0.0f, words = 0.30f, pitchShift = 8.0,
+            formantShift = 4.0, toneEq = 0.65f,
+            distortionAmount = 0.60f, distortionType = DistortionType.WAVEFOLD,
+            flanger = 0.25f, deEss = 0.8f, gateAmount = 0.3f,
+            chorusAmount = 1.4f, ringModAmount = 1.3f)
+        VocalPreset.WITCH_SHRIEK -> VocalParams(
+            cluster = 0.85f, grit = 0.55f, metal = 0.35f, space = 0.70f,
+            monster = 0.10f, words = 0.35f, pitchShift = 6.0,
+            formantShift = 3.0, toneEq = 0.50f,
+            distortionAmount = 0.50f, distortionType = DistortionType.FUZZ,
+            harmonizer = 0.35f, deEss = 0.75f, gateAmount = 0.25f,
+            reverbAmount = 1.5f, delayAmount = 1.2f)
+        VocalPreset.SIREN_SCREAM -> VocalParams(
+            cluster = 0.95f, grit = 0.75f, metal = 0.55f, space = 0.45f,
+            monster = 0.0f, words = 0.30f, pitchShift = 10.0,
+            formantShift = 5.0, toneEq = 0.70f,
+            distortionAmount = 0.70f, distortionType = DistortionType.HARSH_CLIP,
+            telephone = 0.25f, deEss = 0.85f, gateAmount = 0.35f,
+            chorusAmount = 0.6f, bitcrushAmount = 1.4f)
+        // v3.22 growls: pitch DOWN, formant down further, dark
+        // tone, octave-down monster layer, growl enhance up.
+        VocalPreset.DEMON_GROWL -> VocalParams(
+            cluster = 0.70f, grit = 0.80f, metal = 0.40f, space = 0.45f,
+            monster = 0.85f, words = 0.35f, pitchShift = -6.0,
+            formantShift = -5.0, toneEq = -0.35f,
+            distortionAmount = 0.65f, distortionType = DistortionType.FUZZ,
+            growlEnhance = 0.8f, deEss = 0.45f, gateAmount = 0.4f,
+            reverbAmount = 1.3f)
+        VocalPreset.GORE_GROWL -> VocalParams(
+            cluster = 0.80f, grit = 0.90f, metal = 0.60f, space = 0.35f,
+            monster = 0.95f, words = 0.25f, pitchShift = -8.0,
+            formantShift = -6.0, toneEq = -0.45f,
+            distortionAmount = 0.80f, distortionType = DistortionType.HARSH_CLIP,
+            growlEnhance = 0.95f, vocoderAmount = 0.20f,
+            deEss = 0.4f, gateAmount = 0.45f, bitcrushAmount = 1.3f)
+        VocalPreset.DEATH_GROWL -> VocalParams(
+            cluster = 0.60f, grit = 0.85f, metal = 0.30f, space = 0.55f,
+            monster = 1.0f, words = 0.30f, pitchShift = -10.0,
+            formantShift = -7.0, toneEq = -0.55f,
+            distortionAmount = 0.70f, distortionType = DistortionType.CRUNCH,
+            growlEnhance = 0.85f, harmonizer = 0.30f,
+            deEss = 0.35f, gateAmount = 0.4f,
+            chorusAmount = 0.5f, delayAmount = 0.7f, reverbAmount = 1.4f)
+        // Genre screams: aggrotech = hard cluster + fuzz/crunch
+        // mids, pitched down a little, vocoder/ring edge, words
+        // still punching; hellektro = classic +/-1/2 cluster
+        // scream, brighter and wider; harsh EBM = dry, barked,
+        // slapback, distortion forward, space kept tight.
+        VocalPreset.AGGROTECH_SCREAM -> VocalParams(
+            cluster = 0.90f, grit = 0.85f, metal = 0.50f, space = 0.45f,
+            monster = 0.65f, words = 0.40f, pitchShift = -2.0,
+            formantShift = -3.0, toneEq = 0.15f,
+            distortionAmount = 0.70f, distortionType = DistortionType.FUZZ,
+            vocoderAmount = 0.30f, deEss = 0.6f, gateAmount = 0.45f,
+            chorusAmount = 0.8f, ringModAmount = 1.2f)
+        VocalPreset.AGGROTECH_GROWL -> VocalParams(
+            cluster = 0.85f, grit = 0.90f, metal = 0.60f, space = 0.40f,
+            monster = 0.90f, words = 0.30f, pitchShift = -5.0,
+            formantShift = -5.0, toneEq = -0.20f,
+            distortionAmount = 0.75f, distortionType = DistortionType.CRUNCH,
+            growlEnhance = 0.75f, vocoderAmount = 0.25f,
+            deEss = 0.5f, gateAmount = 0.5f, bitcrushAmount = 1.2f)
+        VocalPreset.HELLEKTRO_SHRIEK -> VocalParams(
+            cluster = 1.0f, grit = 0.55f, metal = 0.40f, space = 0.55f,
+            monster = 0.35f, words = 0.45f, pitchShift = 3.0,
+            formantShift = 1.0, toneEq = 0.40f,
+            distortionAmount = 0.45f, distortionType = DistortionType.TUBE,
+            flanger = 0.30f, deEss = 0.7f, gateAmount = 0.35f,
+            chorusAmount = 1.5f, delayAmount = 1.2f)
+        VocalPreset.HELLEKTRO_TERROR_SCREAM -> VocalParams(
+            cluster = 1.0f, grit = 0.80f, metal = 0.55f, space = 0.50f,
+            monster = 0.60f, words = 0.35f, pitchShift = 1.0,
+            formantShift = -1.0, toneEq = 0.25f,
+            distortionAmount = 0.65f, distortionType = DistortionType.HARSH_CLIP,
+            deEss = 0.65f, gateAmount = 0.4f,
+            chorusAmount = 1.3f, reverbAmount = 1.2f)
+        VocalPreset.HARSH_EBM_SCREAM -> VocalParams(
+            cluster = 0.65f, grit = 0.80f, metal = 0.35f, space = 0.25f,
+            monster = 0.40f, words = 0.65f, pitchShift = 0.0,
+            formantShift = -1.0, toneEq = 0.20f,
+            distortionAmount = 0.70f, distortionType = DistortionType.HARSH_CLIP,
+            deEss = 0.55f, gateAmount = 0.55f,
+            chorusAmount = 0.4f, delayAmount = 0.8f, reverbAmount = 0.5f)
+        VocalPreset.HARSH_EBM_SHOUT -> VocalParams(
+            cluster = 0.45f, grit = 0.70f, metal = 0.25f, space = 0.20f,
+            monster = 0.25f, words = 0.80f, pitchShift = -1.0,
+            formantShift = -1.0, toneEq = 0.10f,
+            distortionAmount = 0.60f, distortionType = DistortionType.CRUNCH,
+            megaphone = 0.25f, deEss = 0.5f, gateAmount = 0.5f,
+            chorusAmount = 0.3f, delayAmount = 0.7f, reverbAmount = 0.4f)
 
     }
 
@@ -261,6 +356,30 @@ object VocalChain {
             harmony = true)
         VocalPreset.CLUB_TERROR_SHOUT -> Config(115.0, 9.0, -21.0, 1.5, -2.0, -12.0, 0.28f, 0.22f, 9400.0, 0.75, 0.30f, 0.70f, 0.28f,
             ringHz = 95.0, metalScale = 0.55f, crushBits = 8, crushHold = 2)
+        VocalPreset.HARPY_SHRIEK -> Config(210.0, 9.0, -20.0, 1.3, 0.0, 12.0, 0.20f, 0.34f, 12500.0, 0.75, 0.34f, 0.86f, 0.24f,
+            ringHz = 340.0, metalScale = 0.65f, crushBits = 9, crushHold = 2)
+        VocalPreset.WITCH_SHRIEK -> Config(190.0, 8.0, -20.0, 1.2, 0.0, 12.0, 0.18f, 0.36f, 12000.0, 0.75, 0.38f, 0.92f, 0.26f,
+            ringHz = 300.0, metalScale = 0.55f, crushBits = 9, crushHold = 2)
+        VocalPreset.SIREN_SCREAM -> Config(230.0, 10.0, -19.0, 1.4, 0.0, 12.0, 0.22f, 0.26f, 13000.0, 0.75, 0.32f, 0.82f, 0.22f,
+            ringHz = 420.0, metalScale = 0.75f, crushBits = 8, crushHold = 2)
+        VocalPreset.DEMON_GROWL -> Config(75.0, 9.0, -20.0, 1.1, 0.0, -12.0, 0.40f, 0.24f, 8200.0, 0.75, 0.34f, 0.88f, 0.24f,
+            ringHz = 60.0, metalScale = 0.55f, crushBits = 8, crushHold = 3)
+        VocalPreset.GORE_GROWL -> Config(70.0, 10.0, -21.0, 1.2, 0.0, -12.0, 0.45f, 0.18f, 7600.0, 0.5, 0.28f, 0.80f, 0.22f,
+            ringHz = 55.0, metalScale = 0.70f, crushBits = 7, crushHold = 3)
+        VocalPreset.DEATH_GROWL -> Config(65.0, 9.0, -20.0, 1.0, 0.0, -12.0, 0.48f, 0.20f, 7000.0, 1.0, 0.36f, 0.94f, 0.26f,
+            ringHz = 48.0, metalScale = 0.50f, crushBits = 8, crushHold = 3)
+        VocalPreset.AGGROTECH_SCREAM -> Config(105.0, 10.0, -21.0, 1.4, -2.0, -12.0, 0.32f, 0.26f, 9200.0, 0.75, 0.34f, 0.82f, 0.24f,
+            ringHz = 90.0, metalScale = 0.65f, crushBits = 8, crushHold = 2)
+        VocalPreset.AGGROTECH_GROWL -> Config(85.0, 10.0, -21.0, 1.3, -3.0, -12.0, 0.42f, 0.22f, 8400.0, 0.75, 0.32f, 0.84f, 0.22f,
+            ringHz = 70.0, metalScale = 0.70f, crushBits = 7, crushHold = 3)
+        VocalPreset.HELLEKTRO_SHRIEK -> Config(140.0, 9.0, -20.0, 1.0, 0.0, 12.0, 0.16f, 0.40f, 11000.0, 0.75, 0.36f, 0.88f, 0.26f,
+            ringHz = 220.0, metalScale = 0.55f, crushBits = 9, crushHold = 2)
+        VocalPreset.HELLEKTRO_TERROR_SCREAM -> Config(125.0, 10.0, -20.0, 1.1, 0.0, -12.0, 0.28f, 0.34f, 10000.0, 0.75, 0.34f, 0.86f, 0.24f,
+            ringHz = 160.0, metalScale = 0.65f, crushBits = 8, crushHold = 2)
+        VocalPreset.HARSH_EBM_SCREAM -> Config(110.0, 8.0, -19.0, 0.7, 0.0, -12.0, 0.20f, 0.14f, 9800.0, 0.12, 0.20f, 0.60f, 0.34f,
+            ringHz = 130.0, metalScale = 0.55f, crushBits = 9, crushHold = 2)
+        VocalPreset.HARSH_EBM_SHOUT -> Config(105.0, 7.0, -18.0, 0.35, 0.0, 0.0, 0f, 0.12f, 10200.0, 0.11, 0.18f, 0.55f, 0.40f,
+            ringHz = 120.0, metalScale = 0.45f, crushBits = 10, crushHold = 2)
     }
 
     fun process(input: FloatArray, sampleRate: Int, preset: VocalPreset): FloatArray =
@@ -287,22 +406,27 @@ object VocalChain {
         if (params.correctionStrength > 0.001f) {
             mono = StudioTools.pitchCorrect(
                 mono, sampleRate, params.correctionKey, params.correctionMinor,
-                params.correctionStrength, params.correctionSpeed
+                params.correctionStrength, params.correctionSpeed,
+                params.correctionScale
             )
         }
         if (kotlin.math.abs(params.pitchShift) > 0.01) {
             val shifter = PitchShifter(params.pitchShift, sampleRate)
             mono = FloatArray(mono.size) { shifter.process(mono[it]) }
         }
-        if (kotlin.math.abs(params.formantShift) > 0.01) {
+        // Formant keep: counter the body shift the pitch move
+        // would cause, so a pitched-up voice keeps its size.
+        val effectiveFormant = params.formantShift -
+            if (params.formantKeep) params.pitchShift * 0.7 else 0.0
+        if (kotlin.math.abs(effectiveFormant) > 0.01) {
             // Formant move approximation: spectral tilt via shelf pair
             // opposite the shift direction (honest approximation, labelled
             // in the UI as formant-ish tone shaping).
             val shelf = Biquad(sampleRate).apply {
-                setPeaking(900.0, 0.7, params.formantShift * 1.6)
+                setPeaking(900.0, 0.7, effectiveFormant * 1.6)
             }
             val shelf2 = Biquad(sampleRate).apply {
-                setPeaking(2600.0, 0.7, -params.formantShift * 1.2)
+                setPeaking(2600.0, 0.7, -effectiveFormant * 1.2)
             }
             mono = FloatArray(mono.size) { shelf2.process(shelf.process(mono[it])) }
         }
@@ -593,7 +717,8 @@ object VocalChain {
                 val mono = (l + r) * 0.5f
                 val ringed = ring.process(mono)
                 val crushed = crush.process(mono)
-                val metalSig = ringed * 0.7f + crushed * 0.5f
+                val metalSig = ringed * 0.7f * params.ringModAmount.coerceIn(0f, 2f) +
+                    crushed * 0.5f * params.bitcrushAmount.coerceIn(0f, 2f)
                 l += metalSig * metal * cfg.metalScale
                 r -= metalSig * metal * cfg.metalScale   // opposite phase = wider, more android
             }
@@ -606,15 +731,15 @@ object VocalChain {
             out[idx + 1] = r
             chorusBus[idx] = l
             chorusBus[idx + 1] = r
-            delayBus[idx] = l * space
-            delayBus[idx + 1] = r * space
-            reverbBus[idx] = l * space
-            reverbBus[idx + 1] = r * space
+            delayBus[idx] = l * space * params.delayAmount.coerceIn(0f, 2f)
+            delayBus[idx + 1] = r * space * params.delayAmount.coerceIn(0f, 2f)
+            reverbBus[idx] = l * space * params.reverbAmount.coerceIn(0f, 2f)
+            reverbBus[idx + 1] = r * space * params.reverbAmount.coerceIn(0f, 2f)
         }
 
         // Chorus after the cluster, then tempo delay + dark reverb sends.
         Chorus(sampleRate).apply { rateHz = 0.7; depthMs = 7.0 }
-            .processSend(chorusBus, out, 0, total, cfg.chorusMix)
+            .processSend(chorusBus, out, 0, total, cfg.chorusMix * params.chorusAmount.coerceIn(0f, 2f))
         TempoDelay(sampleRate).apply {
             this.bpm = bpm; beats = cfg.delayBeats; feedback = cfg.delayFeedback
         }.processSend(delayBus, out, 0, total, 0.55f)
