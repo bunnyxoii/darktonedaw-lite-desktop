@@ -208,6 +208,30 @@ object Names {
         "SIREN_RIOT" ->
             "Siren riot: pitched highest, telephone/megaphone edge and " +
                 "crunch — like a siren screaming through a riot speaker."
+        "HARPY_SHRIEK" ->
+            "Harpy shriek: pitched-up shriek, bright, wavefolded and torn."
+        "WITCH_SHRIEK" ->
+            "Witch shriek: shrieking voice in a big echoing space."
+        "SIREN_SCREAM" ->
+            "Siren scream: the highest scream, siren-bright and crushed."
+        "DEMON_GROWL" ->
+            "Demon growl: deep pitched-down growl with a monster layer."
+        "GORE_GROWL" ->
+            "Gore growl: lowest, nastiest growl, heavily distorted."
+        "DEATH_GROWL" ->
+            "Death growl: huge dark growl in a cathedral of reverb."
+        "AGGROTECH_SCREAM" ->
+            "Aggrotech scream: hard pitch cluster, fuzz mids and a machine edge."
+        "AGGROTECH_GROWL" ->
+            "Aggrotech growl: pitched down, crunch, crush and a monster layer."
+        "HELLEKTRO_SHRIEK" ->
+            "Hellektro shriek: the classic cluster pushed up into a bright shriek."
+        "HELLEKTRO_TERROR_SCREAM" ->
+            "Hellektro terror scream: full classic cluster with terror distortion."
+        "HARSH_EBM_SCREAM" ->
+            "Harsh EBM scream: dry, barked and distorted, slapback echo, words clear."
+        "HARSH_EBM_SHOUT" ->
+            "Harsh EBM shout: dry commanding shout, tight space, crunch mids."
         else ->
             "A vocal effect preset. Use the adjustment sliders to shape it: " +
                 "Pitch and Tone at the top, then Cluster, Monster, Grit, " +
