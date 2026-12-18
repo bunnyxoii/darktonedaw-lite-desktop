@@ -755,7 +755,52 @@ enum class VocalPreset(val displayName: String) {
     TERROR_WHISPER("Terror Whisper"),
     MEGAPHONE_RIOT("Megaphone Riot"),
     GRAVE_CHOIR("Grave Choir"),
-    CLUB_TERROR_SHOUT("Club Terror Shout")
+    CLUB_TERROR_SHOUT("Club Terror Shout"),
+    // v3.22: more high screams, shrieks and growls (generic
+    // names, our settings). Pitch/formant live in the params,
+    // so the Pitch and Formant sliders show and move them live.
+    HARPY_SHRIEK("Harpy Shriek"),
+    WITCH_SHRIEK("Witch Shriek"),
+    SIREN_SCREAM("Siren Scream"),
+    DEMON_GROWL("Demon Growl"),
+    GORE_GROWL("Gore Growl"),
+    DEATH_GROWL("Death Growl"),
+    // v3.22 genre screams (generic genre names, our settings):
+    // aggrotech / hellektro / harsh EBM, tweakable and stackable
+    // like every preset — Pitch, Formant, distortion kind and
+    // every own control move live on the layer.
+    AGGROTECH_SCREAM("Aggrotech Scream"),
+    AGGROTECH_GROWL("Aggrotech Growl"),
+    HELLEKTRO_SHRIEK("Hellektro Shriek"),
+    HELLEKTRO_TERROR_SCREAM("Hellektro Terror Scream"),
+    HARSH_EBM_SCREAM("Harsh EBM Scream"),
+    HARSH_EBM_SHOUT("Harsh EBM Shout")
+}
+
+/**
+ * One voice-effect layer in a stack (v3.22). Layers run in list
+ * order, top first: layer 1 hears the recording, layer 2 hears
+ * layer 1, and so on. A preset is just a layer with a name, so
+ * any of the 48 presets (or a saved version) can be added on top
+ * of another. Bypass skips the layer without removing it.
+ */
+class VocalEffectLayer @JvmOverloads constructor(
+    var name: String,
+    @Volatile var preset: VocalPreset,
+    @Volatile var params: VocalParams = VocalChain.paramsFor(preset),
+    @Volatile var bypass: Boolean = false,
+    var id: Long = nextId()
+) {
+    @JvmOverloads
+    fun copy(keepId: Boolean = false): VocalEffectLayer =
+        VocalEffectLayer(name, preset, params.copy(), bypass, if (keepId) id else nextId())
+
+    companion object {
+        private val counter = java.util.concurrent.atomic.AtomicLong(1)
+        @JvmStatic fun nextId(): Long = counter.getAndIncrement()
+        @JvmStatic fun fromPreset(preset: VocalPreset): VocalEffectLayer =
+            VocalEffectLayer(preset.displayName, preset, VocalChain.paramsFor(preset))
+    }
 }
 
 class VocalClip @JvmOverloads constructor(
@@ -791,7 +836,10 @@ class VocalClip @JvmOverloads constructor(
      *  (-1 = to the end). Splitting/trimming a block moves these, so
      *  each piece plays its own part of the one original recording. */
     @Volatile var trimStartSec: Double = 0.0,
-    @Volatile var trimEndSec: Double = -1.0
+    @Volatile var trimEndSec: Double = -1.0,
+    /** Voice-effect stack for this take (v3.22). Empty = old songs:
+     *  the single preset/params above, sounding exactly as before. */
+    val effectLayers: MutableList<VocalEffectLayer> = mutableListOf()
 ) {
     /** Absolute start on the song grid, in steps. */
     fun startStep(stepsPerBar: Int): Double =
@@ -805,10 +853,15 @@ class VocalClip @JvmOverloads constructor(
         startStep(stepsPerBar) +
             if (durationSteps > 0) durationSteps else stepsPerBar.coerceIn(4, 32).toDouble()
 
-    fun copy(): VocalClip = VocalClip(
-        fileName, startBar, preset, volume, params.copy(), trackId, mute, solo,
-        startStepOffset, durationSteps, trimStartSec, trimEndSec
-    )
+    fun copy(): VocalClip {
+        val layers = effectLayers.map { it.copy() }.toMutableList()
+        val c = VocalClip(
+            fileName, startBar, preset, volume, params.copy(), trackId, mute, solo,
+            startStepOffset, durationSteps, trimStartSec, trimEndSec, layers
+        )
+        if (layers.isNotEmpty()) { c.preset = layers[0].preset; c.params = layers[0].params }
+        return c
+    }
 }
 
 /**
@@ -818,7 +871,7 @@ class VocalClip @JvmOverloads constructor(
  * harmonies, doubles, ad-libs — each shaped separately, each recorded
  * while the music and the other tracks keep playing.
  */
-class VocalTrack(
+class VocalTrack @JvmOverloads constructor(
     var id: Int,
     var name: String,
     @Volatile var volume: Float = 0.9f,
@@ -832,11 +885,21 @@ class VocalTrack(
     @Volatile var offsetMs: Double = 0.0,
     /** Speed as a fraction: 1.0 = 100%, 1.1 = 110% faster.
      *  Pitch is kept (granular stretch); far from 100% can sound grainy. */
-    @Volatile var speed: Double = 1.0
+    @Volatile var speed: Double = 1.0,
+    /** Voice-effect stack for this row (v3.22), in order, top first.
+     *  Empty = old songs: the single preset/params above. When the
+     *  stack exists, preset/params mirror layer 1 so older versions
+     *  and plain descriptions still make sense. */
+    val effectLayers: MutableList<VocalEffectLayer> = mutableListOf()
 ) {
-    fun copy(): VocalTrack = VocalTrack(
-        id, name, volume, pan, mute, solo, preset, params.copy(), offsetMs, speed
-    )
+    fun copy(): VocalTrack {
+        val layers = effectLayers.map { it.copy() }.toMutableList()
+        val t = VocalTrack(
+            id, name, volume, pan, mute, solo, preset, params.copy(), offsetMs, speed, layers
+        )
+        if (layers.isNotEmpty()) { t.preset = layers[0].preset; t.params = layers[0].params }
+        return t
+    }
 }
 
 class VocalParams(
@@ -871,7 +934,21 @@ class VocalParams(
     var reverse: Boolean = false,
     var stutter: Float = 0f,
     var vocoderAmount: Float = 0f,       // true filterbank vocoder mix
-    var normalize: Boolean = false
+    var normalize: Boolean = false,
+    // ---- Own live controls (v3.22): each effect its own knob,
+    // 1 = exactly as the preset always sounded, 0 = off, up to
+    // 2 = double. Space still sets the overall echo+reverb send
+    // and Metal the overall ring+crush; these split them apart.
+    var chorusAmount: Float = 1f,        // chorus mix multiplier
+    var delayAmount: Float = 1f,         // echo/delay send multiplier
+    var reverbAmount: Float = 1f,        // reverb send multiplier
+    var ringModAmount: Float = 1f,       // ring-mod part of Metal
+    var bitcrushAmount: Float = 1f,      // bitcrush part of Metal
+    // Pitch correction (generic, v3.22): scale to snap to, and
+    // formant keep. Empty scale = follow correctionMinor, exactly
+    // as old songs behaved.
+    var correctionScale: String = "",
+    var formantKeep: Boolean = false     // keep voice body while pitch moves
 ) {
     fun copy(): VocalParams = VocalParams(
         cluster, grit, metal, space, monster, words, pitchShift, formantShift,
@@ -903,12 +980,20 @@ class VocalParams(
 }
 
 /** A vocal preset the user saved themselves: a base chain plus their macro tweaks. */
-class UserVocalPreset(
+class UserVocalPreset @JvmOverloads constructor(
     var name: String,
     var basePreset: VocalPreset,
-    var params: VocalParams
+    var params: VocalParams,
+    /** Whole stack this saved version carries (v3.22). Empty = a
+     *  single-preset version saved by an older build. */
+    val effectLayers: MutableList<VocalEffectLayer> = mutableListOf()
 ) {
-    fun copy(): UserVocalPreset = UserVocalPreset(name, basePreset, params.copy())
+    fun copy(): UserVocalPreset {
+        val layers = effectLayers.map { it.copy() }.toMutableList()
+        val u = UserVocalPreset(name, basePreset, params.copy(), layers)
+        if (layers.isNotEmpty()) { u.basePreset = layers[0].preset; u.params = layers[0].params }
+        return u
+    }
 }
 
 /**
@@ -918,7 +1003,7 @@ class UserVocalPreset(
  * editable placement: where it starts, trim, looping, pitch, speed,
  * volume/pan, effect sends, and optionally a vocal preset over it.
  */
-class AudioClip(
+class AudioClip @JvmOverloads constructor(
     var fileName: String,
     var displayName: String,
     var startBar: Int = 0,
@@ -951,14 +1036,21 @@ class AudioClip(
     var fadeOutSec: Double = 0.0,
     var reversed: Boolean = false,
     /** Time-stretch keeping pitch: 1 = normal, 2 = twice as long. */
-    var stretch: Double = 1.0
+    var stretch: Double = 1.0,
+    /** Voice-effect stack over this clip (v3.22). Empty = single preset. */
+    val effectLayers: MutableList<VocalEffectLayer> = mutableListOf()
 ) {
-    fun copy(): AudioClip = AudioClip(
-        fileName, displayName, startBar, startStepOffset, trimStartSec, trimEndSec,
-        loopCount, volume, pan, pitchSemitones, speed, useVocalPreset, preset,
-        params.copy(), delaySend, reverbSend, chorusSend, durationSec,
-        fadeInSec, fadeOutSec, reversed, stretch
-    )
+    fun copy(): AudioClip {
+        val layers = effectLayers.map { it.copy() }.toMutableList()
+        val c = AudioClip(
+            fileName, displayName, startBar, startStepOffset, trimStartSec, trimEndSec,
+            loopCount, volume, pan, pitchSemitones, speed, useVocalPreset, preset,
+            params.copy(), delaySend, reverbSend, chorusSend, durationSec,
+            fadeInSec, fadeOutSec, reversed, stretch, layers
+        )
+        if (layers.isNotEmpty()) { c.preset = layers[0].preset; c.params = layers[0].params }
+        return c
+    }
 
     /** Seconds one play-through of the trimmed, speed-adjusted piece lasts. */
     fun playLengthSec(): Double {
