@@ -2,7 +2,7 @@
 set -e
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.21
+V=3.22
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
 cd build/classes && $JAVA_HOME/bin/jar cfe ../../staging/app/DarkToneDAW-Lite.jar com.bunny.darktonedawlite.desktop.Main . >/dev/null && cd ../..
@@ -20,6 +20,10 @@ exec "$DIR/runtime/bin/java" -jar "$DIR/DarkToneDAW-Lite.jar" "$@"
 SH
 chmod +x staging/linux/DarkToneDAW-Lite/DarkToneDAW-Lite
 cp icon.png staging/linux/DarkToneDAW-Lite/ 2>/dev/null || true
+# Permissions (Dec 18 2026): a normal user must be able to read
+# and run everything — the 3.21 .deb shipped root-locked files
+# and Ubuntu users got Permission denied.
+chmod -R a+rX staging/linux/DarkToneDAW-Lite
 tar -czf dist/DarkToneDAW-Lite-$V-linux-x64.tar.gz -C staging/linux DarkToneDAW-Lite
 # deb + rpm via fpm
 mkdir -p staging/pkgroot/opt staging/pkgroot/usr/share/applications staging/pkgroot/usr/share/icons/hicolor/256x256/apps
@@ -34,9 +38,10 @@ Icon=darktonedaw-lite
 Type=Application
 Categories=AudioVideo;Audio;Music;
 DT
+chmod -R a+rX staging/pkgroot
 export PATH=$HOME/workspace/editor-build/tool-debs/bin:$PATH
 FPM=$(ls $HOME/.cache/electron-builder/fpm@2.1.4/*/fpm | head -1)
-"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 36 vocal presets, offline, no account, no ads." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
+"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 48 vocal presets, offline, no account, no ads." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
 "$FPM" -s dir -t rpm -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-x86_64.rpm opt usr
 # AppImage: AppDir + mksquashfs + runtime
 mkdir -p staging/AppDir/usr
@@ -49,6 +54,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 exec "$DIR/usr/DarkToneDAW-Lite/DarkToneDAW-Lite" "$@"
 SH
 chmod +x staging/AppDir/AppRun
+chmod -R a+rX staging/AppDir
 MKSQ=$(find $HOME/.cache/electron-builder/appimage-12.0.1 -path '*linux-x64/mksquashfs' | head -1)
 RUNTIME=$(find $HOME/.cache/electron-builder/appimage-12.0.1 -path '*runtime-x64*' -type f | head -1)
 "$MKSQ" staging/AppDir staging/app.squashfs -root-owned -noappend -comp gzip >/dev/null
@@ -78,13 +84,13 @@ BAT
 python3 - <<'PY'
 import zipfile,pathlib
 src=pathlib.Path('staging/win/DarkToneDAW-Lite')
-with zipfile.ZipFile('dist/DarkToneDAW-Lite-3.21-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile('dist/DarkToneDAW-Lite-3.22-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
     for p in src.rglob('*'):
         if p.is_file(): z.write(p, 'DarkToneDAW-Lite/'+str(p.relative_to(src)))
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "DarkToneDAW Lite"
-OutFile "../dist/DarkToneDAW-Lite-3.21-Setup.exe"
+OutFile "../dist/DarkToneDAW-Lite-3.22-Setup.exe"
 InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
 RequestExecutionLevel admin
 Page directory
