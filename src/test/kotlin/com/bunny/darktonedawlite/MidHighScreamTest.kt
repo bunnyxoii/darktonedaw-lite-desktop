@@ -57,7 +57,7 @@ class MidHighScreamTest {
             ),
             (mid + high).map { it.displayName }
         )
-        assertEquals(36, VocalPreset.values().size)
+        assertEquals(48, VocalPreset.values().size)
     }
 
     @Test
