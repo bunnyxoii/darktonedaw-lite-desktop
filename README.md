@@ -75,6 +75,31 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.23 — your folders: Songs, Projects, Vocals, Exports
+- **Choose a folder for each kind of file** (Project tab →
+  **Your folders**, or File → Your Folders): **Songs** (Save/Open
+  Song), **Projects** (project bundle ZIPs and loading project/ZIP
+  files), **Vocals** (loading vocal audio, exporting a vocal, and
+  where recorded takes are kept) and **Exports** (mix WAV, stems
+  ZIP, MIDI, pattern loop and synth WAV).
+- **Every save/load window opens in that kind's folder** — your
+  chosen folder first, otherwise where that kind was last saved
+  or loaded from. Save windows start with a sensible name already
+  filled in (your song's name) and ask plainly before replacing a
+  file that is already there.
+- **Recent — load again with one tap:** the Project tab lists your
+  recent songs, projects and vocals. A file that is gone is taken
+  off the list in plain words; nothing else changes.
+- **Plain fallback, never an error:** if a chosen or remembered
+  folder is gone (drive unplugged, folder deleted), the window
+  opens in the default folder inside `DarkToneDAWLite` in your
+  home folder instead and says so. **Use Default** puts any kind
+  back to its default folder. Recorded vocals in your chosen
+  Vocals folder are found again next start, and old takes in the
+  default folder are never lost.
+- Same sounds, same songs. Old songs load and sound exactly as
+  before, and song files still move between phone and PC.
+
 ## New in v3.22 — voice effect layers: stack, reorder, bake, bake again
 - **🧱 Voice effect layers:** every vocal row now has a plain list of
   effect layers, in order, top first. Layer 1 hears your recording,

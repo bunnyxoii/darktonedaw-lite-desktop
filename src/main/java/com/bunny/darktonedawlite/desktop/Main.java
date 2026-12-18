@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.22 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.23 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.22";
+    static final String VERSION = "3.23";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -124,6 +124,9 @@ public class Main {
     int recTrackIndex=0, recFromTab=0; double recStartStep=0;
     volatile boolean recStartCaptured=false;
     boolean screenshotMode=false;
+    // Your folders (v3.23): Songs / Projects / Vocals / Exports
+    // each remember their own folder + recent files.
+    FolderPrefs folderPrefs = new FolderPrefs();
     // theme
     Color bg = new Color(18,14,22), panel = new Color(34,24,48), accent = new Color(255,60,90), fg = new Color(240,235,245);
     String themeName = "Violet Dark";
@@ -292,6 +295,34 @@ public class Main {
             && stackRoundtrip==3
             && StudioTools.INSTANCE.getCORRECTION_SCALES().size()==8
             && VocalPreset.values().length==48;
+        // v3.23 your-folders probe: each kind its own folder,
+        // recent remembered, plain fallback when a folder is
+        // gone, encode/decode roundtrip, and a real song file
+        // saved into the chosen Songs folder and loaded back.
+        FolderPrefs fp=new FolderPrefs()
+            .withChosen(FolderKind.SONG,"/music/My Songs")
+            .withChosen(FolderKind.PROJECT,"/music/projects")
+            .withChosen(FolderKind.VOCALS,"/music/vox")
+            .withChosen(FolderKind.EXPORTS,"/music/out")
+            .withRecentFile(FolderKind.SONG,"/music/recent/Last Song.json");
+        FolderPrefs fpBack=FolderPrefs.Companion.decode(FolderPrefs.Companion.encode(fp));
+        boolean foldersOk=fpBack.getChosen().equals(fp.getChosen())
+            && fpBack.getRecentFiles().equals(fp.getRecentFiles())
+            && fp.startFolder(FolderKind.VOCALS,"/def/vocals",x->true).equals("/music/vox")
+            && fp.startFolder(FolderKind.EXPORTS,"/def/exports",x->false).equals("/def/exports")
+            && fp.fellBack(FolderKind.EXPORTS,"/def/exports",x->false)
+            && !new FolderPrefs().fellBack(FolderKind.SONG,"/def/songs",x->false)
+            && fp.startFolder(FolderKind.SONG,"/def/songs",x->x.equals("/music/recent")).equals("/music/recent");
+        try{
+            Path tmpDir=Files.createTempDirectory("darktone-folders-selftest");
+            Project fpSong=DemoProject.INSTANCE.create(); fpSong.setName("Folder Song");
+            Path songFile=tmpDir.resolve(FolderPrefs.Companion.safeFileName(fpSong.getName(),"json"));
+            Files.writeString(songFile,ProjectIO.INSTANCE.save(fpSong));
+            Project fpLoaded=ProjectIO.INSTANCE.load(Files.readString(songFile));
+            foldersOk=foldersOk && fpLoaded.getName().equals("Folder Song")
+                && fpLoaded.getPatterns().size()==fpSong.getPatterns().size();
+            Files.deleteIfExists(songFile); Files.deleteIfExists(tmpDir);
+        }catch(Exception e){ foldersOk=false; }
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -312,7 +343,8 @@ public class Main {
           +" heldOk="+heldOk+" heldLateRms="+heldLate+" heldBendEvents="+bendEvents
           +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size()
           +" stackOk="+stackOk+" stackOrder="+stackOrder
-          +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak);
+          +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak
+          +" foldersOk="+foldersOk);
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=48
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
@@ -323,7 +355,7 @@ public class Main {
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
           || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
-          || !stackOk) System.exit(1);
+          || !stackOk || !foldersOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -404,7 +436,21 @@ public class Main {
     void changed(){ autosave(); refreshAll(); }
     void loadSavedAudio(){
         for (String sub : new String[]{"vocals","clips","samples"}) {
-            Path dir = homeDir().resolve(sub); if(!Files.isDirectory(dir)) continue;
+          // Vocals may live in your chosen Vocals folder (v3.23)
+          // or a recent one — look in all of them, newest last so
+          // the newest copy of a take wins. Old takes in the
+          // default folder are never lost.
+          java.util.List<Path> dirs=new ArrayList<>();
+          dirs.add(homeDir().resolve(sub));
+          if(sub.equals("vocals")){
+              java.util.List<String> recent=folderPrefs.getRecentFolders()
+                  .getOrDefault(FolderKind.VOCALS,List.of());
+              for(int i=recent.size()-1;i>=0;i--) dirs.add(Paths.get(recent.get(i)));
+              String chosen=folderPrefs.chosenFolder(FolderKind.VOCALS);
+              if(chosen!=null) dirs.add(Paths.get(chosen));
+          }
+          for(Path dir : dirs) {
+            if(!Files.isDirectory(dir)) continue;
             try (var stream = Files.list(dir)) { stream.filter(f->f.toString().toLowerCase().endsWith(".wav")).forEach(f->{
                 try{ byte[] b=Files.readAllBytes(f); String n=f.getFileName().toString();
                     if(sub.equals("vocals")) vocalAudio.put(n, AudioTools.INSTANCE.decodeWavToMono48k(b));
@@ -412,9 +458,11 @@ public class Main {
                     else sampleAudio.put(n, AudioTools.INSTANCE.decodeWavToStereo48k(b));
                 }catch(Exception ignored){}
             }); } catch(Exception ignored){}
+          }
         }
     }
     void build() {
+        loadFolderPrefs();
         loadSavedAudio();
         if(!screenshotMode) for(String name:new String[]{"autosave.json","autosave-prev.json"}) try{ Path auto=homeDir().resolve(name);
             if(Files.exists(auto)){ Project p=ProjectIO.INSTANCE.load(Files.readString(auto));
@@ -543,6 +591,7 @@ public class Main {
         file.add(item("Load From Other Places (audio / MIDI / sample / vocal / zip)…",e->importAny("any")));
         file.add(item("Export Mix WAV…",e->exportWav())); file.add(item("Export Stems ZIP…",e->exportStems()));
         file.add(item("Export MIDI (song)…",e->exportMidi(true))); file.add(item("Export MIDI (pattern)…",e->exportMidi(false)));
+        file.add(item("Your Folders — Songs / Projects / Vocals / Exports…",e->tabs.setSelectedIndex(TAB_PROJECT)));
         file.add(item("Report a problem (email)",e->reportProblem())); mb.add(file);
         JMenu edit=new JMenu("Edit");
         edit.add(item("Undo",e->undo())); edit.add(item("Redo",e->redo()));
@@ -2909,6 +2958,30 @@ public class Main {
         root.add(flow(btn("Export Mix WAV…",e->exportWav()),btn("Export Stems ZIP…",e->exportStems()),
             btn("Export MIDI (song)…",e->exportMidi(true)),btn("Export MIDI (pattern)…",e->exportMidi(false)),
             btn("Export Pattern Loop WAV…",e->exportPatternLoop())));
+        root.add(head("Your folders — where things save and load"));
+        root.add(lab("Pick a folder for each kind of file. Save and load windows open there from then on, and remember where you last saved or loaded. If a folder is gone (drive unplugged, folder deleted), the window opens in the default folder instead — nothing breaks, just pick a new folder here."));
+        for(FolderKind kind:FolderKind.values()){
+            String chosen=folderPrefs.chosenFolder(kind);
+            String where=chosen!=null?chosen:defaultFolder(kind)+" (default — not chosen yet)";
+            root.add(flow(lab(kind.getLabel()+" folder: "+where),
+                btn("Choose "+kind.getLabel()+" Folder…",e->chooseFolder(kind)),
+                btn("Use Default",e->clearFolder(kind))));
+        }
+        boolean anyRecent=false;
+        for(FolderKind kind:new FolderKind[]{FolderKind.SONG,FolderKind.PROJECT,FolderKind.VOCALS})
+            if(!folderPrefs.getRecentFiles().getOrDefault(kind,List.of()).isEmpty()) anyRecent=true;
+        if(anyRecent){
+            root.add(head("Recent — load again with one tap"));
+            for(FolderKind kind:new FolderKind[]{FolderKind.SONG,FolderKind.PROJECT,FolderKind.VOCALS}){
+                java.util.List<String> recents=folderPrefs.getRecentFiles().getOrDefault(kind,List.of());
+                for(int i=0;i<Math.min(5,recents.size());i++){
+                    String path=recents.get(i);
+                    String recentName=Paths.get(path).getFileName()==null?path:Paths.get(path).getFileName().toString();
+                    root.add(flow(lab(kind.getLabel()+": "+recentName),
+                        btn("Load",e->openRecent(kind,path))));
+                }
+            }
+        }
         root.add(head("Audio, MIDI and tools"));
         root.add(flow(btn("Audio Settings (device + buffer)…",e->audioSettingsDialog()),
             btn("MIDI Controller…",e->midiDialog()),
@@ -2971,7 +3044,8 @@ public class Main {
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
           +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"
           +"6. Synth: 260 free sounds, search + categories, layers/split, record synth over grid+vocals. Keys|Synth switch picks what the computer keyboard plays.\n"
-          +"7. Loops: editable starting beats. Project: save, load, export, audio/MIDI settings.\n\n"
+          +"7. Loops: editable starting beats. Project: save, load, export, audio/MIDI settings.\n"
+          +"   Project → Your folders: choose where Songs, Projects, Vocals and Exports save and load. Each kind remembers its own folder and your recent files; if a folder is gone, the window opens in the default folder instead.\n\n"
           +"Your pattern only changes when YOU change it. Everything autosaves.");
     }
     void reportProblem(){ info("Email zoeflapjacks@gmail.com\nSubject: DarkToneDAW Lite desktop "+VERSION+" problem report\n"
@@ -3209,25 +3283,111 @@ public class Main {
         newSession(); changed(); status("Whole mix saved in My Vocals on "+track().getName()+": "+name);
     }
     // ---------- files: import / export ----------
-    File pick(boolean save){ JFileChooser fc=new JFileChooser();
+    // Your folders (v3.23): Songs, Projects, Vocals and Exports
+    // each open in their own chosen folder, remember recent
+    // files/folders, and fall back plainly to the default folder
+    // (inside ~/DarkToneDAWLite) when a remembered folder is gone.
+    Path defaultFolder(FolderKind kind){ return homeDir().resolve(kind.getDefaultSub()); }
+    Path folderPrefsFile(){ return homeDir().resolve("folders.txt"); }
+    void loadFolderPrefs(){ try{ Path f=folderPrefsFile();
+        if(Files.exists(f)) folderPrefs=FolderPrefs.Companion.decode(Files.readString(f));
+        }catch(Throwable ignored){ folderPrefs=new FolderPrefs(); } }
+    void persistFolderPrefs(){ try{ Files.createDirectories(homeDir());
+        Files.writeString(folderPrefsFile(),FolderPrefs.Companion.encode(folderPrefs));
+        }catch(Throwable ignored){} }
+    String startFolderPath(FolderKind kind){
+        Path def=defaultFolder(kind);
+        try{ Files.createDirectories(def); }catch(Exception ignored){}
+        kotlin.jvm.functions.Function1<String,Boolean> isDir=p->{
+            try{ return Files.isDirectory(Paths.get(p)); }catch(Exception e){ return false; } };
+        if(folderPrefs.fellBack(kind,def.toString(),isDir))
+            status("Your "+kind.getLabel()+" folder is not there any more, so this window opened in "
+                +def+" instead. Pick a new folder in Project → Your folders whenever you like.");
+        return folderPrefs.startFolder(kind,def.toString(),isDir);
+    }
+    void rememberFile(FolderKind kind,File f){
+        folderPrefs=folderPrefs.withRecentFile(kind,f.getAbsolutePath()); persistFolderPrefs(); }
+    void chooseFolder(FolderKind kind){
+        JFileChooser fc=new JFileChooser(startFolderPath(kind));
+        fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        fc.setDialogTitle("Choose your "+kind.getLabel()+" folder");
+        if(fc.showOpenDialog(frame)!=JFileChooser.APPROVE_OPTION) return;
+        File dir=fc.getSelectedFile(); if(dir==null) return;
+        folderPrefs=folderPrefs.withChosen(kind,dir.getAbsolutePath()); persistFolderPrefs();
+        if(kind==FolderKind.VOCALS){ loadSavedAudio(); newSession(); }
+        refreshAll();
+        status(kind.getLabel()+" will save and load from "+dir.getAbsolutePath()+" from now on.");
+    }
+    void clearFolder(FolderKind kind){
+        folderPrefs=folderPrefs.withChosen(kind,null); persistFolderPrefs(); refreshAll();
+        status(kind.getLabel()+" folder is back to the default: "+defaultFolder(kind));
+    }
+    void openRecent(FolderKind kind,String path){
+        File f=new File(path);
+        if(!f.isFile()){
+            folderPrefs=folderPrefs.withoutRecentFile(kind,path); persistFolderPrefs(); refreshAll();
+            status("That file is not there any more: "+path+" — taken off Recent. Nothing else changed.");
+            return;
+        }
+        rememberFile(kind,f);
+        if(kind==FolderKind.SONG) openProjectFile(f);
+        else if(kind==FolderKind.VOCALS) importFile("vocal",f);
+        else importFile("project",f);
+    }
+    File pick(boolean save,FolderKind kind,String suggested,String title){
+        String start=startFolderPath(kind);
+        JFileChooser fc=new JFileChooser(start);
+        fc.setDialogTitle(title);
+        if(suggested!=null) fc.setSelectedFile(new File(start,suggested));
         int r=save?fc.showSaveDialog(frame):fc.showOpenDialog(frame);
-        return r==JFileChooser.APPROVE_OPTION?fc.getSelectedFile():null; }
+        if(r!=JFileChooser.APPROVE_OPTION) return null;
+        File f=fc.getSelectedFile(); if(f==null) return null;
+        if(save&&suggested!=null&&!f.getName().contains(".")){
+            int dot=suggested.lastIndexOf('.');
+            if(dot>0) f=new File(f.getParentFile(),f.getName()+suggested.substring(dot));
+        }
+        if(save&&f.exists()&&!confirm(f.getName()+" is already in that folder. Replace it?")) return null;
+        rememberFile(kind,f);
+        return f;
+    }
     void saveAudioFile(String sub,String file,float[] samples,int channels){
-        try{ Path dir=homeDir().resolve(sub); Files.createDirectories(dir); writeWav(dir.resolve(file),samples,channels); }catch(Exception ignored){}
+        // Recorded vocals go in your chosen Vocals folder (v3.23);
+        // if that folder cannot be made, the default folder is
+        // used instead so a take is never lost.
+        Path dir=homeDir().resolve(sub);
+        if(sub.equals("vocals")){
+            String chosen=folderPrefs.chosenFolder(FolderKind.VOCALS);
+            if(chosen!=null) dir=Paths.get(chosen);
+        }
+        try{ Files.createDirectories(dir); writeWav(dir.resolve(file),samples,channels); }
+        catch(Exception e){
+            try{ Path def=homeDir().resolve(sub); Files.createDirectories(def);
+                writeWav(def.resolve(file),samples,channels); }catch(Exception ignored){}
+        }
     }
     static void writeWav(Path path,float[] interleaved,int channels) throws IOException {
         Files.write(path,WavIO.INSTANCE.writeInterleaved(interleaved,48000,channels));
     }
-    void saveProject(){ File f=pick(true); if(f==null)return;
-        try{ Files.writeString(f.toPath(),ProjectIO.INSTANCE.save(project)); status("Saved "+f.getName()); }
+    void saveProject(){ File f=pick(true,FolderKind.SONG,
+            FolderPrefs.Companion.safeFileName(project.getName(),"json"),"Save Song"); if(f==null)return;
+        try{ Files.writeString(f.toPath(),ProjectIO.INSTANCE.save(project));
+            status("Saved song "+f.getName()+" in "+f.getParent()); }
         catch(Exception e){ status(e.getMessage()); } }
-    void openProject(){ File f=pick(false); if(f==null)return;
+    void openProject(){ File f=pick(false,FolderKind.SONG,null,"Load Song"); if(f==null)return;
+        openProjectFile(f); }
+    void openProjectFile(File f){
         try{ autosave(); pushUndo(); String json=Files.readString(f.toPath());
             withAudioLock(()->{ project=ProjectIO.INSTANCE.load(json);
             VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); }); changed(); status("Opened "+f.getName()); }
         catch(Exception e){ status("Could not open that project: "+e.getMessage()); } }
     void importAny(String purpose){
-        File f=pick(false); if(f==null)return;
+        FolderKind kind=purpose.equals("vocal")?FolderKind.VOCALS:FolderKind.PROJECT;
+        String title=purpose.equals("vocal")?"Load Vocal Audio"
+            :purpose.equals("project")?"Load Project / ZIP":"Load From Other Places";
+        File f=pick(false,kind,null,title); if(f==null)return;
+        importFile(purpose,f);
+    }
+    void importFile(String purpose,File f){
         new Thread(()->{ try{
             byte[] bytes=Files.readAllBytes(f.toPath()); String name=f.getName();
             ImportKind kind=ImportDetect.INSTANCE.detect(bytes,name);
@@ -3309,7 +3469,8 @@ public class Main {
                 status("Audio clip loaded at bar 1: "+name+". Edit Clip to trim/loop/pitch it."); }
         }
     }
-    void exportWav(){ File f=pick(true); if(f==null)return;
+    void exportWav(){ File f=pick(true,FolderKind.EXPORTS,
+            FolderPrefs.Companion.safeFileName(project.getName()+" mix","wav"),"Export Mix WAV"); if(f==null)return;
         status("Exporting mix…");
         new Thread(()->{ try{ float[] a=Engine.INSTANCE.renderProject(project,vocalAudio,clipAudio,sampleAudio,Map.of());
             var mastered=StudioTools.INSTANCE.master(a,48000,project.getMasterPreset(),project.getExportNormalize(),project.getExportFadeOut());
@@ -3320,11 +3481,13 @@ public class Main {
                 20*Math.log10(Math.max(pk,1e-6)),20*Math.log10(Math.max(rms,1e-6)));
             SwingUtilities.invokeLater(()->status("Exported mix WAV: "+f.getName()+" ("+loud+").")); }
             catch(Exception e){ SwingUtilities.invokeLater(()->status("Export failed: "+e.getMessage())); } }).start(); }
-    void exportPatternLoop(){ File f=pick(true); if(f==null)return;
+    void exportPatternLoop(){ File f=pick(true,FolderKind.EXPORTS,
+            FolderPrefs.Companion.safeFileName(pattern().getName()+" loop","wav"),"Export Pattern Loop WAV"); if(f==null)return;
         new Thread(()->{ try{ float[] a=Engine.INSTANCE.renderPatternLoop(project,selPattern,4,vocalAudio,clipAudio,sampleAudio);
             writeWav(f.toPath(),a,2); SwingUtilities.invokeLater(()->status("Exported pattern loop WAV.")); }
             catch(Exception e){ SwingUtilities.invokeLater(()->status("Export failed: "+e.getMessage())); } }).start(); }
-    void exportStems(){ File f=pick(true); if(f==null)return;
+    void exportStems(){ File f=pick(true,FolderKind.EXPORTS,
+            FolderPrefs.Companion.safeFileName(project.getName()+" stems","zip"),"Export Stems ZIP"); if(f==null)return;
         status("Exporting stems…");
         new Thread(()->{ try(ZipOutputStream z=new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(f.toPath())))){
             addZip(z,"music.wav",Engine.INSTANCE.renderMusicStem(project,vocalAudio,clipAudio,sampleAudio,Map.of()));
@@ -3341,17 +3504,22 @@ public class Main {
         }catch(Exception e){ SwingUtilities.invokeLater(()->status("Stems failed: "+e.getMessage())); } }).start(); }
     void addZip(ZipOutputStream z,String name,float[] stereo) throws IOException {
         z.putNextEntry(new ZipEntry(name)); z.write(WavIO.INSTANCE.writeInterleaved(stereo,48000,2)); z.closeEntry(); }
-    void exportMidi(boolean song){ File f=pick(true); if(f==null)return;
+    void exportMidi(boolean song){ File f=pick(true,FolderKind.EXPORTS,
+            FolderPrefs.Companion.safeFileName(project.getName()+(song?"":" pattern"),"mid"),
+            song?"Export MIDI (song)":"Export MIDI (pattern)"); if(f==null)return;
         try{ Files.write(f.toPath(),song?MidiExport.INSTANCE.exportSong(project):MidiExport.INSTANCE.exportPattern(project,selPattern));
             status("Exported MIDI: "+f.getName()); }catch(Exception e){ status(e.getMessage()); } }
-    void exportClip(VocalClip c){ File f=pick(true); if(f==null)return;
+    void exportClip(VocalClip c){ File f=pick(true,FolderKind.VOCALS,
+            FolderPrefs.Companion.safeFileName(c.getFileName(),"wav"),"Export Vocal WAV"); if(f==null)return;
         float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal could not be found.");return;}
         VocalTrack owner=trackForClip(c);
         new Thread(()->{ try{ float[] out=LiveVocalKt.bakeVocalStack(a,
                 VocalStack.INSTANCE.effective(owner),project.getBpm(),48000);
             writeWav(f.toPath(),out,2); SwingUtilities.invokeLater(()->status("Exported vocal WAV.")); }
             catch(Exception e){ SwingUtilities.invokeLater(()->status(e.getMessage())); } }).start(); }
-    void exportBundle(){ File f=pick(true); if(f==null)return;
+    void exportBundle(){ File f=pick(true,FolderKind.PROJECT,
+            FolderPrefs.Companion.safeFileName(project.getName()+" bundle","zip"),
+            "Save Project Bundle ZIP (with vocals/clips)"); if(f==null)return;
         new Thread(()->{ try{ Map<String,byte[]> media=new HashMap<>();
             vocalAudio.forEach((n,a)->media.put(n,WavIO.INSTANCE.writeInterleaved(a,48000,1)));
             clipAudio.forEach((n,a)->media.putIfAbsent(n,WavIO.INSTANCE.writeInterleaved(a,48000,2)));
@@ -3572,7 +3740,8 @@ public class Main {
                     synthLayered=song.getLayered(); synthLayersOn=song.getLayered()!=null;
                     synthTarget=true; changed();}),
                 btn("Freeze To Clip",e->freezeSynthSong(song)),
-                btn("Export WAV",e->{File f=pick(true); if(f!=null) try{
+                btn("Export WAV",e->{File f=pick(true,FolderKind.EXPORTS,
+                    FolderPrefs.Companion.safeFileName(song.getName(),"wav"),"Export Synth WAV"); if(f!=null) try{
                     writeWav(f.toPath(),DesktopSynth.INSTANCE.renderSong(song,project.getBpm()),2);
                     status("Exported synth WAV: "+f.getName());}catch(Exception ex){status(ex.getMessage());}}),
                 btn("Rename",e->{String n=ask("Name:",song.getName()); if(n!=null){
