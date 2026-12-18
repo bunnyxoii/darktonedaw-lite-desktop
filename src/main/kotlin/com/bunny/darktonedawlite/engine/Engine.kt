@@ -42,8 +42,25 @@ private class VocalPlayback(
     /** The named vocal track this take sits on (own vol/pan/effects). */
     val track: VocalTrack? = null
 ) {
-    val processor = LiveVocalProcessor(track?.preset ?: clip.preset).apply {
+    val processor = LiveVocalStackProcessor().apply {
         rawPeak = raw.maxOfOrNull { abs(it) } ?: 0f
+    }
+    // Legacy single-preset layer, reused so an old song with no
+    // stack allocates nothing per block and sounds as before.
+    private val legacyLayer = VocalEffectLayer(
+        (track?.preset ?: clip.preset).displayName,
+        track?.preset ?: clip.preset,
+        track?.params ?: clip.params
+    )
+
+    /** The stack as it stands right now (live edits included). */
+    fun layers(): List<VocalEffectLayer> {
+        val stack = track?.effectLayers ?: clip.effectLayers
+        if (stack.isNotEmpty()) return stack.toList()
+        legacyLayer.preset = track?.preset ?: clip.preset
+        legacyLayer.params = track?.params ?: clip.params
+        legacyLayer.name = legacyLayer.preset.displayName
+        return listOf(legacyLayer)
     }
 }
 
@@ -1099,20 +1116,17 @@ class RenderSession(
                     // so unmuting lands back in place.
                     vp.posSamples += numSamples
                     if (vp.posSamples >= vocalBlockSamples(vp.clip, vp.raw.size) +
-                        vp.processor.tailSamples(vp.track?.params ?: vp.clip.params)
+                        vp.processor.tailSamples(vp.layers())
                     ) vIter.remove()
                     continue
                 }
-                // The track's own effects shape every take on it.
-                // Hear Original: raw recording, no effect at all.
-                val params = if (vocalBypass) {
-                    VocalParams(cluster = 0f, grit = 0f, metal = 0f,
-                        space = 0f, monster = 0f, words = 1f)
-                } else vp.track?.params ?: vp.clip.params
-                vp.processor.setPreset(
-                    if (vocalBypass) VocalPreset.CLEAN
-                    else vp.track?.preset ?: vp.clip.preset
-                )
+                // The track's own effect stack shapes every take
+                // on it, in order, read fresh this block: adding,
+                // removing, reordering, bypassing or tweaking a
+                // layer is heard right away. Hear Original: raw
+                // recording, no layer at all.
+                val layers = vp.layers()
+                val reverse = !vocalBypass && VocalStack.reverses(layers)
                 val raw = vp.raw
                 // The block's grid length cuts the sound (the effect
                 // tail still rings out after it, like a music block).
@@ -1120,11 +1134,12 @@ class RenderSession(
                 for (i in 0 until numSamples) {
                     val pos = vp.posSamples + i
                     vocalInBuf[i] = if (pos in raw.indices && pos < blockSamples) {
-                        if (params.reverse) raw[blockSamples - 1 - pos] else raw[pos]
+                        if (reverse) raw[blockSamples - 1 - pos] else raw[pos]
                     } else 0f
                 }
                 vp.processor.processBlock(
-                    vocalInBuf, 0, numSamples, params, project.bpm, vocalOutBuf, 0
+                    vocalInBuf, 0, numSamples, layers, project.bpm, vocalOutBuf, 0,
+                    bypassAll = vocalBypass
                 )
                 val volume = vp.clip.volume * (vp.track?.volume ?: 1f)
                 val panTmp = FloatArray(2)
@@ -1136,7 +1151,7 @@ class RenderSession(
                     mixBuf[i * 2 + 1] += vocalOutBuf[i * 2 + 1] * gainR
                 }
                 vp.posSamples += numSamples
-                if (vp.posSamples >= blockSamples + vp.processor.tailSamples(params)) {
+                if (vp.posSamples >= blockSamples + vp.processor.tailSamples(layers)) {
                     vIter.remove()
                 }
             }
