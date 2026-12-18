@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.4 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.5 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "2.4.4";
+    static final String VERSION = "2.4.5";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -31,6 +31,13 @@ public class Main {
     RenderSession session;
     volatile boolean playing = false;
     Thread audioThread;
+    // Crash fix (Dec 17 2026): loading a demo/template/loop/project
+    // mutated the project on the UI thread while the audio thread
+    // was iterating those same lists to play — a race. Loads now
+    // mutate under this lock, and the audio thread renders each
+    // block under it, so the two can never overlap.
+    final Object audioLock = new Object();
+    void withAudioLock(Runnable r){ synchronized(audioLock){ r.run(); } }
     int selRow = 5, octave = 4, selPattern = 0, selTrack = 0, selClip = -1, selAudioClip = -1;
     final Map<String,float[]> vocalAudio = new LinkedHashMap<>();
     final Map<String,float[]> clipAudio = new LinkedHashMap<>();
@@ -299,10 +306,21 @@ public class Main {
     Channel channel(){ Pattern p=pattern(); selRow=Math.max(0,Math.min(selRow,p.getChannels().size()-1)); return p.getChannels().get(selRow); }
     VocalTrack track(){ VocalGridRows.INSTANCE.ensure(project); selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1)); return project.getVocalTracks().get(selTrack); }
     Path homeDir(){ return Paths.get(System.getProperty("user.home"),"DarkToneDAWLite"); }
-    void newSession(){ session = new RenderSession(project, vocalAudio, clipAudio, sampleAudio); session.setPatternIndex(selPattern); }
+    void newSession(){ withAudioLock(()->{ session = new RenderSession(project, vocalAudio, clipAudio, sampleAudio); session.setPatternIndex(selPattern); }); }
     void status(String s){ SwingUtilities.invokeLater(()->status.setText(s)); }
     void pushUndo(){ try{ undoStack.push(ProjectIO.INSTANCE.save(project)); while(undoStack.size()>60) undoStack.removeLast(); redoStack.clear(); }catch(Exception ignored){} }
-    void autosave(){ try{ Files.createDirectories(homeDir()); Files.writeString(homeDir().resolve("autosave.json"), ProjectIO.INSTANCE.save(project)); }catch(Exception ignored){} }
+    void autosave(){ try{ Files.createDirectories(homeDir());
+            // Crash-safe (Dec 17 2026): write to a temp file, keep the
+            // previous autosave as autosave-prev.json, then move into
+            // place — a crash mid-write can never corrupt the only copy
+            // of somebody's song, and restore falls back to the prev.
+            Path dir=homeDir(), tmp=dir.resolve("autosave.tmp.json");
+            Files.writeString(tmp, ProjectIO.INSTANCE.save(project));
+            Path cur=dir.resolve("autosave.json");
+            if(Files.exists(cur)) Files.copy(cur, dir.resolve("autosave-prev.json"), StandardCopyOption.REPLACE_EXISTING);
+            try{ Files.move(tmp, cur, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch(Exception atomicUnsupported){ Files.move(tmp, cur, StandardCopyOption.REPLACE_EXISTING); } }
+        catch(Throwable ignored){ /* Autosave must never crash the app — Throwable, so an OutOfMemoryError cannot kill it. */ } }
     void changed(){ autosave(); refreshAll(); }
     void loadSavedAudio(){
         for (String sub : new String[]{"vocals","clips","samples"}) {
@@ -318,9 +336,10 @@ public class Main {
     }
     void build() {
         loadSavedAudio();
-        if(!screenshotMode) try{ Path auto=homeDir().resolve("autosave.json");
-            if(Files.exists(auto)){ Project p=ProjectIO.INSTANCE.load(Files.readString(auto)); if(!p.getPatterns().isEmpty()) project=p; }
-        }catch(Exception ignored){}
+        if(!screenshotMode) for(String name:new String[]{"autosave.json","autosave-prev.json"}) try{ Path auto=homeDir().resolve(name);
+            if(Files.exists(auto)){ Project p=ProjectIO.INSTANCE.load(Files.readString(auto));
+                if(!p.getPatterns().isEmpty()){ project=p; break; } }
+        }catch(Throwable ignored){ /* corrupt autosave: fall back to prev, never crash on start */ }
         VocalGridRows.INSTANCE.ensure(project);
         newSession();
         for(int i=0;i<WHITE.length();i++) keyMap.put(WHITE.charAt(i), WHITE_OFF[i]);
@@ -459,9 +478,13 @@ public class Main {
     }
     void pushUndoSnapshot(String snap){ undoStack.push(snap); while(undoStack.size()>60) undoStack.removeLast(); redoStack.clear(); }
     void undo(){ if(undoStack.isEmpty()){status("Nothing to undo.");return;} redoStack.push(ProjectIO.INSTANCE.save(project));
-        project=ProjectIO.INSTANCE.load(undoStack.pop()); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); changed(); status("Undone."); }
+        String snap=undoStack.pop();
+        withAudioLock(()->{ project=ProjectIO.INSTANCE.load(snap); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); });
+        changed(); status("Undone."); }
     void redo(){ if(redoStack.isEmpty()){status("Nothing to redo.");return;} undoStack.push(ProjectIO.INSTANCE.save(project));
-        project=ProjectIO.INSTANCE.load(redoStack.pop()); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); changed(); status("Redone."); }
+        String snap=redoStack.pop();
+        withAudioLock(()->{ project=ProjectIO.INSTANCE.load(snap); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); });
+        changed(); status("Redone."); }
     /** One grouped Record & Play deck, same order everywhere:
      *  Play/Stop, record synth, play synth, record over grid+vocals,
      *  play/record everything together, Stop Vocals (separate). */
@@ -503,8 +526,8 @@ public class Main {
         patternBox=new JComboBox<>(); patternBox.setFocusable(false);
         patternBox.addActionListener(e->{ if(!refreshing && patternBox.getSelectedIndex()>=0){ selPattern=patternBox.getSelectedIndex(); session.setPatternIndex(selPattern); refreshAll(); }});
         p.add(patternBox);
-        p.add(btn("+ Pattern",e->{pushUndo(); project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),pattern().getLengthSteps(),Channel.Companion.defaultChannels()));
-            project.getBlocks().add(new Block(project.getPatterns().size()-1,project.songLengthBars())); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); changed();}));
+        p.add(btn("+ Pattern",e->{pushUndo(); withAudioLock(()->{ project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),pattern().getLengthSteps(),Channel.Companion.defaultChannels()));
+            project.getBlocks().add(new Block(project.getPatterns().size()-1,project.songLengthBars())); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); }); changed();}));
         p.add(lab("Grid")); gridLenBox=new JComboBox<>(new String[]{"16","32","64","Full"}); gridLenBox.setFocusable(false);
         gridLenBox.addActionListener(e->{ if(!refreshing){ pushUndo(); String pick=(String)gridLenBox.getSelectedItem();
             int n=pick.equals("Full")?wholeSongSteps():Integer.parseInt(pick); pattern().setLengthSteps(n); changed();
@@ -896,7 +919,7 @@ public class Main {
         for(int s=0;s<=steps;s+=16) g.fillRect(s*cw-1,0,2,rows*ch);
         g.setColor(new Color(40,220,200)); g.fillRect(0,musicRows*ch-1,steps*cw,2); // music | vocals seam
         g.setColor(new Color(255,60,80)); g.fillRect(loop*cw-2,0,4,rows*ch); // start-over boundary
-        if(playing){ int s=Math.min(Math.max(0,steps-1),(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }
+        if(playing){ try{ int s=Math.min(Math.max(0,steps-1),(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(s*cw,0,2,rows*ch); }catch(Throwable ignored){ /* A playhead hiccup must never crash the app. */ } }
     }
     int[] gridRowStep(MouseEvent e){
         Pattern pat=pattern(); int steps=GridLength.INSTANCE.columnsShown(pat.getLengthSteps());
@@ -1582,7 +1605,7 @@ public class Main {
                 g.setColor(ci==selRow?accent:new Color(120,100,150));
                 g.fillRoundRect(60+(int)(n.getStartStep()*cw)+1,r*rh+3,Math.max(8,(int)(n.getLengthSteps()*cw)-2),rh-6,5,5); } }
         g.setColor(new Color(255,60,80)); g.fillRect(60+loop*cw-1,0,3,rows*rh);
-        if(playing){ int s=Math.min(loop-1,(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(60+s*cw,0,2,rows*rh); }
+        if(playing){ try{ int s=Math.min(loop-1,(int)Math.floor(session.getPlayheadStep())); g.setColor(new Color(120,255,180)); g.fillRect(60+s*cw,0,2,rows*rh); }catch(Throwable ignored){ /* A playhead hiccup must never crash the app. */ } }
     }
     void rollClick(MouseEvent e){
         int steps=GridLength.INSTANCE.columnsShown(pattern().getLengthSteps()), cw=ROLL_CELL_W, rh=26;
@@ -1601,7 +1624,7 @@ public class Main {
             lab("Time signature:"), combo(new String[]{"4/4","3/4","6/8"},project.getStepsPerBar()==16?0:project.getStepsPerBar()==12?1:2,
                 i->{pushUndo(); project.setStepsPerBar(new int[]{16,12,12}[i]); changed();}),
             btn("Sections",e->sectionsDialog()),
-            btn("+ Pattern",e->{pushUndo(); project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),32,Channel.Companion.defaultChannels())); changed();})));
+            btn("+ Pattern",e->{pushUndo(); withAudioLock(()->project.getPatterns().add(new Pattern("Pattern "+(project.getPatterns().size()+1),32,Channel.Companion.defaultChannels()))); changed();})));
         int bars=Math.max(16,project.songLengthBars()+4);
         JPanel grid=new JPanel(new GridLayout(0,bars+1,3,3)); grid.setBackground(bg);
         grid.add(lab("Pattern \\ Bar")); for(int b=0;b<bars;b++) grid.add(lab(String.valueOf(b+1)));
@@ -2378,13 +2401,13 @@ public class Main {
         for(Pattern lp:Loops.INSTANCE.library()){
             int notes=lp.getChannels().stream().mapToInt(c->c.getNotes().size()).sum();
             root.add(flow(lab(lp.getName()+" — "+lp.getLengthSteps()+" steps, "+notes+" notes"),
-                btn("▶ Preview Loop",e->{pushUndo(); Pattern keep=pattern(); project.getPatterns().set(selPattern,lp.copy(lp.getName()));
+                btn("▶ Preview Loop",e->{pushUndo(); withAudioLock(()->{ pattern(); project.getPatterns().set(selPattern,lp.copy(lp.getName())); });
                     playPattern(false); status("Previewing "+lp.getName()+" — Load it to keep it, Undo to go back.");}),
-                btn("Load Into This Pattern",e->{pushUndo(); project.getPatterns().set(selPattern,lp.copy(lp.getName())); changed();
+                btn("Load Into This Pattern",e->{pushUndo(); withAudioLock(()->project.getPatterns().set(selPattern,lp.copy(lp.getName()))); changed();
                     status(lp.getName()+" loaded. Edit any block, swap any sound."); tabs.setSelectedIndex(0);}),
-                btn("Load As New Pattern",e->{pushUndo(); project.getPatterns().add(lp.copy(lp.getName()));
+                btn("Load As New Pattern",e->{pushUndo(); withAudioLock(()->{ project.getPatterns().add(lp.copy(lp.getName()));
                     project.getBlocks().add(new Block(project.getPatterns().size()-1,project.songLengthBars()));
-                    selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); changed(); tabs.setSelectedIndex(0);})));
+                    selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); }); changed(); tabs.setSelectedIndex(0);})));
         }
         root.add(lab("Loops are starting points: change notes in Pattern/Piano Roll, swap sounds in Instruments, shape them in Shape Sound."));
         return root;
@@ -2422,9 +2445,10 @@ public class Main {
         JTextField name=new JTextField(project.getName(),28);
         root.add(flow(lab("Song name:"),name,btn("Rename Song",e->{pushUndo(); project.setName(name.getText()); changed();})));
         root.add(flow(btn("New Empty Song",e->{if(confirm("Start a new empty song? Current song is autosaved first.")){autosave(); pushUndo();
-                project=new Project(); project.getPatterns().add(new Pattern("Pattern 1",32,Channel.Companion.defaultChannels()));
-                project.getBlocks().add(new Block(0,0)); VocalGridRows.INSTANCE.ensure(project); selPattern=0; selRow=0; newSession(); changed();}}),
-            btn("New Demo Song",e->{autosave(); pushUndo(); project=DemoProject.INSTANCE.create(); VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed();}),
+                withAudioLock(()->{ project=new Project(); project.getPatterns().add(new Pattern("Pattern 1",32,Channel.Companion.defaultChannels()));
+                project.getBlocks().add(new Block(0,0)); VocalGridRows.INSTANCE.ensure(project); selPattern=0; selRow=0; newSession(); }); changed();}}),
+            btn("New Demo Song",e->{autosave(); pushUndo();
+                withAudioLock(()->{ project=DemoProject.INSTANCE.create(); VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); }); changed();}),
             btn("Templates",e->templatesDialog()),
             btn("Guided Tour",e->guidedTour())));
         root.add(head("Save / open"));
@@ -2483,10 +2507,11 @@ public class Main {
     void templatesDialog(){
         JPanel p=vbox(); p.add(head("Templates — start from a loop, make it yours"));
         for(Pattern lp:Loops.INSTANCE.library())
-            p.add(btn(lp.getName()+" template",e->{autosave(); pushUndo(); project=new Project();
+            p.add(btn(lp.getName()+" template",e->{autosave(); pushUndo();
+                withAudioLock(()->{ project=new Project();
                 project.setName(lp.getName()); project.getPatterns().add(lp.copy(lp.getName()));
                 project.getBlocks().add(new Block(0,0)); VocalGridRows.INSTANCE.ensure(project);
-                selPattern=0; newSession(); changed(); tabs.setSelectedIndex(0);}));
+                selPattern=0; newSession(); }); changed(); tabs.setSelectedIndex(0);}));
         JOptionPane.showMessageDialog(frame,scroll(p),"Templates",JOptionPane.PLAIN_MESSAGE);
     }
     void guidedTour(){
@@ -2539,13 +2564,32 @@ public class Main {
                 line.open(fmt,audioBufferFrames*4); line.start();
                 int frames=Math.max(256,Math.min(4096,audioBufferFrames));
                 byte[] buf=new byte[frames*4]; short[] shorts=new short[frames*2];
-                while(playing){ float[] block=session.renderBlock(frames); if(session.getPatternFinished()){ playing=false; SwingUtilities.invokeLater(()->status.setText("Full grid finished \u2014 whole song played, no loop.")); }
-                    for(int i=0;i<block.length;i++){ short s=(short)(Math.max(-1,Math.min(1,block[i]))*32767);
+                int renderFailures=0;
+                while(playing){ float[] block; boolean finished=false;
+                    try{ synchronized(audioLock){ block=session.renderBlock(frames); finished=session.getPatternFinished(); }
+                        renderFailures=0;
+                    }catch(Throwable t){
+                        // Crash fix (Dec 17 2026): one bad render block
+                        // (even an Error like OutOfMemoryError) must
+                        // never kill the app. Play silence for this
+                        // block and keep going; only give up after
+                        // many failures in a row.
+                        renderFailures++; block=new float[frames*2];
+                        if(renderFailures>100){ playing=false; renderFailures=0; }
+                    }
+                    if(finished){ playing=false; SwingUtilities.invokeLater(()->status.setText("Full grid finished \u2014 whole song played, no loop.")); }
+                    int count=Math.min(block.length,shorts.length);
+                    for(int i=0;i<count;i++){ short s=(short)(Math.max(-1,Math.min(1,block[i]))*32767);
                         shorts[i]=s; buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
+                    for(int i=count;i<shorts.length;i++){ shorts[i]=0; buf[i*2]=0; buf[i*2+1]=0; }
                     if(capturingMix && mixCapture!=null) mixCapture.addBlock(shorts);
                     line.write(buf,0,buf.length); }
                 line.drain(); line.close();
-            }catch(Exception ex){ SwingUtilities.invokeLater(()->status.setText("Audio: "+ex.getMessage())); playing=false; }
+            }catch(Throwable ex){
+                // Audio device trouble: stop quietly. Never crash the
+                // app from the audio thread — Throwable, not just
+                // Exception, so Errors cannot kill it either.
+                SwingUtilities.invokeLater(()->status.setText("Audio: "+ex.getMessage())); playing=false; }
         },"audio"); audioThread.setDaemon(true); audioThread.start();
     }
     void playFloat(float[] stereo){
@@ -2555,7 +2599,7 @@ public class Main {
             for(int i=0;i<stereo.length;i++){ short s=(short)(Math.max(-1,Math.min(1,stereo[i]))*32767);
                 buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
             line.write(buf,0,buf.length); line.drain(); line.close();
-        }catch(Exception ex){ status("Audio: "+ex.getMessage()); } }).start();
+        }catch(Throwable ex){ status("Audio: "+ex.getMessage()); } }).start();
     }
     int scaleSnap(int midi){
         if(!scaleLock) return midi;
@@ -2733,8 +2777,9 @@ public class Main {
         try{ Files.writeString(f.toPath(),ProjectIO.INSTANCE.save(project)); status("Saved "+f.getName()); }
         catch(Exception e){ status(e.getMessage()); } }
     void openProject(){ File f=pick(false); if(f==null)return;
-        try{ autosave(); pushUndo(); project=ProjectIO.INSTANCE.load(Files.readString(f.toPath()));
-            VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed(); status("Opened "+f.getName()); }
+        try{ autosave(); pushUndo(); String json=Files.readString(f.toPath());
+            withAudioLock(()->{ project=ProjectIO.INSTANCE.load(json);
+            VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); }); changed(); status("Opened "+f.getName()); }
         catch(Exception e){ status("Could not open that project: "+e.getMessage()); } }
     void importAny(String purpose){
         File f=pick(false); if(f==null)return;
@@ -2762,49 +2807,60 @@ public class Main {
             MidiImportResult res=MidiImport.INSTANCE.parse(bytes);
             Map<Integer,InstrumentId> map=new HashMap<>(); Set<Integer> skip=new HashSet<>();
             for(int i=0;i<res.getTracks().size();i++) map.put(i,MidiImport.INSTANCE.suggestInstrument(res.getTracks().get(i)));
-            String msg=MidiImport.INSTANCE.applyToProject(project,res,map,skip,MidiImport.Destination.CURRENT_PATTERN,selPattern,true,name);
-            newSession(); changed(); status(msg); return;
+            String[] msgBox=new String[1];
+            withAudioLock(()->{ msgBox[0]=MidiImport.INSTANCE.applyToProject(project,res,map,skip,MidiImport.Destination.CURRENT_PATTERN,selPattern,true,name);
+            newSession(); }); changed(); status(msgBox[0]); return;
         }
         if(kind==ImportKind.ZIP||purpose.equals("project")&&name.toLowerCase().endsWith(".zip")){
             ZipImportResult res=ZipImport.INSTANCE.read(bytes);
             for(ZipEntryData e:res.getMedia()){ try{
                 if(e.getName().toLowerCase().endsWith(".wav")){
-                    vocalAudio.put(e.getName(),AudioTools.INSTANCE.decodeWavToMono48k(e.getBytes()));
-                    clipAudio.put(e.getName(),AudioTools.INSTANCE.decodeWavToStereo48k(e.getBytes()));
-                    sampleAudio.put(e.getName(),AudioTools.INSTANCE.decodeWavToStereo48k(e.getBytes()));
-                    saveAudioFile("vocals",e.getName(),vocalAudio.get(e.getName()),1);
+                    float[] mono=AudioTools.INSTANCE.decodeWavToMono48k(e.getBytes());
+                    float[] clipStereo=AudioTools.INSTANCE.decodeWavToStereo48k(e.getBytes());
+                    float[] sampleStereo=AudioTools.INSTANCE.decodeWavToStereo48k(e.getBytes());
+                    withAudioLock(()->{ vocalAudio.put(e.getName(),mono);
+                    clipAudio.put(e.getName(),clipStereo);
+                    sampleAudio.put(e.getName(),sampleStereo); });
+                    saveAudioFile("vocals",e.getName(),mono,1);
                 } }catch(Exception ignored){} }
-            if(res.getProjectJson()!=null){ project=ProjectIO.INSTANCE.load(res.getProjectJson());
-                VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed(); status("Project bundle loaded: "+name); }
+            if(res.getProjectJson()!=null){
+                withAudioLock(()->{ project=ProjectIO.INSTANCE.load(res.getProjectJson());
+                VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); }); changed(); status("Project bundle loaded: "+name); }
             else status("Zip loaded ("+res.getMedia().size()+" media files). "+String.join(" ",res.getWarnings()));
             return;
         }
         if(kind==ImportKind.PROJECT_JSON||name.toLowerCase().endsWith(".json")){
-            project=ProjectIO.INSTANCE.load(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
-            VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); changed(); status("Project loaded: "+name); return;
+            String json=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+            withAudioLock(()->{ project=ProjectIO.INSTANCE.load(json);
+            VocalGridRows.INSTANCE.ensure(project); selPattern=0; newSession(); }); changed(); status("Project loaded: "+name); return;
         }
         // audio
         float[] stereo=decodeAudioStereo(bytes,name);
         String file=name.replaceAll("[^A-Za-z0-9 _.-]",""); if(!file.toLowerCase().endsWith(".wav")) file=file+".wav";
+        final String loadFile=file;
         switch(purpose){
             case "vocal"->{ float[] mono=AudioTools.INSTANCE.toMono48k(stereo,2,48000);
-                vocalAudio.put(file,mono); saveAudioFile("vocals",file,mono,1);
+                saveAudioFile("vocals",file,mono,1);
                 VocalClip loaded=new VocalClip(file,0,track().getPreset(),0.9f,track().getParams().copy(),track().getId(),false,false);
+                withAudioLock(()->{ vocalAudio.put(loadFile,mono);
                 VocalGridRows.INSTANCE.placeRecording(project,loaded,selTrack,selStep,mono.length);
                 selVocalClip=loaded; vocalRowSelected=true;
-                newSession(); changed(); tabs.setSelectedIndex(TAB_VOCALS);
+                newSession(); }); changed(); tabs.setSelectedIndex(TAB_VOCALS);
                 status("Vocal loaded into My Vocals on "+track().getName()+" at step "+(selStep+1)+": "+name); }
-            case "sample"->{ sampleAudio.put(file,stereo); saveAudioFile("samples",file,stereo,2);
-                Channel c=channel(); c.setSampleFileName(file); c.setSampleDisplayName(name); c.setSampleRootMidi(60);
-                newSession(); changed(); status(name+" is now the sample for "+c.displayName()+" (root C4)."); }
+            case "sample"->{ saveAudioFile("samples",file,stereo,2);
+                Channel c=channel();
+                withAudioLock(()->{ sampleAudio.put(loadFile,stereo);
+                c.setSampleFileName(loadFile); c.setSampleDisplayName(name); c.setSampleRootMidi(60);
+                newSession(); }); changed(); status(name+" is now the sample for "+c.displayName()+" (root C4)."); }
             case "chop"->{ float[] mono=AudioTools.INSTANCE.toMono48k(stereo,2,48000);
                 Pattern chopped=AudioTools.INSTANCE.chopPattern(name,channel().getInstrument(),mono,16);
-                project.getPatterns().add(chopped); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern);
+                withAudioLock(()->{ project.getPatterns().add(chopped); selPattern=project.getPatterns().size()-1; session.setPatternIndex(selPattern); });
                 changed(); tabs.setSelectedIndex(0); status("Chopped "+name+" into steps in a new pattern."); }
-            default->{ clipAudio.put(file,stereo); saveAudioFile("clips",file,stereo,2);
+            default->{ saveAudioFile("clips",file,stereo,2);
                 AudioClip clip=new AudioClip(file,name,0,0.0,0.0,-1.0,1,0.9f,0f,0.0,1.0,false,VocalPreset.CLEAN,
                     VocalChain.INSTANCE.paramsFor(VocalPreset.CLEAN),0f,0f,0f,stereo.length/96000.0,0.0,0.0,false,1.0);
-                project.getAudioClips().add(clip); newSession(); changed(); tabs.setSelectedIndex(TAB_PLAYLIST);
+                withAudioLock(()->{ clipAudio.put(loadFile,stereo);
+                project.getAudioClips().add(clip); newSession(); }); changed(); tabs.setSelectedIndex(TAB_PLAYLIST);
                 status("Audio clip loaded at bar 1: "+name+". Edit Clip to trim/loop/pitch it."); }
         }
     }

@@ -75,6 +75,13 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v2.4.5 — steadier playback
+- Loading a demo song, template, loop or project while music is
+  playing can no longer trip the player up, and one bad moment in
+  playback or autosave can no longer take the whole app down —
+  the music keeps going. Same sounds, same songs, same everything
+  else.
+
 ## New in v2.4.4 — Held Tone / Long Tone
 - **〰 Held Tone: one tone held constant through as many blocks as you
   choose, pitch bending while it holds.** Press **〰 Held** on any music
@@ -207,7 +214,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.4-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.5-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
