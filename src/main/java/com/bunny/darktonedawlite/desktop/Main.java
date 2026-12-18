@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.5 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v2.4.6 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "2.4.5";
+    static final String VERSION = "2.4.6";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -239,6 +239,13 @@ public class Main {
         boolean heldOk = heldLate>0.003 && bendEvents>=16
             && HeldTone.INSTANCE.getPRESETS().size()==5
             && Math.abs(HeldTone.INSTANCE.pitchAt(heldProbe.getHeldTone(),1.0)+12.0)<0.01;
+        // v2.4.6 resource guard probe: undo size cap + voice cap.
+        java.util.Deque<String> undoProbe=new java.util.ArrayDeque<>();
+        String bigSnap="x".repeat(4*1024*1024);
+        for(int i=0;i<60;i++){ undoProbe.push(bigSnap); UndoGuard.trim(undoProbe); }
+        boolean guardOk = UndoGuard.totalChars(undoProbe)<=UndoGuard.MAX_CHARS
+            && undoProbe.size()>=UndoGuard.KEEP_AT_LEAST
+            && RenderSession.MAX_VOICES==40;
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -256,7 +263,8 @@ public class Main {
           +" dragOk="+dragOk+" liveDiff="+liveDiff+" bypassPeak="+bypassPeak
           +" morph="+morphProbe.getName()+" mutate="+mutateProbe.getName()
           +" loopOk="+loopOk+" loopPlayhead="+loopPlayhead
-          +" heldOk="+heldOk+" heldLateRms="+heldLate+" heldBendEvents="+bendEvents);
+          +" heldOk="+heldOk+" heldLateRms="+heldLate+" heldBendEvents="+bendEvents
+          +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size());
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=36
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
@@ -266,7 +274,7 @@ public class Main {
           || rowsRoundtrip!=70 || manyPeak<=0.01 || manyMidiTracks!=71
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
-          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk) System.exit(1);
+          || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -306,10 +314,33 @@ public class Main {
     Channel channel(){ Pattern p=pattern(); selRow=Math.max(0,Math.min(selRow,p.getChannels().size()-1)); return p.getChannels().get(selRow); }
     VocalTrack track(){ VocalGridRows.INSTANCE.ensure(project); selTrack=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1)); return project.getVocalTracks().get(selTrack); }
     Path homeDir(){ return Paths.get(System.getProperty("user.home"),"DarkToneDAWLite"); }
-    void newSession(){ withAudioLock(()->{ session = new RenderSession(project, vocalAudio, clipAudio, sampleAudio); session.setPatternIndex(selPattern); }); }
+    void newSession(){ withAudioLock(()->{ session = new RenderSession(project, vocalAudio, clipAudio, sampleAudio); session.setPatternIndex(selPattern);
+        // v2.4.6 resource guard: this is the realtime player, so
+        // long synth Held Tones render beside playback and the
+        // voice cap sheds under CPU pressure. Exports use their
+        // own exact offline sessions.
+        session.setLivePlayback(true); }); }
     void status(String s){ SwingUtilities.invokeLater(()->status.setText(s)); }
-    void pushUndo(){ try{ undoStack.push(ProjectIO.INSTANCE.save(project)); while(undoStack.size()>60) undoStack.removeLast(); redoStack.clear(); }catch(Exception ignored){} }
-    void autosave(){ try{ Files.createDirectories(homeDir());
+    // Undo snapshots are whole-project copies: capped by count
+    // AND total size (v2.4.6), so a complex long song cannot
+    // pile up hundreds of MB of snapshots over a session. The
+    // newest edits always stay undoable.
+    void pushUndo(){ try{ undoStack.push(ProjectIO.INSTANCE.save(project)); UndoGuard.trim(undoStack); redoStack.clear(); }catch(Exception ignored){} }
+    // Autosave (v2.4.6): bursts of tweaks (slider drags fire per
+    // tick) coalesce into one save after a short quiet moment,
+    // written off the UI thread — serialising a complex long
+    // song on every tick froze the app. The write itself stays
+    // crash-safe (temp + prev + atomic move). Closing the
+    // window flushes immediately, so work is never left unsaved.
+    final javax.swing.Timer autosaveTimer = new javax.swing.Timer(400, e->queueAutosave());
+    final java.util.concurrent.ExecutorService autosaveWorker =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r->{ Thread t=new Thread(r,"autosave"); t.setDaemon(true); return t; });
+    volatile boolean autosaveQueued = false;
+    void autosave(){ autosaveTimer.setRepeats(false); autosaveTimer.restart(); }
+    void queueAutosave(){ if(autosaveQueued) return; autosaveQueued=true;
+        autosaveWorker.submit(()->{ autosaveQueued=false; autosaveNow(); }); }
+    void flushAutosave(){ autosaveTimer.stop(); autosaveNow(); }
+    void autosaveNow(){ try{ Files.createDirectories(homeDir());
             // Crash-safe (Dec 17 2026): write to a temp file, keep the
             // previous autosave as autosave-prev.json, then move into
             // place — a crash mid-write can never corrupt the only copy
@@ -347,6 +378,8 @@ public class Main {
         for(BeatboxKind k:BeatboxKind.values()) beatboxRows.put(k,k.getInstrument());
         frame = new JFrame("DarkToneDAW Lite "+VERSION+" — Free DAW for PC and Linux");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.addWindowListener(new WindowAdapter(){
+            public void windowClosing(WindowEvent e){ flushAutosave(); } });
         frame.setSize(1440,900);
         JPanel root = new JPanel(new BorderLayout()); root.setBackground(bg);
         root.add(transport(), BorderLayout.NORTH);
@@ -476,12 +509,12 @@ public class Main {
         help.add(item("About / Donate",e->about())); mb.add(help);
         return mb;
     }
-    void pushUndoSnapshot(String snap){ undoStack.push(snap); while(undoStack.size()>60) undoStack.removeLast(); redoStack.clear(); }
-    void undo(){ if(undoStack.isEmpty()){status("Nothing to undo.");return;} redoStack.push(ProjectIO.INSTANCE.save(project));
+    void pushUndoSnapshot(String snap){ undoStack.push(snap); UndoGuard.trim(undoStack); redoStack.clear(); }
+    void undo(){ if(undoStack.isEmpty()){status("Nothing to undo.");return;} redoStack.push(ProjectIO.INSTANCE.save(project)); UndoGuard.trim(redoStack);
         String snap=undoStack.pop();
         withAudioLock(()->{ project=ProjectIO.INSTANCE.load(snap); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); });
         changed(); status("Undone."); }
-    void redo(){ if(redoStack.isEmpty()){status("Nothing to redo.");return;} undoStack.push(ProjectIO.INSTANCE.save(project));
+    void redo(){ if(redoStack.isEmpty()){status("Nothing to redo.");return;} undoStack.push(ProjectIO.INSTANCE.save(project)); UndoGuard.trim(undoStack);
         String snap=redoStack.pop();
         withAudioLock(()->{ project=ProjectIO.INSTANCE.load(snap); VocalGridRows.INSTANCE.ensure(project); selVocalClip=null; newSession(); });
         changed(); status("Redone."); }

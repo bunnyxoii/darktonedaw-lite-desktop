@@ -65,12 +65,15 @@ private class HeldPlayback(
     val channel: Channel,
     val channelIndex: Int,
     val note: NoteEvent,
-    var audio: FloatArray,
+    @Volatile var audio: FloatArray,
     var posSamples: Int,
     val gateSec: Double
 ) {
     var specSeen: HeldToneSpec? = note.heldTone
     var lastRenderPos: Int = 0
+    /** Live playback: the tone is still rendering off the audio
+     *  thread (long synth held tones must never freeze it). */
+    @Volatile var renderPending: Boolean = false
     /** >=0: fading out, this many samples left (Section Loop wrap). */
     var fadeRemaining: Int = -1
 }
@@ -145,7 +148,7 @@ class RenderSession(
             if (offsetSteps > 0) {
                 val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
                 if (offsetSamples < vocalBlockSamples(clip, raw.size)) {
-                    vocalPlaybacks.add(
+                    addVocalPlayback(
                         VocalPlayback(clip, raw, offsetSamples, track))
                 }
             }
@@ -153,6 +156,24 @@ class RenderSession(
     }
     /** When false, song mode stops scheduling at the song end (offline tail). */
     var loopSong: Boolean = true
+    /**
+     * True only for the realtime player (v2.4.6 resource guard):
+     * long synth Held Tones render off the audio thread and the
+     * voice cap sheds adaptively when render CPU climbs.
+     * Offline export/stems stay exact and synchronous.
+     */
+    @Volatile var livePlayback: Boolean = false
+    /** Voices allowed at once; the live player lowers it under
+     *  CPU pressure so a dense chorus sheds old voices instead
+     *  of starving the whole app. */
+    var voiceCap: Int = MAX_VOICES
+        set(value) { field = value.coerceIn(12, MAX_VOICES) }
+    private var renderCpuEma: Double = 0.0
+    /** Sounding sequenced/live voices right now (tests / honesty). */
+    fun voiceCount(): Int = voices.size
+    fun processedCacheSize(): Int = processedClipCache.size
+    fun stretchedCacheSize(): Int = stretchedVocalCache.size
+    fun synthPlaybackCount(): Int = synthPlaybacks.size
     /** Full whole-song pattern played through to its end (+tail). */
     @Volatile var patternFinished: Boolean = false
 
@@ -221,7 +242,7 @@ class RenderSession(
         vocalPlaybacks.clear()
         vocalPreviewPlaybacks.clear()
     }
-    private val stretchedVocalCache = HashMap<String, FloatArray>()
+    private val stretchedVocalCache = BoundedAudioCache(8, 12_000_000L)
 
     /**
      * A take's audio as its block plays it: only the trimmed piece of
@@ -318,6 +339,13 @@ class RenderSession(
         !respectTrackMix || (vocalsOverride ?: TrackMix.audible(project).vocals)
 
     private fun clipAudible(clip: VocalClip): Boolean {
+        audibleMemo?.get(clip)?.let { return it }
+        val result = clipAudibleInner(clip)
+        audibleMemo?.put(clip, result)
+        return result
+    }
+
+    private fun clipAudibleInner(clip: VocalClip): Boolean {
         if (respectTrackMix && vocalsOverride == false) return false
         if (respectTrackMix && auditionTrackId != null) {
             // Auditioning one track by its Play button: that track
@@ -385,7 +413,7 @@ class RenderSession(
     private val liveVoices = HashMap<Long, Voice>()
     private val vocalPlaybacks = ArrayList<VocalPlayback>()
     private val clipPlaybacks = ArrayList<ClipPlayback>()
-    private val processedClipCache = HashMap<String, FloatArray>()
+    private val processedClipCache = BoundedAudioCache(16, 16_000_000L)
     private var vocalInBuf = FloatArray(0)
     private var vocalOutBuf = FloatArray(0)
 
@@ -415,9 +443,33 @@ class RenderSession(
     private val heldPlaybacks = ArrayList<HeldPlayback>()
     private val heldVoices = HashMap<Int, Voice>()
 
+    // Resource guard: sounding vocal/clip playbacks are capped;
+    // the oldest falls out instead of piling up over a long
+    // looping session.
+    private fun addVocalPlayback(vp: VocalPlayback) {
+        while (vocalPlaybacks.size >= MAX_VOCAL_PLAYBACKS) {
+            vocalPlaybacks.removeAt(0)
+        }
+        vocalPlaybacks.add(vp)
+    }
+
+    private fun addClipPlayback(cp: ClipPlayback) {
+        while (clipPlaybacks.size >= MAX_CLIP_PLAYBACKS) {
+            clipPlaybacks.removeAt(0)
+        }
+        clipPlaybacks.add(cp)
+    }
+
     /** Queue a rendered synth buffer to sound with everything else. */
     fun queueSynthBuffer(audio: FloatArray, loop: Boolean = false) {
-        if (audio.isNotEmpty()) synthPlaybacks.add(SynthPlayback(audio, 0, loop))
+        if (audio.isEmpty()) return
+        // Resource guard: repeated preview/play clicks used to
+        // stack whole rendered songs forever (looping ones never
+        // end). Keep the newest few; the oldest falls out.
+        while (synthPlaybacks.size >= MAX_SYNTH_PLAYBACKS) {
+            synthPlaybacks.removeAt(0)
+        }
+        synthPlaybacks.add(SynthPlayback(audio, 0, loop))
     }
 
     fun stopSynthPlaybacks() { synthPlaybacks.clear() }
@@ -471,7 +523,7 @@ class RenderSession(
                     val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
                     if (offsetSamples < vocalBlockSamples(clip, raw.size) +
                         SAMPLE_RATE * 2) {
-                        vocalPlaybacks.add(
+                        addVocalPlayback(
                             VocalPlayback(clip, raw, offsetSamples, track)
                         )
                     }
@@ -489,7 +541,7 @@ class RenderSession(
                     val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
                     if (offsetSamples < vocalBlockSamples(clip, raw.size) +
                         SAMPLE_RATE * 2) {
-                        vocalPlaybacks.add(
+                        addVocalPlayback(
                             VocalPlayback(clip, raw, offsetSamples, track)
                         )
                     }
@@ -504,7 +556,7 @@ class RenderSession(
                 if (offsetSteps > 0) {
                     val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
                     if (offsetSamples < audio.size / 2) {
-                        clipPlaybacks.add(ClipPlayback(audio, offsetSamples, clip))
+                        addClipPlayback(ClipPlayback(audio, offsetSamples, clip))
                     }
                 }
             }
@@ -591,7 +643,18 @@ class RenderSession(
     }
 
     private fun addVoice(voice: Voice) {
-        if (voices.size >= MAX_VOICES) {
+        // Retrigger choke (v2.4.6): same sound + same note
+        // (chugs, 16th bass, drums) fades the previous voice
+        // fast instead of stacking processors. Held tones and
+        // live keys are untouched.
+        if (!voice.isHeldTone && !voice.isLiveHeld) {
+            for (v in voices) {
+                if (v !== voice && v.instrument == voice.instrument &&
+                    v.midi == voice.midi && !v.isLiveHeld && !v.isHeldTone
+                ) v.choke()
+            }
+        }
+        while (voices.size >= voiceCap) {
             // Steal the oldest voice that is not a held live note.
             var victim: Voice? = null
             for (v in voices) if (!v.isLiveHeld) { victim = v; break }
@@ -635,8 +698,23 @@ class RenderSession(
      * Collect note onsets whose start falls in [startStep, endStep).
      * Handles pattern looping and song blocks, including wraps inside a block.
      */
+    // Per-schedule clipAudible memo: it scans every vocal clip
+    // for solo state, and schedule runs every audio block — on a
+    // long song with many vocal blocks that was clips-squared
+    // work per block. Cleared at the end of schedule().
+    private var audibleMemo: HashMap<VocalClip, Boolean>? = null
+
     private fun schedule(startStep: Double, endStep: Double, sps: Double) {
         scheduled.clear()
+        audibleMemo = HashMap()
+        try {
+            scheduleInner(startStep, endStep, sps)
+        } finally {
+            audibleMemo = null
+        }
+    }
+
+    private fun scheduleInner(startStep: Double, endStep: Double, sps: Double) {
         if (mode == PlayMode.PATTERN) {
             val pattern = currentPattern() ?: return
             // Even loop length: choices exact, odd lengths round up
@@ -662,7 +740,7 @@ class RenderSession(
                             if (clipStep >= startStep && clipStep < endStep) {
                                 val raw = vocalAudioFor(clip, track) ?: continue
                                 val offset = ((clipStep - startStep) * sps).roundToInt()
-                                vocalPlaybacks.add(VocalPlayback(clip, raw, -offset, track))
+                                addVocalPlayback(VocalPlayback(clip, raw, -offset, track))
                             }
                         }
                     }
@@ -681,7 +759,7 @@ class RenderSession(
                         if (clipStep >= startStep && clipStep < endStep) {
                             val raw = vocalAudioFor(clip, track) ?: continue
                             val offset = ((clipStep - startStep) * sps).roundToInt()
-                            vocalPlaybacks.add(
+                            addVocalPlayback(
                                 VocalPlayback(clip, raw, -offset, track))
                         }
                     }
@@ -709,7 +787,7 @@ class RenderSession(
                         if (clipStep >= startStep && clipStep < endStep) {
                             val raw = vocalAudioFor(clip, track) ?: continue
                             val offset = ((clipStep - startStep) * sps).roundToInt()
-                            vocalPlaybacks.add(
+                            addVocalPlayback(
                                 VocalPlayback(clip, raw, -offset, track)
                             )
                         }
@@ -729,10 +807,20 @@ class RenderSession(
             var cycleStart = if (loopSong && !loopRegionActive()) {
                 Math.floor(startStep / songSteps) * songSteps
             } else 0.0
+            val margin = kotlin.math.abs(
+                TrackMix.offsetSteps(project.musicOffsetMs, project.bpm)
+            ) + 1.0
             while (cycleStart < endStep) {
                 for (block in project.blocks) {
                     val pattern = project.patterns.getOrNull(block.patternIndex) ?: continue
                     val blockStart = cycleStart + block.startBar * project.stepsPerBar.coerceIn(4, 32)
+                    // Resource guard (v2.4.6): a complex long song
+                    // used to scan every note of every block on
+                    // every audio block. Only blocks whose window
+                    // overlaps this slice can sound in it.
+                    if (blockStart + pattern.lengthSteps + margin <= startStep ||
+                        blockStart - margin >= endStep
+                    ) continue
                     collectPatternNotes(pattern, blockStart, startStep, endStep, sps)
                 }
                 // Imported audio clip starts.
@@ -743,7 +831,7 @@ class RenderSession(
                     if (clipStep >= startStep && clipStep < endStep) {
                         val audio = processedClip(clip) ?: continue
                         val offset = ((clipStep - startStep) * sps).roundToInt()
-                        clipPlaybacks.add(ClipPlayback(audio, -offset, clip))
+                        addClipPlayback(ClipPlayback(audio, -offset, clip))
                     }
                 }
                 // Vocal clip starts.
@@ -754,7 +842,7 @@ class RenderSession(
                     if (clipStep >= startStep && clipStep < endStep) {
                         val raw = vocalAudioFor(clip, track) ?: continue
                         val offset = ((clipStep - startStep) * sps).roundToInt()
-                        vocalPlaybacks.add(
+                        addVocalPlayback(
                             VocalPlayback(clip, raw, -offset, track)
                         )
                     }
@@ -773,20 +861,23 @@ class RenderSession(
         if (muteInstruments) return
         if (!musicAudible()) return
         val anySolo = pattern.channels.any { it.solo }
+        val anyLayerSolo = project.beatboxLayers.any { it.solo }
+        val layersById = if (project.beatboxLayers.isEmpty()) emptyMap()
+            else project.beatboxLayers.associateBy { it.id }
+        val musicOffset = TrackMix.offsetSteps(project.musicOffsetMs, project.bpm)
+        // In a bass stem the kick still drives the sidechain duck,
+        // silently, so the stem pumps exactly like it does in the mix.
+        val bassStem = soloChannel?.category == InstrumentCategory.BASS ||
+            (soloChannelIndex != null &&
+                pattern.channels.getOrNull(soloChannelIndex!!)?.instrument?.category ==
+                InstrumentCategory.BASS)
         for ((channelIndex, channel) in pattern.channels.withIndex()) {
-            // In a bass stem the kick still drives the sidechain duck,
-            // silently, so the stem pumps exactly like it does in the mix.
-            val bassStem = soloChannel?.category == InstrumentCategory.BASS ||
-                (soloChannelIndex != null &&
-                    pattern.channels.getOrNull(soloChannelIndex!!)?.instrument?.category ==
-                    InstrumentCategory.BASS)
             val duckSource = bassStem && channel.instrument.name.contains("KICK")
             if (soloChannelIndex != null && channelIndex != soloChannelIndex &&
                 !duckSource) continue
             if (soloChannel != null && channel.instrument != soloChannel && !duckSource) continue
             if (channel.mute) continue
             if (anySolo && !channel.solo && !duckSource) continue
-            val anyLayerSolo = project.beatboxLayers.any { it.solo }
             for (note in channel.notes) {
                 // Notes past the end of a shortened grid are kept in
                 // the song but do not play (and never spill into the
@@ -795,11 +886,10 @@ class RenderSession(
                     continue
                 }
                 if (note.layerId != 0) {
-                    val layer = project.beatboxLayers.firstOrNull { it.id == note.layerId }
+                    val layer = layersById[note.layerId]
                     if (layer != null && (layer.mute || (anyLayerSolo && !layer.solo))) continue
                 }
-                var effectiveStart = note.startStep +
-                    TrackMix.offsetSteps(project.musicOffsetMs, project.bpm)
+                var effectiveStart = note.startStep + musicOffset
                 val wholeStep = kotlin.math.floor(note.startStep).toInt()
                 if (wholeStep % 2 == 1) effectiveStart += project.swing.coerceIn(0f, 0.6f)
                 if (project.humanize > 0.001f) {
@@ -876,6 +966,7 @@ class RenderSession(
 
     private fun renderBlockInternal(numSamples: Int): FloatArray {
         require(numSamples > 0) { "numSamples must be positive" }
+        val renderStartNs = if (livePlayback) System.nanoTime() else 0L
         ensureBuffers(numSamples)
         mixBuf.fill(0f, 0, numSamples * 2)
         delayBus.fill(0f, 0, numSamples * 2)
@@ -922,14 +1013,39 @@ class RenderSession(
                 heldPlaybacks.removeAll { it.channelIndex == s.channelIndex }
                 if (heldSpec.synthSound.isNotBlank()) {
                     val gateSec = gate.toDouble() / SAMPLE_RATE
-                    val audio = HeldTone.renderTone(
-                        s.channel, s.note, gateSec, project.bpm,
-                        applyChannelGain = false
-                    )
-                    heldPlaybacks.add(HeldPlayback(
-                        s.channel, s.channelIndex, s.note, audio,
+                    val hp = HeldPlayback(
+                        s.channel, s.channelIndex, s.note, FloatArray(0),
                         -s.offsetSamples.coerceIn(0, numSamples - 1), gateSec
-                    ))
+                    )
+                    if (livePlayback && gateSec > 1.5) {
+                        // Resource guard (v2.4.6): rendering a long
+                        // synth held tone whole inside the audio
+                        // thread froze playback for seconds (a
+                        // 256-block tone is ~25 s of audio). Render
+                        // it beside playback; it fades in at the
+                        // right position when ready. Short tones
+                        // and offline export stay synchronous/exact.
+                        hp.renderPending = true
+                        val ch = s.channel; val nt = s.note; val bpmNow = project.bpm
+                        Thread {
+                            try {
+                                hp.audio = HeldTone.renderTone(
+                                    ch, nt, gateSec, bpmNow,
+                                    applyChannelGain = false
+                                )
+                            } catch (t: Throwable) {
+                                hp.audio = FloatArray(0)
+                            } finally {
+                                hp.renderPending = false
+                            }
+                        }.apply { isDaemon = true; name = "held-tone-render"; start() }
+                    } else {
+                        hp.audio = HeldTone.renderTone(
+                            s.channel, s.note, gateSec, project.bpm,
+                            applyChannelGain = false
+                        )
+                    }
+                    heldPlaybacks.add(hp)
                     lastPitch[glideKey(s.channelIndex, s.channel.instrument)] =
                         s.note.midi.toDouble()
                     continue
@@ -1095,14 +1211,44 @@ class RenderSession(
                     hIter.remove(); continue
                 }
                 if (specNow !== hp.specSeen &&
-                    hp.posSamples - hp.lastRenderPos >= 7200
+                    hp.posSamples - hp.lastRenderPos >= 7200 &&
+                    !hp.renderPending
                 ) {
-                    hp.audio = HeldTone.renderTone(
-                        hp.channel, hp.note, hp.gateSec, project.bpm,
-                        applyChannelGain = false
-                    )
                     hp.specSeen = specNow
                     hp.lastRenderPos = hp.posSamples
+                    if (livePlayback && hp.gateSec > 1.5) {
+                        // Keep the old sound playing while the new
+                        // spec renders beside playback.
+                        hp.renderPending = true
+                        val bpmNow = project.bpm
+                        Thread {
+                            try {
+                                hp.audio = HeldTone.renderTone(
+                                    hp.channel, hp.note, hp.gateSec, bpmNow,
+                                    applyChannelGain = false
+                                )
+                            } catch (t: Throwable) {
+                                // keep the previous buffer
+                            } finally {
+                                hp.renderPending = false
+                            }
+                        }.apply { isDaemon = true; name = "held-tone-render"; start() }
+                    } else {
+                        hp.audio = HeldTone.renderTone(
+                            hp.channel, hp.note, hp.gateSec, project.bpm,
+                            applyChannelGain = false
+                        )
+                    }
+                }
+                if (hp.audio.isEmpty()) {
+                    // Still rendering (or failed): keep time so the
+                    // tone lands at the right position, drop it
+                    // once its gate has passed.
+                    hp.posSamples += numSamples
+                    if (!hp.renderPending ||
+                        hp.posSamples > (hp.gateSec + 9.0) * SAMPLE_RATE
+                    ) hIter.remove()
+                    continue
                 }
                 val total = hp.audio.size / 2
                 val panTmp = FloatArray(2)
@@ -1188,6 +1334,7 @@ class RenderSession(
             // Region wrap is handled by renderBlock's split;
             // never pattern-finish or song-wrap inside it.
             patternFinished = false
+            adaptVoiceCap(renderStartNs, numSamples)
             return mixBuf.copyOf(numSamples * 2)
         }
         // Wrap the playhead for display/looping (scheduling uses absolute steps
@@ -1214,11 +1361,40 @@ class RenderSession(
             if (songSteps > 0 && playheadStep >= songSteps) playheadStep %= songSteps
         }
 
+        adaptVoiceCap(renderStartNs, numSamples)
         return mixBuf.copyOf(numSamples * 2)
     }
 
+    /**
+     * Live CPU shedding (v2.4.6): if rendering a block is eating
+     * most of its realtime budget, lower the voice cap so the
+     * next blocks shed old voices instead of starving the UI;
+     * recover gradually when there is headroom again. Offline
+     * renders never call this (renderStartNs = 0), so exports
+     * stay exact.
+     */
+    private fun adaptVoiceCap(renderStartNs: Long, numSamples: Int) {
+        if (renderStartNs == 0L) return
+        val budgetNs = numSamples.toDouble() / SAMPLE_RATE * 1e9
+        if (budgetNs <= 0) return
+        val used = (System.nanoTime() - renderStartNs) / budgetNs
+        renderCpuEma = if (renderCpuEma == 0.0) used
+            else renderCpuEma * 0.85 + used * 0.15
+        voiceCap = when {
+            renderCpuEma > 0.85 -> 20
+            renderCpuEma > 0.65 -> 28
+            renderCpuEma > 0.45 -> 34
+            renderCpuEma < 0.30 && voiceCap < MAX_VOICES ->
+                minOf(MAX_VOICES, voiceCap + 2)
+            else -> voiceCap
+        }
+    }
+
     companion object {
-        const val MAX_VOICES = 64
+        const val MAX_VOICES = 40
+        const val MAX_SYNTH_PLAYBACKS = 16
+        const val MAX_VOCAL_PLAYBACKS = 64
+        const val MAX_CLIP_PLAYBACKS = 32
     }
 }
 

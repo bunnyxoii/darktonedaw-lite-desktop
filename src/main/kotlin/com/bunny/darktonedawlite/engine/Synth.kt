@@ -307,6 +307,19 @@ class Voice(
         if (releasedAt < 0) releasedAt = age
     }
 
+    /**
+     * Same sound + same note retriggered (metal chugs, 16th
+     * bass, kick/snare repeats): fade the old voice out in
+     * ~30 ms instead of stacking full processors on top of
+     * each other. Dec 18 2026 resource guard.
+     */
+    fun choke() {
+        if (finished || isHeldTone) return
+        releaseCoeff = exp(-1.0 / (0.03 * sampleRate)).toFloat()
+        if (releasedAt < 0) releasedAt = age
+        if (envLevel < 0.05f) envLevel = 0.05f
+    }
+
     private fun noise(): Float {
         var x = noiseState
         x = x xor (x shl 13)

@@ -75,6 +75,25 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v2.4.6 — long sessions and complex long songs stay steady
+- A long session of tweaking and a complex, long song (many rows,
+  sections, held tones, vocals and synth together) no longer pile
+  up memory and slow the app down until it dies. Undo history is
+  capped by size as well as count (your newest edits always stay
+  undoable), rendered-audio caches are bounded, repeated preview
+  clicks no longer stack whole songs, and autosave gathers a burst
+  of slider tweaks into one save written beside the music instead
+  of freezing the app on every tick — closing the window still
+  saves immediately.
+- Dense metal-style parts: the same sound retriggered on the same
+  note (chugs, fast bass, drums) now fades the old hit instead of
+  stacking processors, and if a dense chorus pushes the computer
+  hard, playback sheds the oldest voices instead of stuttering
+  the whole app. Long synth Held Tones render beside playback
+  instead of freezing it. Exports and stems stay exact.
+- Same sounds, same songs, same everything else. Old songs load
+  and sound exactly as before.
+
 ## New in v2.4.5 — steadier playback
 - Loading a demo song, template, loop or project while music is
   playing can no longer trip the player up, and one bad moment in
@@ -214,7 +233,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-2.4.5-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-2.4.6-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
