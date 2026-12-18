@@ -12,9 +12,9 @@ it great for witch house and industrial. 109 instruments (46 Dark
 Industrial/Hellektro), a full **Synth tab with 260 original sounds free**
 (bass, lead, pad, strings, choir, bells, arp, drone, horror, industrial and
 more — browse pop-up with search, categories and a thick draggable
-scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 36 vocal
-presets including mid/high screams with Pitch +
-Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
+scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 48 vocal
+presets including mid/high screams, shrieks, growls and genre screams
+(Aggrotech / Hellektro / Harsh EBM) with Pitch + Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
 **5-minute song** at your tempo; starts with 10 rows and you can
 **add as many rows as you want — no limit**), record your keys into the chart,
 record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
@@ -48,8 +48,8 @@ Made specifically for.... Goth, industrial, witch house, hellektro, aggrotech, E
 ![DarkToneDAW Lite PC Held Tone witch house drone, Section Loop and vocal rows](screenshots/08-pc-held-tone-witch-house.png)
 *Real screenshot of v2.4.4 — Held Tone / Long Tone: one Dark Pad tone held constant through the Section Loop, pitch bending while it holds, with Witch House Drone, Industrial Siren, Deep Sub Hold, Rising Dread and Falling Doom presets. Vocal rows sit under the music rows.*
 
-![DarkToneDAW Lite PC vocals, record options and 36 presets](screenshots/02-pc-vocals-record-presets.png)
-*Real screenshot of the PC app — Vocals: Record Vocals Alone, Record Over Music, Record Whole Mix, Stop Vocals, stacked tracks, 36 monster presets.*
+![DarkToneDAW Lite PC vocals, record options and vocal presets](screenshots/02-pc-vocals-record-presets.png)
+*Real screenshot of the PC app — Vocals: Record Vocals Alone, Record Over Music, Record Whole Mix, Stop Vocals, stacked tracks, monster presets.*
 
 ![DarkToneDAW Lite PC pattern grid and record options](screenshots/01-pc-pattern-grid-record.png)
 *Real screenshot — Pattern grid with vocal rows under the music rows, highlight/copy/paste, Record My Keys, Beatbox It, Step Input, per-row volume.*
@@ -74,6 +74,40 @@ Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v3.22 — voice effect layers: stack, reorder, bake, bake again
+- **🧱 Voice effect layers:** every vocal row now has a plain list of
+  effect layers, in order, top first. Layer 1 hears your recording,
+  Layer 2 hears Layer 1, and so on — order matters. **＋ Add Preset
+  As Layer** stacks any of the **48 presets** on top of what you
+  already have (nothing is replaced unless you pick a preset for
+  that one layer), and saved versions can be added as layers too.
+  **⬆ Up / ⬇ Down** reorder, **Bypass** hears the stack without a
+  layer, **✕ Remove** takes one out, **✏ Edit** chooses which layer
+  every knob shapes. All of it is heard live while the vocal plays.
+- **✔ Apply / Bake Stack — new copy, original kept:** bakes every
+  layer into a new vocal on its own new row. The original row, its
+  layers and your recording stay exactly as they were. Add more
+  layers on the baked copy and bake again, as many times as you want.
+- **12 new presets:** Harpy Shriek, Witch Shriek, Siren Scream,
+  Demon Growl, Gore Growl, Death Growl, plus genre screams —
+  Aggrotech Scream, Aggrotech Growl, Hellektro Shriek, Hellektro
+  Terror Scream, Harsh EBM Scream and Harsh EBM Shout. Pitch,
+  Formant, distortion kind and every knob move live on each layer.
+- **Each effect its own knob:** Chorus amount, Delay / echo amount,
+  Reverb amount, Ring mod amount and Bitcrush amount are separate
+  live sliders now (1 = as the preset sounds, 0 = off, 2 = double),
+  on top of Pitch, Formant, distortion amount + kind and the rest
+  of the rack.
+- **Pitch correction, plain and generic:** snap singing to a key and
+  scale (Major, Minor, Harmonic Minor, Dorian, Phrygian, Major /
+  Minor Pentatonic, Chromatic), with strength, speed from natural
+  to hard snap, and **Formant keep** so a pitched voice keeps its
+  body. It is a layer knob like everything else: stack it, bypass
+  it, bake it.
+- Loaded audio clips get the same layer list in Edit Clip. Old
+  songs load and sound exactly as before; a stack only appears
+  when you first touch it.
 
 ## New in v3.21 — highlight blocks and move the screen, both
 - **▦ Select blocks ON/OFF:** ON = drag highlights squares; OFF = drag
@@ -150,7 +184,7 @@ load audio/MIDI/samples, export WAV/stems/MIDI.
   row: record alone / over music (with count-ins), Play Both / Just
   Vocals / Play Vocals + Pattern / Play This Row / Play Vocal With
   Effect, **Stop Vocals**, Record Whole Mix, Loop Preview, Hear
-  Original, all **36 presets + your saved versions** (Save My Version,
+  Original, all **48 presets + your saved versions** (Save My Version,
   delete saved), Pitch, Tone, Cluster/Monster/Grit/Metal/Space/Words,
   distortion + kind, and the **whole Vocal Rack**: pitch correction
   (strength/speed/key/minor + presets), noise gate, de-esser, breath,
@@ -197,7 +231,7 @@ load audio/MIDI/samples, export WAV/stems/MIDI.
 - **Vocals on the grid, adjusted like the other sounds.** The Pattern grid
   now has **3 vocal rows under the music rows** to start with — add or
   duplicate vocal rows any time. Every vocal row has its own name, volume,
-  mute, solo and **Adjust** boxes: pan, all 36 vocal presets, pitch, tone,
+  mute, solo and **Adjust** boxes: pan, all 48 vocal presets, pitch, tone,
   the macro knobs, distortion and space/reverb, plus Save Vocals This Way
   and My Vocals for that row. Old songs keep every vocal track and take
   they had; the extra rows just grow underneath.
@@ -253,7 +287,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.21-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.22-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
