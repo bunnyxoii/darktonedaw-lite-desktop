@@ -76,8 +76,15 @@ object TrackMix {
                     name = "Vocal 1",
                     preset = first?.preset ?: VocalPreset.CLASSIC_HELLEKTRO,
                     params = first?.params?.copy()
-                        ?: VocalChain.paramsFor(VocalPreset.CLASSIC_HELLEKTRO)
-                )
+                        ?: VocalChain.paramsFor(VocalPreset.CLASSIC_HELLEKTRO),
+                    effectLayers = first?.effectLayers
+                        ?.map { it.copy() }?.toMutableList() ?: mutableListOf()
+                ).also { track ->
+                    if (track.effectLayers.isNotEmpty()) {
+                        track.preset = track.effectLayers[0].preset
+                        track.params = track.effectLayers[0].params
+                    }
+                }
             )
         }
         val ids = project.vocalTracks.map { it.id }.toSet()
@@ -100,8 +107,15 @@ object TrackMix {
             pan = 0f,
             preset = last?.preset ?: VocalPreset.CLASSIC_HELLEKTRO,
             params = last?.params?.copy()
-                ?: VocalChain.paramsFor(VocalPreset.CLASSIC_HELLEKTRO)
-        )
+                ?: VocalChain.paramsFor(VocalPreset.CLASSIC_HELLEKTRO),
+            effectLayers = last?.effectLayers
+                ?.map { it.copy() }?.toMutableList() ?: mutableListOf()
+        ).also { track ->
+            if (track.effectLayers.isNotEmpty()) {
+                track.preset = track.effectLayers[0].preset
+                track.params = track.effectLayers[0].params
+            }
+        }
         project.vocalTracks.add(track)
         return track
     }
