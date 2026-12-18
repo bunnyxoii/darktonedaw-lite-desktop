@@ -154,6 +154,12 @@ class LiveVocalProcessor(
     private var sStutter = 0f
     private var sGate = 0f
     private var sDeEss = 0f
+    // Own controls (v3.22), smoothed like the macros.
+    private var sChorusAmt = 1f
+    private var sDelayAmt = 1f
+    private var sReverbAmt = 1f
+    private var sRingAmt = 1f
+    private var sCrushAmt = 1f
     private var sPitchShift = Double.NaN
     private var sFormantShift = Double.NaN
     private var sToneEq = Float.NaN
@@ -249,6 +255,9 @@ class LiveVocalProcessor(
             sWhisper = params.whisperEnhance; sGrowl = params.growlEnhance
             sStutter = params.stutter; sGate = params.gateAmount
             sDeEss = params.deEss
+            sChorusAmt = params.chorusAmount; sDelayAmt = params.delayAmount
+            sReverbAmt = params.reverbAmount; sRingAmt = params.ringModAmount
+            sCrushAmt = params.bitcrushAmount
         } else {
             sCluster = smooth(sCluster, params.cluster.coerceIn(0f, 1f))
             sGrit = smooth(sGrit, params.grit.coerceIn(0f, 1f))
@@ -268,6 +277,11 @@ class LiveVocalProcessor(
             sStutter = smooth(sStutter, params.stutter.coerceIn(0f, 1f))
             sGate = smooth(sGate, params.gateAmount.coerceIn(0f, 1f))
             sDeEss = smooth(sDeEss, params.deEss.coerceIn(0f, 1f))
+            sChorusAmt = smooth(sChorusAmt, params.chorusAmount.coerceIn(0f, 2f))
+            sDelayAmt = smooth(sDelayAmt, params.delayAmount.coerceIn(0f, 2f))
+            sReverbAmt = smooth(sReverbAmt, params.reverbAmount.coerceIn(0f, 2f))
+            sRingAmt = smooth(sRingAmt, params.ringModAmount.coerceIn(0f, 2f))
+            sCrushAmt = smooth(sCrushAmt, params.bitcrushAmount.coerceIn(0f, 2f))
         }
         // Pitch/formant/tone glide toward the slider value each block.
         sPitchShift = if (sPitchShift.isNaN()) params.pitchShift
@@ -320,10 +334,14 @@ class LiveVocalProcessor(
             pitchShifter.semitones = sPitchShift
             lastPitchShift = sPitchShift
         }
-        if (abs(sFormantShift - lastFormantShift) > 0.01 || lastFormantShift.isNaN()) {
-            formantShelf1.setPeaking(900.0, 0.7, sFormantShift * 1.6)
-            formantShelf2.setPeaking(2600.0, 0.7, -sFormantShift * 1.2)
-            lastFormantShift = sFormantShift
+        // Formant keep counters the body shift from pitch +
+        // correction, live, so the voice keeps its size.
+        val effectiveFormant = sFormantShift -
+            if (params.formantKeep) (sPitchShift + correctionShift) * 0.7 else 0.0
+        if (abs(effectiveFormant - lastFormantShift) > 0.01 || lastFormantShift.isNaN()) {
+            formantShelf1.setPeaking(900.0, 0.7, effectiveFormant * 1.6)
+            formantShelf2.setPeaking(2600.0, 0.7, -effectiveFormant * 1.2)
+            lastFormantShift = effectiveFormant
         }
         if (abs(sToneEq - lastToneEq) > 0.005f || lastToneEq.isNaN()) {
             toneShelfL.setHighShelf(5000.0, sToneEq * 9.0)
@@ -393,7 +411,8 @@ class LiveVocalProcessor(
                     if (hz > 0) {
                         val midi = StudioTools.hzToMidi(hz)
                         val target = StudioTools.nearestScaleMidi(
-                            midi, params.correctionKey, params.correctionMinor
+                            midi, params.correctionKey, params.correctionMinor,
+                            params.correctionScale
                         )
                         shift = (target - midi) * params.correctionStrength
                     }
@@ -404,7 +423,7 @@ class LiveVocalProcessor(
                 x = correctionShifter.process(x)
             }
             if (abs(sPitchShift) > 0.01) x = pitchShifter.process(x)
-            if (abs(sFormantShift) > 0.01) {
+            if (abs(lastFormantShift) > 0.01) {
                 x = formantShelf2.process(formantShelf1.process(x))
             }
             monoDry[i] = x
@@ -443,7 +462,8 @@ class LiveVocalProcessor(
             }
             if (metal > 0.01f) {
                 val mono = (l + r) * 0.5f
-                val metalSig = ring.process(mono) * 0.7f + crush.process(mono) * 0.5f
+                val metalSig = ring.process(mono) * 0.7f * sRingAmt +
+                    crush.process(mono) * 0.5f * sCrushAmt
                 l += metalSig * metal * cfg.metalScale
                 r -= metalSig * metal * cfg.metalScale
             }
@@ -455,14 +475,14 @@ class LiveVocalProcessor(
             out[idx + 1] = r
             chorusBus[i * 2] = l
             chorusBus[i * 2 + 1] = r
-            delayBus[i * 2] = l * space
-            delayBus[i * 2 + 1] = r * space
-            reverbBus[i * 2] = l * space
-            reverbBus[i * 2 + 1] = r * space
+            delayBus[i * 2] = l * space * sDelayAmt
+            delayBus[i * 2 + 1] = r * space * sDelayAmt
+            reverbBus[i * 2] = l * space * sReverbAmt
+            reverbBus[i * 2 + 1] = r * space * sReverbAmt
         }
 
         // Sends (stateful, so tails ring across blocks like offline).
-        chorus.processSend(chorusBus, out, outOffset, count, cfg.chorusMix, sendOffset = 0)
+        chorus.processSend(chorusBus, out, outOffset, count, cfg.chorusMix * sChorusAmt, sendOffset = 0)
         tempoDelay.processSend(delayBus, out, outOffset, count, 0.55f, sendOffset = 0)
         reverb.processSend(reverbBus, out, outOffset, count, 0.85f, sendOffset = 0)
         comp2.process(out, outOffset, count)
@@ -661,6 +681,148 @@ fun bakeAdjustedVocal(
             }
         }
         processor.processBlock(inBuf, 0, n, params, bpm, out, pos)
+        pos += n
+    }
+    return out
+}
+
+/**
+ * Live voice-effect stack (v3.22): layers in list order, top
+ * first, each layer hearing the one before it. The layer list is
+ * read fresh every block, so adding, removing, reordering or
+ * bypassing a layer — or moving any knob on any layer — is heard
+ * on the next block while she listens, no restart.
+ *
+ * Stereo is kept through the stack: each layer runs two live
+ * processors, one fed the left side and one the right (the first
+ * layer gets the mono recording on both), and each side keeps its
+ * own output channel. Folding to mono between layers would comb
+ * the pitch-cluster copies against each other and lose the width
+ * the cluster is there for.
+ */
+class LiveVocalStackProcessor(private val sampleRate: Int = SAMPLE_RATE) {
+    var rawPeak: Float = 0f
+        set(value) {
+            field = value
+            for ((l, r) in processors.values) { l.rawPeak = value; r.rawPeak = value }
+        }
+
+    private val processors =
+        HashMap<Long, Pair<LiveVocalProcessor, LiveVocalProcessor>>()
+    private var curL = FloatArray(0)
+    private var curR = FloatArray(0)
+    private var outL = FloatArray(0)
+    private var outR = FloatArray(0)
+
+    private fun pairFor(layer: VocalEffectLayer): Pair<LiveVocalProcessor, LiveVocalProcessor> {
+        val pair = processors.getOrPut(layer.id) {
+            LiveVocalProcessor(layer.preset, sampleRate).apply { rawPeak = this@LiveVocalStackProcessor.rawPeak } to
+                LiveVocalProcessor(layer.preset, sampleRate).apply { rawPeak = this@LiveVocalStackProcessor.rawPeak }
+        }
+        pair.first.setPreset(layer.preset)
+        pair.second.setPreset(layer.preset)
+        return pair
+    }
+
+    /** Tail after the recording ends: every sounding layer rings. */
+    fun tailSamples(layers: List<VocalEffectLayer>): Int {
+        var total = 0
+        for (layer in layers) {
+            if (layer.bypass) continue
+            total += (sampleRate * (0.6 + 1.8 * layer.params.space.coerceIn(0f, 1f))).toInt()
+        }
+        return total
+    }
+
+    fun processBlock(
+        input: FloatArray, inputOffset: Int, count: Int,
+        layers: List<VocalEffectLayer>, bpm: Double,
+        out: FloatArray, outOffset: Int = 0,
+        bypassAll: Boolean = false
+    ) {
+        if (count <= 0) return
+        val active = layers.filter { !it.bypass }
+        if (active.isEmpty()) {
+            for (i in 0 until count) {
+                val x = input[inputOffset + i]
+                out[(outOffset + i) * 2] = x
+                out[(outOffset + i) * 2 + 1] = x
+            }
+            return
+        }
+        if (curL.size < count) {
+            curL = FloatArray(count); curR = FloatArray(count)
+            outL = FloatArray(count * 2); outR = FloatArray(count * 2)
+        }
+        // Drop processors for layers that left the stack.
+        val liveIds = active.map { it.id }.toHashSet()
+        processors.keys.retainAll(liveIds)
+        for (i in 0 until count) {
+            curL[i] = input[inputOffset + i]
+            curR[i] = input[inputOffset + i]
+        }
+        for (layer in active) {
+            val (left, right) = pairFor(layer)
+            left.processBlock(curL, 0, count, layer.params, bpm, outL, 0)
+            right.processBlock(curR, 0, count, layer.params, bpm, outR, 0)
+            for (i in 0 until count) {
+                curL[i] = outL[i * 2]
+                curR[i] = outR[i * 2 + 1]
+            }
+        }
+        // Hear Original: dry recording, but layers keep running
+        // underneath so toggling back is seamless and the effect
+        // tail still rings after the recording ends (as before).
+        var inputSilent = true
+        if (bypassAll) {
+            for (i in 0 until count) {
+                if (input[inputOffset + i] != 0f) { inputSilent = false; break }
+            }
+        }
+        for (i in 0 until count) {
+            if (bypassAll && !inputSilent) {
+                val x = input[inputOffset + i]
+                out[(outOffset + i) * 2] = x
+                out[(outOffset + i) * 2 + 1] = x
+            } else {
+                out[(outOffset + i) * 2] = curL[i]
+                out[(outOffset + i) * 2 + 1] = curR[i]
+            }
+        }
+    }
+}
+
+/**
+ * Bake a whole stack to stereo audio (tails included) with the
+ * same live chain she hears while tweaking. The raw [input] is
+ * never modified, so Apply/Bake can be repeated: bake, add more
+ * layers on the baked copy, bake again. Reverse layers flip the
+ * voice overall when their count is odd, as live playback does.
+ */
+fun bakeVocalStack(
+    input: FloatArray,
+    layers: List<VocalEffectLayer>,
+    bpm: Double = 140.0,
+    sampleRate: Int = SAMPLE_RATE
+): FloatArray {
+    val processor = LiveVocalStackProcessor(sampleRate)
+    processor.rawPeak = input.maxOfOrNull { abs(it) } ?: 0f
+    val total = input.size + processor.tailSamples(layers)
+    val out = FloatArray(total * 2)
+    val reverse = VocalStack.reverses(layers)
+    val block = 1024
+    val inBuf = FloatArray(block)
+    var pos = 0
+    while (pos < total) {
+        val n = minOf(block, total - pos)
+        inBuf.fill(0f)
+        for (i in 0 until n) {
+            val at = pos + i
+            if (at in input.indices) {
+                inBuf[i] = if (reverse) input[input.size - 1 - at] else input[at]
+            }
+        }
+        processor.processBlock(inBuf, 0, n, layers, bpm, out, pos)
         pos += n
     }
     return out
