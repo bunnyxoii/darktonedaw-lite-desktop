@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.24 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.25 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.24";
+    static final String VERSION = "3.25";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -320,6 +320,39 @@ public class Main {
             && Math.abs(femBack.getPitchShift()-fem.getPitchShift())<0.001
             && Math.abs(femBack.getBreathiness()-fem.getBreathiness())<0.001
             && vpp2.getVocalTracks().get(0).getEffectLayers().size()==3;
+        // v3.25 Vocal Music Match probe: D minor music, off-grid
+        // vocal block with leading silence -> key/sync/tone/level
+        // matched, pattern notes untouched, still adjustable.
+        Project mp=new Project(); mp.setBpm(140.0); VocalGridRows.INSTANCE.ensure(mp);
+        Pattern mpat=mp.getPatterns().get(0);
+        for(Channel mc:mpat.getChannels()){
+            if(mc.getInstrument()==InstrumentId.BASS){
+                mc.getNotes().add(new NoteEvent(0.0,4.0,38,0.95f));
+                mc.getNotes().add(new NoteEvent(8.0,4.0,45,0.9f)); }
+            if(mc.getInstrument()==InstrumentId.PAD){
+                mc.getShape().setTone(0.4f); mc.setReverbSend(0.6f);
+                for(int midi:new int[]{62,65,69}) mc.getNotes().add(new NoteEvent(0.0,16.0,midi,0.8f)); }
+        }
+        VocalTrack mt=mp.getVocalTracks().get(0); mt.setVolume(0.3f); mt.setSpeed(1.02);
+        VocalClip mvc=new VocalClip("match.wav",0,VocalPreset.CLASSIC_HELLEKTRO);
+        mvc.setDurationSteps(15.6); mp.getVocalClips().add(mvc);
+        VocalGridRows.INSTANCE.moveBlock(mp,mvc,0,8.4);
+        float[] matchAudio=new float[48000*2];
+        for(int i=16800;i<matchAudio.length;i++) matchAudio[i]=(float)(Math.sin(2*Math.PI*220*i/48000.0)*0.4);
+        int matchNotesBefore=0; for(Channel mc:mpat.getChannels()) matchNotesBefore+=mc.getNotes().size();
+        VocalMusicMatch.Result mr=VocalMusicMatch.INSTANCE.apply(mp,mt,Map.of("match.wav",matchAudio));
+        int matchNotesAfter=0; for(Channel mc:mpat.getChannels()) matchNotesAfter+=mc.getNotes().size();
+        VocalParams matchParams=VocalStack.INSTANCE.effective(mt).get(0).getParams();
+        matchParams.setCorrectionStrength(0.2f); // still adjustable after
+        boolean matchOk=mr.getAnalysis().getHasMusic()
+            && mr.getAnalysis().getKeyRoot()==2 && mr.getAnalysis().getMinor()
+            && mvc.startStep(mp.getStepsPerBar())==8.0 && mvc.getDurationSteps()==16.0
+            && mt.getSpeed()==1.0 && mr.getSilenceTrimmed()==1
+            && matchParams.getCorrectionKey()==2 && matchParams.getCorrectionMinor()
+            && matchParams.getToneEq()>0.05f && mt.getVolume()>0.45f
+            && matchNotesBefore==matchNotesAfter
+            && mr.getMessage().startsWith("Vocal Music Match:")
+            && VocalMusicMatch.LABEL.equals("Vocal Music Match");
         // v3.23 your-folders probe: each kind its own folder,
         // recent remembered, plain fallback when a folder is
         // gone, encode/decode roundtrip, and a real song file
@@ -369,7 +402,8 @@ public class Main {
           +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size()
           +" stackOk="+stackOk+" stackOrder="+stackOrder
           +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak
-          +" foldersOk="+foldersOk+" pitcherOk="+pitcherOk);
+          +" foldersOk="+foldersOk+" pitcherOk="+pitcherOk+" matchOk="+matchOk
+          +" matchKey="+mr.getAnalysis().getKeyName());
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=57
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
@@ -380,7 +414,7 @@ public class Main {
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
           || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
-          || !stackOk || !foldersOk || !pitcherOk) System.exit(1);
+          || !stackOk || !foldersOk || !pitcherOk || !matchOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -530,6 +564,23 @@ public class Main {
         b.setFont(new Font("SansSerif",Font.BOLD,14)); b.addActionListener(e->c.accept(b.isSelected())); return b; }
     JButton smallBtn(String t, ActionListener a){ JButton b=btn(t,a);
         b.setFont(new Font("SansSerif",Font.BOLD,12)); b.setMargin(new Insets(2,4,2,4)); return b; }
+    JButton bigBtn(String t, ActionListener a){ JButton b=btn(t,a);
+        b.setFont(new Font("SansSerif",Font.BOLD,20)); b.setMargin(new Insets(14,28,14,28)); return b; }
+    /** Vocal Music Match (v3.25): one big button, sync/tone/pitch
+     *  to the music. Non-destructive — ordinary settings only,
+     *  everything still adjustable after, Undo brings it back. */
+    JPanel vocalMusicMatchPanel(VocalTrack t){
+        JPanel box=section("Vocal Music Match — "+t.getName());
+        box.add(lab("One press: this vocal row syncs to the grid and tempo, pitch correction"));
+        box.add(lab("snaps to the music's key, and tone / space / level blend to sit with the music."));
+        box.add(lab("Nothing is baked — every vocal setting stays adjustable after, and Undo brings it all back."));
+        box.add(flow(bigBtn("Vocal Music Match",e->{
+            pushUndo();
+            VocalMusicMatch.Result r=VocalMusicMatch.INSTANCE.apply(project,t,vocalAudio);
+            changed(); status(r.getMessage());
+        }), btn("↩ Undo",e->undo())));
+        return box;
+    }
     JToggleButton smallTog(String t, boolean on, Consumer<Boolean> c){ JToggleButton b=tog(t,on,c);
         b.setFont(new Font("SansSerif",Font.BOLD,12)); b.setMargin(new Insets(2,4,2,4)); return b; }
     int musicRowCount(){ return pattern().getChannels().size(); }
@@ -2439,6 +2490,7 @@ public class Main {
                 status(on?"Hearing your original recording, no effect — live, while it plays."
                          :"Effect back on — heard right away.");})));
         root.add(deck);
+        root.add(vocalMusicMatchPanel(t));
         // Row itself.
         JPanel rowBox=section("This row — "+t.getName());
         rowBox.add(sliderRow(t.getName()+" volume",0,1.5,t.getVolume(),v->t.setVolume((float)v)));
@@ -2741,6 +2793,7 @@ public class Main {
             btn("■ Stop Vocals + Grid Music",e->stopAll()),
             btn("🎹 Make Music Over Vocal",e->makeMusicOverVocal())));
         root.add(play);
+        root.add(vocalMusicMatchPanel(t));
         JPanel tracks=section("Vocal rows — the same rows as the Pattern grid, each adjusted its own way");
         for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack vt=project.getVocalTracks().get(i); final int idx=i;
             JPanel row=flow(btn((i==selTrack?"▶ ":"")+(i+1)+". "+vt.getName(),e->{selTrack=idx; refreshAll();}),
@@ -3144,6 +3197,7 @@ public class Main {
           +"   Select Mode + drag highlights rows; Ctrl+C/X/V/D copy/cut/paste/duplicate, Ctrl+Z undo.\n"
           +"   Pick a monster preset, move Pitch + Tone while it plays. Stack presets as layers (🧱 Voice effect layers): add, reorder, bypass, remove — heard live. Apply / Bake makes a new copy, original kept; layer and bake again.\n"
           +"   🎚 Voice Pitcher (in the layers box): Soft Feminine / Feminine / Masculine / Deep Masculine / Childlike / Monster, plus Aggrotech / Hellektro / Harsh Industrial full-chain variants. Pitch + Formant together, Breathiness, Mix, distortion kind + drive, scream, chorus, echo, reverb, ring-mod, bitcrush, EQ, gate and compression — every knob its own, live, in that one panel.\n"
+          +"   Vocal Music Match (big button, Vocals tab + grid vocal panel): one press syncs this vocal row to the grid/tempo, snaps pitch correction to the music's key, and blends tone/space/level to sit with the music. Nothing baked — everything still adjustable, Undo brings it back.\n"
           +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
           +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"

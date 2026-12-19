@@ -13,7 +13,7 @@ Industrial/Hellektro), a full **Synth tab with 260 original sounds free**
 (bass, lead, pad, strings, choir, bells, arp, drone, horror, industrial and
 more — browse pop-up with search, categories and a thick draggable
 scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 57 vocal
-presets including Voice Pitcher (Soft Feminine, Feminine, Masculine,
+presets, Vocal Music Match (one big button syncs/tone/pitch-matches vocals to your music), including Voice Pitcher (Soft Feminine, Feminine, Masculine,
 Deep Masculine, Childlike, Monster, plus Aggrotech / Hellektro /
 Harsh Industrial full-chain variants), mid/high screams, shrieks,
 growls and genre screams (Aggrotech / Hellektro / Harsh EBM) with Pitch + Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
@@ -76,6 +76,29 @@ Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v3.25 — Vocal Music Match
+- **Vocal Music Match** — one big button on the **Vocals tab**
+  and in the **grid vocal panel** (Adjust on a vocal row). One
+  press makes the chosen vocal row fit the music already in your
+  song: vocal blocks **sync** onto whole grid steps at the song
+  tempo (leading silence in a take is trimmed so the voice starts
+  on its block), **pitch correction snaps to the music's key**
+  (read from your music notes, formant kept so your voice body
+  stays), and **tone / space / level blend** toward the music
+  rows so the voice sits in the song instead of on top of it.
+- **Nothing is baked.** Match only moves ordinary settings —
+  block positions, trim, speed, correction key/strength, Tone,
+  Space, reverb/delay amounts, compression, row volume — so
+  **every vocal setting is still adjustable after**, exactly as
+  before, and **Undo** brings it all back in one press. Your
+  pattern notes never move and the recording itself is never
+  touched. Old songs load and sound exactly as before.
+- **Linux .deb fixed properly:** the app now bundles its own
+  `libXtst.so.6` (the X11 library Java's window needs), so the
+  .deb, .rpm, tar.gz and AppImage open even when `libxtst6` is
+  not installed — no more silent no-window on Ubuntu when the
+  .deb is installed by double-click / `dpkg -i`.
 
 ## New in v3.24 — Voice Pitcher
 - **🎚 Voice Pitcher** (in the 🧱 Voice effect layers box on the
@@ -341,7 +364,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.22-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.25-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

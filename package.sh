@@ -3,7 +3,7 @@ set -e
 umask 022
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.24
+V=3.25
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
 cd build/classes && $JAVA_HOME/bin/jar cfe ../../staging/app/DarkToneDAW-Lite.jar com.bunny.darktonedawlite.desktop.Main . >/dev/null && cd ../..
@@ -11,12 +11,24 @@ rm -rf staging/stdlibx && mkdir staging/stdlibx && cd staging/stdlibx && $JAVA_H
 cp README.md LICENSE staging/app/ 2>/dev/null || true
 # linux runtime via jlink
 $JAVA_HOME/bin/jlink --add-modules java.base,java.desktop,java.logging --strip-debug --no-header-files --no-man-pages --compress=2 --output staging/linux-runtime
-mkdir -p staging/linux/DarkToneDAW-Lite
+mkdir -p staging/linux/DarkToneDAW-Lite/lib
 cp -r staging/linux-runtime staging/linux/DarkToneDAW-Lite/runtime
 cp staging/app/DarkToneDAW-Lite.jar README.md LICENSE staging/linux/DarkToneDAW-Lite/
+# Bundled libXtst (v3.25): Java's X11 window library needs
+# libXtst.so.6, but a plain `dpkg -i` on Ubuntu does not pull
+# libxtst6 in, so the GUI died silently with UnsatisfiedLinkError.
+# Ship our own copy (Ubuntu noble libxtst6 1.2.3, MIT/X11 licence
+# in LICENSE-libXtst.txt) and put lib/ first on the loader path,
+# so .deb/.rpm/tar.gz/AppImage all run with or without libxtst6
+# installed. The package Depends stay as well.
+test -f native/linux-x64/libXtst.so.6 || { echo "MISSING native/linux-x64/libXtst.so.6"; exit 1; }
+cp native/linux-x64/libXtst.so.6 staging/linux/DarkToneDAW-Lite/lib/
+cp native/linux-x64/LICENSE-libXtst.txt staging/linux/DarkToneDAW-Lite/lib/
 cat > staging/linux/DarkToneDAW-Lite/DarkToneDAW-Lite <<'SH'
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
+LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
 exec "$DIR/runtime/bin/java" -jar "$DIR/DarkToneDAW-Lite.jar" "$@"
 SH
 chmod +x staging/linux/DarkToneDAW-Lite/DarkToneDAW-Lite
@@ -85,13 +97,13 @@ BAT
 python3 - <<'PY'
 import zipfile,pathlib
 src=pathlib.Path('staging/win/DarkToneDAW-Lite')
-with zipfile.ZipFile('dist/DarkToneDAW-Lite-3.24-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile('dist/DarkToneDAW-Lite-3.25-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
     for p in src.rglob('*'):
         if p.is_file(): z.write(p, 'DarkToneDAW-Lite/'+str(p.relative_to(src)))
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "DarkToneDAW Lite"
-OutFile "../dist/DarkToneDAW-Lite-3.24-Setup.exe"
+OutFile "../dist/DarkToneDAW-Lite-3.25-Setup.exe"
 InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
 RequestExecutionLevel admin
 Page directory

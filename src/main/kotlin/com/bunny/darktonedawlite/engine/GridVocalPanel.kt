@@ -36,6 +36,8 @@ object GridVocalPanel {
         "music-mute-toggle", "vocals-mute-toggle",
         "music-solo-toggle", "vocals-solo-toggle",
         "track-chooser", "new-vocal-row", "sync-align-all",
+        // Vocal Music Match (v3.25): one big sync/tone/pitch button
+        "vocal-music-match",
         "play-both", "just-vocals", "play-vocals-pattern",
         "play-this-row", "play-vocal-with-effect",
         "stop-vocals", "stop-vocals-and-music",
