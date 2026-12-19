@@ -24,10 +24,14 @@ import kotlin.math.sqrt
  * nothing baked and the recording itself never touched:
  *  - Sync: vocal blocks snap to whole grid steps, block lengths
  *    to whole steps, a speed within 3% of 100% becomes exactly
- *    100% (the song tempo), and leading silence in a take (when
- *    its audio is loaded) is trimmed non-destructively so the
- *    voice starts on its block. Timing offset/speed sliders and
- *    block positions stay fully editable afterwards.
+ *    100% (the song tempo), and leading silence in a whole,
+ *    unchopped take (when its audio is loaded) is trimmed
+ *    non-destructively so the voice starts on its block. A take
+ *    she has already cut into pieces is never re-trimmed (that
+ *    would shift the first piece against the rest), and a piece
+ *    with its own effect (v3.26) is left exactly as she put it.
+ *    Timing offset/speed sliders and block positions stay fully
+ *    editable afterwards.
  *  - Pitch: pitch correction on the first sounding layer is set
  *    to the music's key/scale (strength at least polished, formant
  *    kept so the voice body stays). Every correction knob stays
@@ -216,9 +220,15 @@ object VocalMusicMatch {
         val clips = project.vocalClips.filter { it.trackId == track.id }
 
         // ---- Sync: blocks onto whole grid steps at song tempo.
+        // A piece with its OWN effect (v3.26) is left exactly
+        // where and how she put it — Match shapes the row, that
+        // piece is hers alone.
         var moved = 0
         var trimmed = 0
+        var aligned = 0
         for (clip in clips) {
+            if (clip.ownEffect) continue
+            aligned++
             val start = clip.startStep(spb)
             val snapped = max(0.0, round(start))
             if (abs(snapped - start) > 0.001) moved++
@@ -230,8 +240,13 @@ object VocalMusicMatch {
             // Leading silence: trim it (non-destructive — the trim
             // fields stay editable and the file is untouched) so
             // the voice itself starts on the block, not after it.
+            // Only for a whole, unchopped take: once she has cut a
+            // take into pieces, re-trimming the first piece would
+            // shift its voice against every other piece and play
+            // part of the next piece twice.
+            val wholeTake = clips.count { it.fileName == clip.fileName } == 1
             val audio = vocalAudio[clip.fileName]
-            if (audio != null && clip.trimStartSec <= 0.001) {
+            if (wholeTake && audio != null && clip.trimStartSec <= 0.001) {
                 val silence = leadingSilenceSec(audio)
                 if (silence in 0.10..2.0) {
                     clip.trimStartSec = silence
@@ -296,7 +311,7 @@ object VocalMusicMatch {
                 append(" — no music notes found yet, so pitch/tone were")
                 append(" left as they were")
             }
-            append(", ${clips.size} vocal block(s) on the grid")
+            append(", $aligned vocal block(s) on the grid")
             append(" at ${bpm.toInt()} BPM")
             if (moved > 0) append(" ($moved moved onto a step)")
             if (trimmed > 0) append(", silence trimmed off $trimmed take(s)")
@@ -307,7 +322,7 @@ object VocalMusicMatch {
             append(" adjustable, and Undo brings it all back.")
         }
         return Result(
-            a, clips.size, moved, trimmed, speedSnapped,
+            a, aligned, moved, trimmed, speedSnapped,
             volumeBefore, track.volume, message
         )
     }

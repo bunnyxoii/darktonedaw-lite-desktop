@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.26 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.27 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.26";
+    static final String VERSION = "3.27";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -636,6 +636,11 @@ public class Main {
         if(r.getOk()){
             pushUndoSnapshot(snap);
             if(r.getClip()!=null) selVocalClip=r.getClip();
+            // Row edits replace pieces with copies: never keep a
+            // chosen block that is no longer in the song (a later
+            // Bake/Add would otherwise act on the deleted piece).
+            if(selVocalClip!=null&&!project.getVocalClips().contains(selVocalClip))
+                selVocalClip=null;
             if(r.getClipboard()!=null) clipClipboard=r.getClipboard();
             selTrack=project.getVocalTracks().indexOf(t); vocalRowSelected=true;
             after.run();
@@ -665,7 +670,8 @@ public class Main {
                 :"Copied: "+clipClipboard.describe()+".")));
         box.add(flow(
             btn("Part = Chosen Block",e->{
-                if(selVocalClip==null||selVocalClip.getTrackId()!=t.getId()){
+                if(selVocalClip==null||selVocalClip.getTrackId()!=t.getId()
+                        ||!project.getVocalClips().contains(selVocalClip)){
                     status("Click a vocal block on the grid first, then Part = Chosen Block."); return; }
                 ensureClipDurations(t);
                 double start=selVocalClip.startStep(project.getStepsPerBar());
@@ -1792,9 +1798,27 @@ public class Main {
         VocalGridRows.INSTANCE.ensureDuration(selVocalClip,
             vocalAudio.getOrDefault(selVocalClip.getFileName(),new float[0]).length,project.getBpm(),trackForClip(selVocalClip).getSpeed());
         double start=selVocalClip.startStep(project.getStepsPerBar());
+        // Trimming the start keeps the END square where it is:
+        // start later = shorter piece, start earlier (bringing
+        // trimmed voice back) = longer piece. Trimming the end
+        // only changes the length.
+        double newDuration=selVocalClip.getDurationSteps()-deltaStart+deltaDuration;
+        double stepSec=VocalGridRows.INSTANCE.secondsPerStep(project.getBpm())
+            *Math.max(0.5,Math.min(1.5,trackForClip(selVocalClip).getSpeed()));
+        if(newDuration<1){
+            status("That piece is already as short as it can trim. Nothing changed."); return; }
+        if(deltaStart<0&&selVocalClip.getTrimStartSec()<stepSec-1e-9){
+            status("That is the very start of the recording — there is no earlier voice to bring back. Nothing changed."); return; }
+        float[] whole=vocalAudio.get(selVocalClip.getFileName());
+        double effectiveTrimEnd=selVocalClip.getTrimEndSec()>selVocalClip.getTrimStartSec()
+            ?selVocalClip.getTrimEndSec()
+            :(whole!=null?whole.length/48000.0:0);
+        if(deltaDuration>0&&whole!=null
+                &&effectiveTrimEnd>=whole.length/48000.0-stepSec+1e-9){
+            status("That is the very end of the recording — there is no later voice to bring back. Nothing changed."); return; }
         String snap=ProjectIO.INSTANCE.save(project);
         boolean ok=VocalGridRows.INSTANCE.trimBlock(project,selVocalClip,
-            start+deltaStart,Math.max(1,selVocalClip.getDurationSteps()+deltaDuration));
+            start+deltaStart,newDuration);
         if(!ok){ status("That trim cannot go any further."); return; }
         pushUndoSnapshot(snap); selStep=(int)Math.round(selVocalClip.startStep(project.getStepsPerBar())); changed();
         status("Vocal block trimmed: starts step "+(selStep+1)+", "+Math.round(selVocalClip.getDurationSteps())+" steps long. The recording itself is untouched.");
@@ -2641,6 +2665,7 @@ public class Main {
     void addVocalToSong(VocalTrack t){
         List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
         VocalClip c=selVocalClip!=null&&selVocalClip.getTrackId()==t.getId()
+                &&project.getVocalClips().contains(selVocalClip)
             ? selVocalClip : (takes.isEmpty()?null:takes.get(takes.size()-1));
         if(c==null){ status("Record your voice first, then add it to the song."); return; }
         pushUndo();
@@ -3256,7 +3281,8 @@ public class Main {
      */
     void saveVocalsThisWay(VocalTrack t){ List<VocalClip> takes=TrackMix.INSTANCE.takesOn(project,t.getId());
         if(takes.isEmpty()){status("Record a vocal first.");return;}
-        VocalClip c=(selVocalClip!=null&&selVocalClip.getTrackId()==t.getId())
+        VocalClip c=(selVocalClip!=null&&selVocalClip.getTrackId()==t.getId()
+                &&project.getVocalClips().contains(selVocalClip))
             ? selVocalClip : takes.get(takes.size()-1);
         float[] whole=vocalAudio.get(c.getFileName());
         if(whole==null){status("That vocal recording could not be found.");return;}
@@ -3282,8 +3308,12 @@ public class Main {
         bakedTrack.getEffectLayers().add(VocalEffectLayer.fromPreset(VocalPreset.CLEAN));
         bakedTrack.setPreset(VocalPreset.CLEAN);
         bakedTrack.setParams(bakedTrack.getEffectLayers().get(0).getParams());
-        VocalClip bakedClip=new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,0.9f,
+        // The copy sits at the same level/place as the piece did:
+        // row volume/pan on the new row, piece volume/pan on it.
+        bakedTrack.setVolume(t.getVolume()); bakedTrack.setPan(t.getPan());
+        VocalClip bakedClip=new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,c.getVolume(),
             bakedTrack.getParams().copy(),bakedTrack.getId(),false,false);
+        bakedClip.setPan(c.getPan());
         bakedClip.getEffectLayers().add(VocalEffectLayer.fromPreset(VocalPreset.CLEAN));
         bakedClip.setParams(bakedClip.getEffectLayers().get(0).getParams());
         bakedClip.setStartStepOffset(c.getStartStepOffset());
@@ -3925,10 +3955,15 @@ public class Main {
             status("Exported MIDI: "+f.getName()); }catch(Exception e){ status(e.getMessage()); } }
     void exportClip(VocalClip c){ File f=pick(true,FolderKind.VOCALS,
             FolderPrefs.Companion.safeFileName(c.getFileName(),"wav"),"Export Vocal WAV"); if(f==null)return;
-        float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal could not be found.");return;}
+        float[] whole=vocalAudio.get(c.getFileName()); if(whole==null){status("That vocal could not be found.");return;}
         VocalTrack owner=trackForClip(c);
+        // Export THIS piece: its trimmed part, its fades, and its
+        // own effect when it has one — not the whole recording
+        // through the row effect.
+        float[] a=pieceAudio(c,whole);
+        java.util.List<VocalEffectLayer> layers=layersForClip(c,owner);
         new Thread(()->{ try{ float[] out=LiveVocalKt.bakeVocalStack(a,
-                VocalStack.INSTANCE.effective(owner),project.getBpm(),48000);
+                layers,project.getBpm(),48000);
             writeWav(f.toPath(),out,2); SwingUtilities.invokeLater(()->status("Exported vocal WAV.")); }
             catch(Exception e){ SwingUtilities.invokeLater(()->status(e.getMessage())); } }).start(); }
     void exportBundle(){ File f=pick(true,FolderKind.PROJECT,

@@ -77,6 +77,19 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.27 — end-to-end fixes: clip editing + Vocal Music Match together
+- Fixes found by making a whole song end to end (record, clip-edit,
+  Vocal Music Match, bake, export): trimming a vocal block's start
+  now keeps its end square in place, and trimming stops plainly at
+  the very start/end of the recording instead of going nowhere.
+- Vocal Music Match leaves pieces with their own effect exactly as
+  you put them, and never re-trims a take you already cut into
+  pieces (that shifted the first piece against the rest).
+- Bake / Add / Export now always act on a block still in the song,
+  keep the piece's volume and pan, and Export Vocal WAV exports
+  that piece — its trimmed part, fades and own effect — not the
+  whole recording.
+
 ## New in v3.26 — voice clip editing: cut, copy a part, paste, take out, edit a small part
 - **✂ Voice clip editing** — one big plain panel on the **Vocals
   tab** and in the **grid vocal panel** (Adjust on a vocal row).
@@ -397,7 +410,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.26-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.27-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
