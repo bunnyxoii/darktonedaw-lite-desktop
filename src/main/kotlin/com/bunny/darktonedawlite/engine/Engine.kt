@@ -53,8 +53,18 @@ private class VocalPlayback(
         track?.params ?: clip.params
     )
 
-    /** The stack as it stands right now (live edits included). */
+    /** The stack as it stands right now (live edits included).
+     *  A piece with its own effect (v3.26) sounds through its
+     *  own stack; every other piece through its row's, exactly
+     *  as before. */
     fun layers(): List<VocalEffectLayer> {
+        if (clip.ownEffect) {
+            if (clip.effectLayers.isNotEmpty()) return clip.effectLayers.toList()
+            legacyLayer.preset = clip.preset
+            legacyLayer.params = clip.params
+            legacyLayer.name = legacyLayer.preset.displayName
+            return listOf(legacyLayer)
+        }
         val stack = track?.effectLayers ?: clip.effectLayers
         if (stack.isNotEmpty()) return stack.toList()
         legacyLayer.preset = track?.preset ?: clip.preset
@@ -1131,10 +1141,21 @@ class RenderSession(
                 // The block's grid length cuts the sound (the effect
                 // tail still rings out after it, like a music block).
                 val blockSamples = vocalBlockSamples(vp.clip, raw.size)
+                // Per-piece fades (v3.26): overlay/overwrite joins
+                // crossfade instead of clicking. Applied to the
+                // input so the effect tail still rings out after
+                // the piece. No fades = gain 1, old songs exact.
+                val fadeInSamples = (vp.clip.fadeInSteps * samplesPerStep()).roundToInt()
+                val fadeOutSamples = (vp.clip.fadeOutSteps * samplesPerStep()).roundToInt()
                 for (i in 0 until numSamples) {
                     val pos = vp.posSamples + i
                     vocalInBuf[i] = if (pos in raw.indices && pos < blockSamples) {
-                        if (reverse) raw[blockSamples - 1 - pos] else raw[pos]
+                        val sample = if (reverse) raw[blockSamples - 1 - pos] else raw[pos]
+                        if (fadeInSamples > 0 || fadeOutSamples > 0) {
+                            sample * VocalClipEdit.fadeGain(
+                                pos, blockSamples, fadeInSamples, fadeOutSamples
+                            )
+                        } else sample
                     } else 0f
                 }
                 vp.processor.processBlock(
@@ -1143,7 +1164,10 @@ class RenderSession(
                 )
                 val volume = vp.clip.volume * (vp.track?.volume ?: 1f)
                 val panTmp = FloatArray(2)
-                Dsp.panGains((vp.track?.pan ?: 0f).coerceIn(-1f, 1f), panTmp)
+                // Per-piece pan (v3.26) adds to the row pan; 0 = row.
+                Dsp.panGains(
+                    ((vp.track?.pan ?: 0f) + vp.clip.pan).coerceIn(-1f, 1f), panTmp
+                )
                 val gainL = volume * panTmp[0] * 1.4142f
                 val gainR = volume * panTmp[1] * 1.4142f
                 for (i in 0 until numSamples) {

@@ -38,6 +38,17 @@ object GridVocalPanel {
         "track-chooser", "new-vocal-row", "sync-align-all",
         // Vocal Music Match (v3.25): one big sync/tone/pitch button
         "vocal-music-match",
+        // Voice clip editing (v3.26): cut/copy/paste/delete/overlay
+        "clip-edit-part-start", "clip-edit-part-end",
+        "clip-edit-paste-at", "clip-split-here", "clip-split-playhead",
+        "clip-trim-start", "clip-trim-end", "clip-crop-to-part",
+        "clip-copy-part", "clip-paste-insert", "clip-paste-overwrite",
+        "clip-paste-overlay", "clip-delete-part-gap",
+        "clip-delete-part-close", "clip-edit-small-part-own-effect",
+        "clip-own-preset", "clip-own-voice-pitcher", "clip-own-pitch",
+        "clip-own-formant", "clip-volume", "clip-pan",
+        "clip-fade-in", "clip-fade-out", "clip-crossfade-edges",
+        "clip-use-row-effect", "clip-edit-undo",
         "play-both", "just-vocals", "play-vocals-pattern",
         "play-this-row", "play-vocal-with-effect",
         "stop-vocals", "stop-vocals-and-music",

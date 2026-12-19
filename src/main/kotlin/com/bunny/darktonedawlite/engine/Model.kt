@@ -852,7 +852,20 @@ class VocalClip @JvmOverloads constructor(
     @Volatile var trimEndSec: Double = -1.0,
     /** Voice-effect stack for this take (v3.22). Empty = old songs:
      *  the single preset/params above, sounding exactly as before. */
-    val effectLayers: MutableList<VocalEffectLayer> = mutableListOf()
+    val effectLayers: MutableList<VocalEffectLayer> = mutableListOf(),
+    /** Clip-edit fades (v3.26), in grid steps. 0 = no fade, exactly
+     *  as every old song sounded. Overlay/overwrite edges get a
+     *  short crossfade so joins do not click; each piece keeps its
+     *  own fade and volume. The recording is never changed. */
+    @Volatile var fadeInSteps: Double = 0.0,
+    @Volatile var fadeOutSteps: Double = 0.0,
+    /** This piece has its OWN voice effect (v3.26 "edit a small
+     *  part only"): its effectLayers/preset/params sound instead
+     *  of the row's, and row edits / Vocal Music Match leave it
+     *  alone. False = follow the row, as every old song did. */
+    @Volatile var ownEffect: Boolean = false,
+    /** Per-piece pan added to the row pan (-1..+1, 0 = row pan). */
+    @Volatile var pan: Float = 0f
 ) {
     /** Absolute start on the song grid, in steps. */
     fun startStep(stepsPerBar: Int): Double =
@@ -870,7 +883,8 @@ class VocalClip @JvmOverloads constructor(
         val layers = effectLayers.map { it.copy() }.toMutableList()
         val c = VocalClip(
             fileName, startBar, preset, volume, params.copy(), trackId, mute, solo,
-            startStepOffset, durationSteps, trimStartSec, trimEndSec, layers
+            startStepOffset, durationSteps, trimStartSec, trimEndSec, layers,
+            fadeInSteps, fadeOutSteps, ownEffect, pan
         )
         if (layers.isNotEmpty()) { c.preset = layers[0].preset; c.params = layers[0].params }
         return c

@@ -90,6 +90,9 @@ object VocalStack {
         var n = 0
         for (clip in project.vocalClips) {
             if (clip.trackId != track.id) continue
+            // A piece with its own effect (v3.26) is left alone:
+            // row edits shape the row, that piece keeps its sound.
+            if (clip.ownEffect) continue
             clip.effectLayers.clear()
             clip.effectLayers.addAll(track.effectLayers.map { it.copy(keepId = true) })
             clip.preset = track.preset
@@ -118,6 +121,56 @@ object VocalStack {
         val at = layers.size
         layers.addAll(incoming)
         return at
+    }
+
+    /** Add a preset as a layer on one vocal piece (v3.26). The
+     *  piece becomes own-effect so the row cannot overwrite it. */
+    fun addPreset(clip: VocalClip, preset: VocalPreset): Int {
+        val layers = ensure(clip)
+        if (layers.size >= MAX_LAYERS) return -1
+        layers.add(VocalEffectLayer.fromPreset(preset))
+        clip.ownEffect = true
+        return layers.size - 1
+    }
+
+    /** Replace one layer on one vocal piece (its own effect). */
+    fun replaceLayer(clip: VocalClip, index: Int, preset: VocalPreset, params: VocalParams): Boolean {
+        val layers = ensure(clip)
+        val layer = layers.getOrNull(index) ?: return false
+        layer.name = preset.displayName
+        layer.preset = preset
+        layer.params = params.copy()
+        clip.preset = layers[0].preset; clip.params = layers[0].params
+        clip.ownEffect = true
+        return true
+    }
+
+    fun move(clip: VocalClip, index: Int, delta: Int): Int {
+        val layers = ensure(clip)
+        val to = index + delta
+        if (index !in layers.indices || to !in layers.indices) return index
+        val layer = layers.removeAt(index)
+        layers.add(to, layer)
+        clip.preset = layers[0].preset; clip.params = layers[0].params
+        clip.ownEffect = true
+        return to
+    }
+
+    fun remove(clip: VocalClip, index: Int): Boolean {
+        val layers = ensure(clip)
+        if (index !in layers.indices) return false
+        layers.removeAt(index)
+        if (layers.isEmpty()) layers.add(VocalEffectLayer.fromPreset(VocalPreset.CLEAN))
+        clip.preset = layers[0].preset; clip.params = layers[0].params
+        clip.ownEffect = true
+        return true
+    }
+
+    fun setBypass(clip: VocalClip, index: Int, bypass: Boolean): Boolean {
+        val layer = ensure(clip).getOrNull(index) ?: return false
+        layer.bypass = bypass
+        clip.ownEffect = true
+        return true
     }
 
     fun addPreset(clip: AudioClip, preset: VocalPreset): Int {

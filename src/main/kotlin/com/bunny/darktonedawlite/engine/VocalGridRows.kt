@@ -213,8 +213,16 @@ object VocalGridRows {
         val originalTrimEnd = clip.trimEndSec
         val originalTrimStart = clip.trimStartSec
         // First piece: same start, shorter, trim ends at the split.
+        // Fades (v3.26): the original fade-in stays on the first
+        // piece, the original fade-out moves to the second piece's
+        // end, and the new cut edges have no fade (no dip).
+        val originalFadeOut = clip.fadeOutSteps
         clip.durationSteps = firstSteps
         clip.trimEndSec = originalTrimStart + firstSourceSec
+        clip.fadeOutSteps = 0.0
+        clip.fadeInSteps = clip.fadeInSteps.coerceIn(0.0, firstSteps)
+        second.fadeInSteps = 0.0
+        second.fadeOutSteps = originalFadeOut.coerceIn(0.0, end - atStep)
         // Second piece: starts at the split, plays from there on.
         second.durationSteps = end - atStep
         second.trimStartSec = originalTrimStart + firstSourceSec
@@ -259,6 +267,8 @@ object VocalGridRows {
         if (rowIndex < 0) return false
         clip.trimStartSec = trimStart
         clip.durationSteps = newDurationSteps
+        clip.fadeInSteps = clip.fadeInSteps.coerceIn(0.0, newDurationSteps)
+        clip.fadeOutSteps = clip.fadeOutSteps.coerceIn(0.0, newDurationSteps)
         clip.trimEndSec = trimStart +
             newDurationSteps * secondsPerStep(project.bpm) * speed
         return place(project, clip, rowIndex, actualStart)
@@ -279,6 +289,7 @@ object VocalGridRows {
         place(project, clip, row, maxOf(0.0, playheadStep))
         val track = project.vocalTracks[row]
         clip.preset = track.preset
+        clip.ownEffect = false
         clip.params = track.params.copy()
         clip.effectLayers.clear()
         clip.effectLayers.addAll(track.effectLayers.map { it.copy(keepId = true) })

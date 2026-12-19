@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.25 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.26 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.25";
+    static final String VERSION = "3.26";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -97,6 +97,11 @@ public class Main {
     GridSelectionRect selection=null;
     GridClipboard gridClipboard=null;
     VocalClip selVocalClip=null;
+    // Voice clip editing (v3.26): chosen part + paste square in
+    // screen squares (1 = first square), copied part, crossfade.
+    VocalClipEdit.Clipboard clipClipboard=null;
+    int clipPartFrom=1, clipPartTo=16, clipPasteAt=17, clipOwnPresetIdx=0;
+    double clipCrossfade=0.5;
     JPanel patternGridPanel=null;
     // Touch/mouse selection (v3.21): edge auto-scroll while
     // highlighting + middle-drag pan + select by numbers.
@@ -353,6 +358,35 @@ public class Main {
             && matchNotesBefore==matchNotesAfter
             && mr.getMessage().startsWith("Vocal Music Match:")
             && VocalMusicMatch.LABEL.equals("Vocal Music Match");
+
+        // v3.26 voice clip editing probe: split, copy a part,
+        // paste insert/overwrite/overlay, delete close-gap,
+        // isolate a small part with its own effect, save/load.
+        Project ep=new Project(); ep.setBpm(120.0); VocalGridRows.INSTANCE.ensure(ep);
+        VocalClip ec=new VocalClip("edit.wav",0,VocalPreset.CLEAN);
+        ec.setDurationSteps(32.0); ec.setTrimEndSec(4.0); ep.getVocalClips().add(ec);
+        boolean editOk=VocalClipEdit.INSTANCE.splitAt(ep,ec,16.0).getOk()
+            && ep.getVocalClips().size()==2;
+        VocalClipEdit.Result ecopy=VocalClipEdit.INSTANCE.copyPart(ep,0,0.0,8.0);
+        editOk=editOk && ecopy.getOk()
+            && VocalClipEdit.INSTANCE.pasteInsert(ep,0,ecopy.getClipboard(),32.0).getOk()
+            && VocalClipEdit.INSTANCE.pasteOverwrite(ep,0,ecopy.getClipboard(),8.0,0.5).getOk()
+            && VocalClipEdit.INSTANCE.pasteOverlay(ep,0,ecopy.getClipboard(),24.0,0.5).getOk();
+        VocalClipEdit.Result eiso=VocalClipEdit.INSTANCE.isolatePart(ep,0,4.0,8.0);
+        editOk=editOk && eiso.getOk() && eiso.getClip()!=null && eiso.getClip().getOwnEffect();
+        VocalStack.INSTANCE.replaceLayer(eiso.getClip(),0,
+            VocalPreset.VOICE_PITCHER_FEMININE,
+            VocalChain.INSTANCE.paramsFor(VocalPreset.VOICE_PITCHER_FEMININE));
+        VocalStack.INSTANCE.syncToClips(ep,ep.getVocalTracks().get(0));
+        editOk=editOk && eiso.getClip().getPreset()==VocalPreset.VOICE_PITCHER_FEMININE
+            && VocalClipEdit.INSTANCE.deletePart(ep,0,28.0,32.0,true).getOk()
+            && !VocalClipEdit.INSTANCE.deletePart(ep,0,200.0,208.0,false).getOk();
+        Project epBack=ProjectIO.INSTANCE.load(ProjectIO.INSTANCE.save(ep));
+        editOk=editOk && epBack.getVocalClips().size()==ep.getVocalClips().size()
+            && epBack.getVocalClips().stream().anyMatch(c->c.getOwnEffect())
+            && epBack.getVocalClips().stream().anyMatch(c->c.getFadeInSteps()==0.5)
+            && GridVocalPanel.INSTANCE.getCONTROL_IDS().contains("clip-paste-overlay")
+            && GridVocalPanel.INSTANCE.getCONTROL_IDS().contains("clip-edit-small-part-own-effect");
         // v3.23 your-folders probe: each kind its own folder,
         // recent remembered, plain fallback when a folder is
         // gone, encode/decode roundtrip, and a real song file
@@ -402,7 +436,7 @@ public class Main {
           +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size()
           +" stackOk="+stackOk+" stackOrder="+stackOrder
           +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak
-          +" foldersOk="+foldersOk+" pitcherOk="+pitcherOk+" matchOk="+matchOk
+          +" foldersOk="+foldersOk+" pitcherOk="+pitcherOk+" matchOk="+matchOk+" clipEditOk="+editOk
           +" matchKey="+mr.getAnalysis().getKeyName());
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=57
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
@@ -414,7 +448,7 @@ public class Main {
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
           || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
-          || !stackOk || !foldersOk || !pitcherOk || !matchOk) System.exit(1);
+          || !stackOk || !foldersOk || !pitcherOk || !matchOk || !editOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -579,6 +613,195 @@ public class Main {
             VocalMusicMatch.Result r=VocalMusicMatch.INSTANCE.apply(project,t,vocalAudio);
             changed(); status(r.getMessage());
         }), btn("↩ Undo",e->undo())));
+        return box;
+    }
+
+    // ---------- voice clip editing (v3.26) ----------
+    /** Fill in block lengths from loaded audio so part edits know
+     *  where each block ends. Sound does not change. */
+    void ensureClipDurations(VocalTrack t){
+        for(VocalClip c:project.getVocalClips()){
+            if(c.getTrackId()!=t.getId()) continue;
+            float[] a=vocalAudio.get(c.getFileName());
+            if(a!=null) VocalGridRows.INSTANCE.ensureDuration(c,a.length,project.getBpm(),t.getSpeed());
+        }
+    }
+    /** Run one clip edit: undo snapshot first, plain result after.
+     *  A refused edit changes nothing and pushes no undo. */
+    void clipEditAction(VocalTrack t, java.util.function.Supplier<VocalClipEdit.Result> op, Runnable after){
+        String snap=ProjectIO.INSTANCE.save(project);
+        ensureClipDurations(t);
+        VocalClipEdit.Result r;
+        synchronized(audioLock){ r=op.get(); }
+        if(r.getOk()){
+            pushUndoSnapshot(snap);
+            if(r.getClip()!=null) selVocalClip=r.getClip();
+            if(r.getClipboard()!=null) clipClipboard=r.getClipboard();
+            selTrack=project.getVocalTracks().indexOf(t); vocalRowSelected=true;
+            after.run();
+        }
+        status(r.getMessage());
+    }
+    int clipRowIndex(VocalTrack t){ return project.getVocalTracks().indexOf(t); }
+    /**
+     * Voice clip editing, big and plain, same panel on the Vocals
+     * tab and in the grid vocal panel: pick a part by square
+     * numbers (or the chosen block / highlight / chosen square /
+     * playhead), then cut it, copy just that part, paste it
+     * insert / overwrite / overlay, take it out leaving or
+     * closing the gap, or edit that small part only with its own
+     * effect. Nothing is destructive; Undo undoes every edit.
+     */
+    JPanel vocalClipEditPanel(VocalTrack t,Runnable after){
+        JPanel box=section("✂ Voice clip editing — "+t.getName()
+            +" (cut, copy a part, paste, take out, edit a small part)");
+        box.add(lab("Pick a part of the voice by square numbers (the numbers at the top of the grid),"));
+        box.add(lab("then press one big button. The recording itself is never cut — every piece just"));
+        box.add(lab("plays its own part of it, with its own volume and fades. Undo undoes every edit."));
+        box.add(flow(lab("Part from square:"),spinnerStep(clipPartFrom,v->clipPartFrom=v),
+            lab("to square:"),spinnerStep(clipPartTo,v->clipPartTo=v),
+            lab("Paste at square:"),spinnerStep(clipPasteAt,v->clipPasteAt=v),
+            lab(clipClipboard==null?"Nothing copied yet."
+                :"Copied: "+clipClipboard.describe()+".")));
+        box.add(flow(
+            btn("Part = Chosen Block",e->{
+                if(selVocalClip==null||selVocalClip.getTrackId()!=t.getId()){
+                    status("Click a vocal block on the grid first, then Part = Chosen Block."); return; }
+                ensureClipDurations(t);
+                double start=selVocalClip.startStep(project.getStepsPerBar());
+                clipPartFrom=(int)Math.floor(start)+1;
+                clipPartTo=Math.max(clipPartFrom,(int)Math.ceil(start+vocalBlockDuration(selVocalClip)));
+                after.run(); status("Part is squares "+clipPartFrom+" to "+clipPartTo
+                    +" ("+selVocalClip.getFileName().replace(".wav","")+").");}),
+            btn("Part = Highlight",e->{
+                if(selection==null){ status("Highlight some squares on the grid first (Select blocks ON + drag), then Part = Highlight."); return; }
+                clipPartFrom=selection.getStepStart()+1;
+                clipPartTo=selection.getStepStart()+selection.getStepCount();
+                after.run(); status("Part is the highlighted squares "+clipPartFrom+" to "+clipPartTo+".");}),
+            btn("From = Chosen Square ("+(selStep+1)+")",e->{clipPartFrom=selStep+1; after.run();}),
+            btn("To = Chosen Square ("+(selStep+1)+")",e->{clipPartTo=selStep+1; after.run();}),
+            btn("Paste At = Chosen Square ("+(selStep+1)+")",e->{clipPasteAt=selStep+1; after.run();}),
+            btn("Paste At = Playhead",e->{
+                clipPasteAt=Math.max(1,(int)Math.floor(session.getPlayheadStep())+1);
+                after.run(); status("Paste square is the playhead: square "+clipPasteAt+".");})));
+        double from=clipPartFrom-1, to=clipPartTo, at=clipPasteAt-1;
+        box.add(flow(
+            bigBtn("✂ Split Block At Chosen Square",e->{
+                if(!needVocalBlock()) return;
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.splitAt(project,selVocalClip,selStep),after);}),
+            bigBtn("✂ Split At Playhead",e->{
+                if(!needVocalBlock()) return;
+                double playhead=Math.floor(session.getPlayheadStep());
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.splitAt(project,selVocalClip,playhead),after);}),
+            btn("↩ Undo",e->undo())));
+        box.add(flow(
+            btn("Trim Start +1 Step",e->trimBlockAction(1,0)),
+            btn("Trim Start −1 Step (bring voice back)",e->trimBlockAction(-1,0)),
+            btn("Trim End +1 Step Longer (bring voice back)",e->trimBlockAction(0,1)),
+            btn("Trim End −1 Step Shorter",e->trimBlockAction(0,-1)),
+            btn("Crop Block To This Part",e->{
+                if(!needVocalBlock()) return;
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.cropTo(project,selVocalClip,from,to),after);})));
+        box.add(flow(
+            bigBtn("⧉ Copy This Part",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.copyPart(project,clipRowIndex(t),from,to),after)),
+            bigBtn("Paste Insert — Push Later Voice",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.pasteInsert(project,clipRowIndex(t),clipClipboard,at),after))));
+        box.add(flow(
+            bigBtn("Paste Overwrite — Replace Underneath",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.pasteOverwrite(project,clipRowIndex(t),clipClipboard,at,clipCrossfade),after)),
+            bigBtn("Paste Overlay — Hear Both Voices",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.pasteOverlay(project,clipRowIndex(t),clipClipboard,at,clipCrossfade),after))));
+        box.add(flow(
+            bigBtn("Take Out This Part — Leave A Gap",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.deletePart(project,clipRowIndex(t),from,to,false),after)),
+            bigBtn("Take Out — Close The Gap",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.deletePart(project,clipRowIndex(t),from,to,true),after))));
+        box.add(flow(
+            bigBtn("Edit This Small Part Only — Own Effect",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.isolatePart(project,clipRowIndex(t),from,to),after)),
+            lab("That part becomes its own piece with its own preset / Voice Pitcher / pitch below.")));
+        box.add(sliderRow("Crossfade edges (steps)",0,4,clipCrossfade,
+            v->clipCrossfade=v));
+        // The chosen piece itself: own volume/pan/fades, own effect.
+        VocalClip piece=(selVocalClip!=null&&selVocalClip.getTrackId()==t.getId()
+            &&project.getVocalClips().contains(selVocalClip))?selVocalClip:null;
+        if(piece==null){
+            box.add(lab("No piece chosen yet — click a vocal block, or Edit This Small Part Only above."));
+            return box;
+        }
+        double pStart=piece.startStep(project.getStepsPerBar());
+        box.add(head("Chosen piece: "+piece.getFileName().replace(".wav","")
+            +" — squares "+((int)Math.floor(pStart)+1)+" to "
+            +((int)Math.ceil(pStart+vocalBlockDuration(piece)))
+            +(piece.getOwnEffect()?" — its OWN voice effect":" — follows the row effect")));
+        box.add(sliderRow("This piece volume",0,1.5,piece.getVolume(),v->piece.setVolume((float)v)));
+        box.add(sliderRow("This piece pan (left–right, adds to row pan)",-1,1,piece.getPan(),
+            v->piece.setPan((float)v)));
+        box.add(sliderRow("This piece fade in (steps)",0,8,piece.getFadeInSteps(),
+            v->piece.setFadeInSteps(v)));
+        box.add(sliderRow("This piece fade out (steps)",0,8,piece.getFadeOutSteps(),
+            v->piece.setFadeOutSteps(v)));
+        box.add(flow(
+            btn("Crossfade This Piece's Edges ("+clipCrossfade+" steps)",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.crossfadeEdges(piece,clipCrossfade),after)),
+            btn("▶ Play This Piece",e->previewClip(piece)),
+            btn("✔ Bake This Piece — New Copy, Original Kept",e->saveVocalsThisWay(t))));
+        if(!piece.getOwnEffect()){
+            box.add(flow(bigBtn("Give This Piece Its Own Effect",e->
+                clipEditAction(t,()->{
+                    VocalClipEdit.INSTANCE.giveOwnEffect(project,piece,t);
+                    return new VocalClipEdit.Result(true,
+                        "This piece now has its own voice effect, starting from the row's sound. "
+                        +"Change its preset, Voice Pitcher and pitch below — the rest of the row stays as it was.",
+                        piece,java.util.List.of(piece),null);
+                },after)),
+                lab("Starts from the row sound; row changes after this leave this piece alone.")));
+            return box;
+        }
+        java.util.List<VocalEffectLayer> ownLayers=VocalStack.INSTANCE.ensure(piece);
+        box.add(lab("This piece's own layers, in order: "
+            +VocalStack.INSTANCE.describe(ownLayers)));
+        VocalParams q=ownLayers.get(0).getParams();
+        box.add(flow(lab("Preset for this piece only:"),
+            combo(presetNames(),clipOwnPresetIdx,i->clipOwnPresetIdx=i),
+            btn("Use This Preset For This Piece Only",e->{
+                pushUndo(); VocalPreset vp=VocalPreset.values()[clipOwnPresetIdx];
+                VocalStack.INSTANCE.replaceLayer(piece,0,vp,VocalChain.INSTANCE.paramsFor(vp));
+                after.run(); previewClip(piece);
+                status(vp.getDisplayName()+" is now this piece's own effect. The rest of "+t.getName()+" is unchanged.");}),
+            btn("＋ Add As Layer To This Piece",e->{
+                pushUndo(); VocalPreset vp=VocalPreset.values()[clipOwnPresetIdx];
+                int layerAt=VocalStack.INSTANCE.addPreset(piece,vp);
+                if(layerAt<0){ status("That is "+VocalStack.MAX_LAYERS+" layers on this piece — remove one first."); return; }
+                after.run(); previewClip(piece);
+                status(vp.getDisplayName()+" added as layer "+(layerAt+1)+" on this piece only.");})));
+        JPanel pitcher=flow(lab("Voice Pitcher for this piece only (adds as a layer):"));
+        for(VocalPreset vp:VoicePitcher.INSTANCE.getPRESETS())
+            pitcher.add(btn("＋ "+VoicePitcher.INSTANCE.shortName(vp),e->{
+                pushUndo();
+                int layerAt=VocalStack.INSTANCE.addPreset(piece,vp);
+                if(layerAt<0){ status("That is "+VocalStack.MAX_LAYERS+" layers on this piece — remove one first."); return; }
+                after.run(); previewClip(piece);
+                status(vp.getDisplayName()+" added to this piece only. Move its Pitch and Formant below.");}));
+        box.add(pitcher);
+        box.add(sliderRow("This piece Pitch (semitones)",-12,12,q.getPitchShift(),
+            v->{q.setPitchShift(v); autosave();}));
+        box.add(sliderRow("This piece Formant",-12,12,q.getFormantShift(),
+            v->{q.setFormantShift(v); autosave();}));
+        box.add(sliderRow("This piece Breathiness",0,1,q.getBreathiness(),
+            v->{q.setBreathiness((float)v); autosave();}));
+        box.add(sliderRow("This piece Voice Pitcher Mix (0 = original, 1 = all pitched)",0,1,
+            q.getVoicePitcherMix(),v->{q.setVoicePitcherMix((float)v); autosave();}));
+        box.add(sliderRow("This piece Pitch Correction strength",0,1,q.getCorrectionStrength(),
+            v->{q.setCorrectionStrength((float)v); autosave();}));
+        box.add(sliderRow("This piece Tone (dark–bright)",-1,1,q.getToneEq(),
+            v->{q.setToneEq((float)v); autosave();}));
+        box.add(flow(
+            btn("Use Row Effect Again For This Piece",e->
+                clipEditAction(t,()->VocalClipEdit.INSTANCE.useRowEffect(piece),after)),
+            btn("↩ Undo",e->undo()),
+            lab("Every knob here shapes only this piece, heard live while it plays.")));
         return box;
     }
     JToggleButton smallTog(String t, boolean on, Consumer<Boolean> c){ JToggleButton b=tog(t,on,c);
@@ -889,6 +1112,8 @@ public class Main {
             smallBtn("Copy Block Here",e->copyBlockHere()),
             smallBtn("Remove Block",e->removeBlockAction()),
             smallBtn("Split Block Here",e->splitBlockHere()),
+            smallBtn("✂ Clip Edit Panel",e->{vocalPanelOpen=true; vocalPanelRow=selTrack; vocalRowSelected=true; refreshAll();
+                status("Voice clip editing is in the full vocal panel below: copy a part, paste insert / overwrite / overlay, take out a part, edit a small part only.");}),
             smallBtn("Trim Start +1 step",e->trimBlockAction(1,0)),
             smallBtn("Trim Start −1 step",e->trimBlockAction(-1,0)),
             smallBtn("Trim End +1 step",e->trimBlockAction(0,1)),
@@ -2393,10 +2618,11 @@ public class Main {
         if(takes.isEmpty()){ status("No takes on "+t.getName()+" yet."); return; }
         int total=0; List<float[]> parts=new ArrayList<>();
         for(VocalClip c:takes){
-            float[] a=vocalAudio.get(c.getFileName()); if(a==null) continue;
+            float[] whole=vocalAudio.get(c.getFileName()); if(whole==null) continue;
+            float[] a=pieceAudio(c,whole);
             float[] rendered=hearOriginal
                 ? stereoOf(a)
-                : LiveVocalKt.bakeVocalStack(a,VocalStack.INSTANCE.effective(t),project.getBpm(),48000);
+                : LiveVocalKt.bakeVocalStack(a,layersForClip(c,t),project.getBpm(),48000);
             parts.add(rendered); total+=rendered.length+4800;
         }
         if(parts.isEmpty()){ status("Those recordings could not be found on this computer."); return; }
@@ -2421,6 +2647,7 @@ public class Main {
         int step=vocalStartsAtBar*project.getStepsPerBar();
         VocalGridRows.INSTANCE.moveBlock(project,c,project.getVocalTracks().indexOf(t),step);
         VocalStack.INSTANCE.ensure(t);
+        c.setOwnEffect(false);
         c.getEffectLayers().clear();
         for(VocalEffectLayer l:t.getEffectLayers()) c.getEffectLayers().add(l.copy(true));
         c.setPreset(t.getPreset()); c.setParams(c.getEffectLayers().get(0).getParams());
@@ -2491,6 +2718,7 @@ public class Main {
                          :"Effect back on — heard right away.");})));
         root.add(deck);
         root.add(vocalMusicMatchPanel(t));
+        root.add(vocalClipEditPanel(t,()->{selTrack=idx; vocalPanelRow=idx; changed();}));
         // Row itself.
         JPanel rowBox=section("This row — "+t.getName());
         rowBox.add(sliderRow(t.getName()+" volume",0,1.5,t.getVolume(),v->t.setVolume((float)v)));
@@ -2706,6 +2934,7 @@ public class Main {
         root.add(sliderRow(t.getName()+" pan (left–right)",-1,1,t.getPan(),v->t.setPan((float)v)));
         root.add(flow(tog("Mute this row",t.getMute(),on->{t.setMute(on); autosave();}),
             tog("Solo this row",t.getSolo(),on->{t.setSolo(on); autosave();})));
+        root.add(vocalClipEditPanel(t,()->{dialog.dispose(); changed(); vocalAdjustDialog(rowIdx);}));
         root.add(vocalStackPanel(t,()->{dialog.dispose(); changed(); vocalAdjustDialog(rowIdx);}));
         JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 57, for "+t.getName());
         presetBox.add(flow(lab("Preset for layer "+(selVocalLayer+1)+":"),
@@ -2794,6 +3023,7 @@ public class Main {
             btn("🎹 Make Music Over Vocal",e->makeMusicOverVocal())));
         root.add(play);
         root.add(vocalMusicMatchPanel(t));
+        root.add(vocalClipEditPanel(t,()->changed()));
         JPanel tracks=section("Vocal rows — the same rows as the Pattern grid, each adjusted its own way");
         for(int i=0;i<project.getVocalTracks().size();i++){ VocalTrack vt=project.getVocalTracks().get(i); final int idx=i;
             JPanel row=flow(btn((i==selTrack?"▶ ":"")+(i+1)+". "+vt.getName(),e->{selTrack=idx; refreshAll();}),
@@ -2974,15 +3204,39 @@ public class Main {
         float[] a=vocalAudio.remove(c.getFileName()); if(a!=null){ vocalAudio.put(file,a); saveAudioFile("vocals",file,a,1); }
         c.setFileName(file); changed(); status("Renamed to "+n);
     }
+    /** The audio of one piece: only its trimmed part of the
+     *  recording, fades applied. The recording is never changed. */
+    float[] pieceAudio(VocalClip c,float[] a){
+        int from=(int)Math.max(0,Math.min(a.length,Math.round(c.getTrimStartSec()*48000)));
+        int to=c.getTrimEndSec()>c.getTrimStartSec()
+            ? (int)Math.max(from,Math.min(a.length,Math.round(c.getTrimEndSec()*48000)))
+            : a.length;
+        if(c.getDurationSteps()>0){
+            int block=(int)Math.round(c.getDurationSteps()*48000*60.0/project.getBpm()/4.0*trackForClip(c).getSpeed());
+            to=Math.min(to,from+Math.max(0,block));
+        }
+        float[] piece=java.util.Arrays.copyOfRange(a,from,to);
+        int fadeIn=(int)Math.round(c.getFadeInSteps()*48000*60.0/project.getBpm()/4.0);
+        int fadeOut=(int)Math.round(c.getFadeOutSteps()*48000*60.0/project.getBpm()/4.0);
+        if(fadeIn>0||fadeOut>0)
+            for(int i=0;i<piece.length;i++)
+                piece[i]*=VocalClipEdit.INSTANCE.fadeGain(i,piece.length,fadeIn,fadeOut);
+        return piece;
+    }
+    java.util.List<VocalEffectLayer> layersForClip(VocalClip c,VocalTrack owner){
+        return c.getOwnEffect()?VocalStack.INSTANCE.effective(c)
+            :VocalStack.INSTANCE.effective(owner);
+    }
     void previewClip(VocalClip c){
-        float[] a=vocalAudio.get(c.getFileName()); if(a==null){status("That vocal recording could not be found on this computer.");return;}
+        float[] whole=vocalAudio.get(c.getFileName()); if(whole==null){status("That vocal recording could not be found on this computer.");return;}
+        float[] a=pieceAudio(c,whole);
         VocalTrack owner=trackForClip(c);
         float[] rendered=hearOriginal?stereoOf(a)
-            :LiveVocalKt.bakeVocalStack(a,VocalStack.INSTANCE.effective(owner),project.getBpm(),48000);
+            :LiveVocalKt.bakeVocalStack(a,layersForClip(c,owner),project.getBpm(),48000);
         if(loopPreview){ session.queueVocalPreview(rendered,true); startAudio(); }
         else playFloat(rendered);
         status("Previewing "+c.getFileName()+(hearOriginal?" — original, no effect."
-            :" with "+VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(owner))+".")
+            :" with "+VocalStack.INSTANCE.describe(layersForClip(c,owner))+".")
             +(loopPreview?" Looping — ■ Stop Vocals stops it.":""));
     }
     void previewVocal(){
@@ -3004,9 +3258,10 @@ public class Main {
         if(takes.isEmpty()){status("Record a vocal first.");return;}
         VocalClip c=(selVocalClip!=null&&selVocalClip.getTrackId()==t.getId())
             ? selVocalClip : takes.get(takes.size()-1);
-        float[] a=vocalAudio.get(c.getFileName());
-        if(a==null){status("That vocal recording could not be found.");return;}
-        java.util.List<VocalEffectLayer> layers=VocalStack.INSTANCE.effective(t);
+        float[] whole=vocalAudio.get(c.getFileName());
+        if(whole==null){status("That vocal recording could not be found.");return;}
+        float[] a=pieceAudio(c,whole);
+        java.util.List<VocalEffectLayer> layers=layersForClip(c,t);
         String n=ask("Name the baked vocal (new copy — original kept):",
             c.getFileName().replace(".wav","")+" — baked");
         if(n==null) return; pushUndo();
@@ -3198,6 +3453,7 @@ public class Main {
           +"   Pick a monster preset, move Pitch + Tone while it plays. Stack presets as layers (🧱 Voice effect layers): add, reorder, bypass, remove — heard live. Apply / Bake makes a new copy, original kept; layer and bake again.\n"
           +"   🎚 Voice Pitcher (in the layers box): Soft Feminine / Feminine / Masculine / Deep Masculine / Childlike / Monster, plus Aggrotech / Hellektro / Harsh Industrial full-chain variants. Pitch + Formant together, Breathiness, Mix, distortion kind + drive, scream, chorus, echo, reverb, ring-mod, bitcrush, EQ, gate and compression — every knob its own, live, in that one panel.\n"
           +"   Vocal Music Match (big button, Vocals tab + grid vocal panel): one press syncs this vocal row to the grid/tempo, snaps pitch correction to the music's key, and blends tone/space/level to sit with the music. Nothing baked — everything still adjustable, Undo brings it back.\n"
+          +"   Voice clip editing (big ✂ panel, Vocals tab + grid vocal panel): pick a part by square numbers, cut/split it, copy just that part, paste it Insert (push later voice), Overwrite (replace underneath) or Overlay (hear both, crossfaded, own volume), take a part out leaving or closing the gap, or Edit This Small Part Only so that piece gets its own preset / Voice Pitcher / pitch while the rest stays the same. The recording is never cut; Undo undoes every edit.\n"
           +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
           +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"

@@ -182,6 +182,12 @@ object ProjectIO {
                 .append(", \"trimStart\": ").append(v.trimStartSec)
                 .append(", \"trimEnd\": ").append(v.trimEndSec)
                 .append(", \"params\": ").append(paramsJson(v.params))
+            // Clip-edit fields (v3.26) only when used, so a song
+            // with no clip edits saves exactly as it always did.
+            if (v.fadeInSteps > 0) sb.append(", \"fadeInSteps\": ").append(v.fadeInSteps)
+            if (v.fadeOutSteps > 0) sb.append(", \"fadeOutSteps\": ").append(v.fadeOutSteps)
+            if (v.ownEffect) sb.append(", \"ownEffect\": true")
+            if (v.pan != 0f) sb.append(", \"pan\": ").append(v.pan)
             if (v.effectLayers.isNotEmpty()) {
                 sb.append(", \"effectLayers\": ").append(layersJson(v.effectLayers))
             }
@@ -678,7 +684,11 @@ object ProjectIO {
                     durationSteps = v.dbl("durationSteps", 0.0).coerceAtLeast(0.0),
                     trimStartSec = trimStart,
                     trimEndSec = trimEnd,
-                    effectLayers = layersFrom(v)
+                    effectLayers = layersFrom(v),
+                    fadeInSteps = v.dbl("fadeInSteps", 0.0).coerceIn(0.0, 4096.0),
+                    fadeOutSteps = v.dbl("fadeOutSteps", 0.0).coerceIn(0.0, 4096.0),
+                    ownEffect = v.bool("ownEffect", false),
+                    pan = v.dbl("pan", 0.0).toFloat().coerceIn(-1f, 1f)
                 ).also { clip ->
                     if (clip.effectLayers.isNotEmpty()) {
                         clip.preset = clip.effectLayers[0].preset

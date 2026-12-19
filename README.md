@@ -13,7 +13,7 @@ Industrial/Hellektro), a full **Synth tab with 260 original sounds free**
 (bass, lead, pad, strings, choir, bells, arp, drone, horror, industrial and
 more — browse pop-up with search, categories and a thick draggable
 scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 57 vocal
-presets, Vocal Music Match (one big button syncs/tone/pitch-matches vocals to your music), including Voice Pitcher (Soft Feminine, Feminine, Masculine,
+presets, Vocal Music Match (one big button syncs/tone/pitch-matches vocals to your music), **voice clip editing** (cut a clip, copy just a certain part, paste it insert / overwrite / overlay hearing both, take a part out leaving or closing the gap, edit a small part only with its own effect), including Voice Pitcher (Soft Feminine, Feminine, Masculine,
 Deep Masculine, Childlike, Monster, plus Aggrotech / Hellektro /
 Harsh Industrial full-chain variants), mid/high screams, shrieks,
 growls and genre screams (Aggrotech / Hellektro / Harsh EBM) with Pitch + Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
@@ -76,6 +76,39 @@ Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v3.26 — voice clip editing: cut, copy a part, paste, take out, edit a small part
+- **✂ Voice clip editing** — one big plain panel on the **Vocals
+  tab** and in the **grid vocal panel** (Adjust on a vocal row).
+  Pick a part of the voice by square numbers — or Part = Chosen
+  Block, Part = Highlight, the chosen square, or the playhead —
+  then press one big button.
+- **Cut / split** a block at the chosen square or at the
+  playhead, **trim** the start/end a step at a time (bring
+  trimmed voice back), or **crop** a block to exactly the part
+  you picked. Both pieces keep playing their own part of the
+  same recording.
+- **Copy This Part** copies just that certain part (it can span
+  blocks and gaps). Paste it three ways: **Paste Insert** pushes
+  later voice later to make room, **Paste Overwrite** drops it
+  over a part and replaces the voice underneath (blocks spanning
+  the edges are cut there), and **Paste Overlay** drops a part
+  over a part so you **hear both voices together**, with a short
+  **crossfade** at the edges and its **own volume/pan/fades**.
+- **Take Out This Part** removes just that part, either
+  **leaving a gap** or **closing the gap** so later voice slides
+  earlier. Music never moves.
+- **Edit This Small Part Only** makes that part its own piece
+  with its **own voice effect** — its own preset, Voice Pitcher,
+  pitch, formant, layers, volume and fades — starting from the
+  row's sound, while the rest of the row stays exactly as it
+  was. Row edits and Vocal Music Match leave that piece alone;
+  Use Row Effect Again puts it back. Bake makes a new copy of
+  the piece, original kept.
+- **Nothing is destructive.** The recording itself is never cut,
+  every edit is undoable, exports and stems include the edits,
+  Section Loop / Vocal Music Match / layers / bake keep working,
+  and old songs load and sound exactly as before.
 
 ## New in v3.25 — Vocal Music Match
 - **Vocal Music Match** — one big button on the **Vocals tab**
@@ -364,7 +397,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.25-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.26-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
