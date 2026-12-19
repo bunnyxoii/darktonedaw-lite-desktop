@@ -268,6 +268,78 @@ object VocalChain {
             distortionAmount = 0.60f, distortionType = DistortionType.CRUNCH,
             megaphone = 0.25f, deEss = 0.5f, gateAmount = 0.5f,
             chorusAmount = 0.3f, delayAmount = 0.7f, reverbAmount = 0.4f)
+        // v3.24 Voice Pitcher: pitch + formant together in
+        // sensible ratios (formant a little less than pitch, so
+        // it stays a voice, not a cartoon — Childlike/Monster
+        // push further on purpose). Clean chain underneath:
+        // no cluster/grit/metal unless the variant asks for it,
+        // Words 0 so Mix is the true original-vs-pitched blend.
+        VocalPreset.VOICE_PITCHER_SOFT_FEMININE -> VocalParams(
+            cluster = 0.0f, grit = 0.0f, metal = 0.0f, space = 0.20f,
+            monster = 0.0f, words = 0.0f, pitchShift = 3.0,
+            formantShift = 2.0, toneEq = 0.15f, deEss = 0.3f,
+            breathiness = 0.35f, voicePitcherMix = 1f)
+        VocalPreset.VOICE_PITCHER_FEMININE -> VocalParams(
+            cluster = 0.0f, grit = 0.0f, metal = 0.0f, space = 0.22f,
+            monster = 0.0f, words = 0.0f, pitchShift = 5.0,
+            formantShift = 3.5, toneEq = 0.25f, deEss = 0.4f,
+            breathiness = 0.45f, voicePitcherMix = 1f)
+        VocalPreset.VOICE_PITCHER_MASCULINE -> VocalParams(
+            cluster = 0.0f, grit = 0.0f, metal = 0.0f, space = 0.18f,
+            monster = 0.0f, words = 0.0f, pitchShift = -4.0,
+            formantShift = -3.0, toneEq = -0.15f, deEss = 0.25f,
+            breathiness = 0.10f, voicePitcherMix = 1f)
+        VocalPreset.VOICE_PITCHER_DEEP_MASCULINE -> VocalParams(
+            cluster = 0.0f, grit = 0.05f, metal = 0.0f, space = 0.20f,
+            monster = 0.10f, words = 0.0f, pitchShift = -7.0,
+            formantShift = -5.0, toneEq = -0.30f, deEss = 0.2f,
+            breathiness = 0.05f, voicePitcherMix = 1f)
+        VocalPreset.VOICE_PITCHER_CHILDLIKE -> VocalParams(
+            cluster = 0.0f, grit = 0.0f, metal = 0.0f, space = 0.25f,
+            monster = 0.0f, words = 0.0f, pitchShift = 8.0,
+            formantShift = 6.0, toneEq = 0.35f, deEss = 0.5f,
+            breathiness = 0.30f, voicePitcherMix = 1f)
+        VocalPreset.VOICE_PITCHER_MONSTER -> VocalParams(
+            cluster = 0.25f, grit = 0.25f, metal = 0.10f, space = 0.35f,
+            monster = 0.35f, words = 0.0f, pitchShift = -9.0,
+            formantShift = -7.0, toneEq = -0.40f, deEss = 0.2f,
+            growlEnhance = 0.4f, breathiness = 0.15f,
+            voicePitcherMix = 1f, screamAmount = 0.25f)
+        // Full-chain variants: the whole aggrotech / hellektro /
+        // harsh chain in one Voice Pitcher layer — distortion
+        // kind + drive, scream, cluster, chorus, echo, reverb,
+        // ring-mod, bitcrush, EQ, gate and compression all set
+        // here and each its own live knob in the panel.
+        VocalPreset.VOICE_PITCHER_AGGROTECH -> VocalParams(
+            cluster = 0.90f, grit = 0.85f, metal = 0.50f, space = 0.45f,
+            monster = 0.65f, words = 0.35f, pitchShift = -3.0,
+            formantShift = -3.5, toneEq = 0.15f,
+            distortionAmount = 0.70f, distortionType = DistortionType.FUZZ,
+            vocoderAmount = 0.25f, deEss = 0.6f, gateAmount = 0.45f,
+            chorusAmount = 0.8f, delayAmount = 1.0f, reverbAmount = 1.0f,
+            ringModAmount = 1.2f, bitcrushAmount = 0.8f,
+            breathiness = 0.10f, voicePitcherMix = 1f,
+            screamAmount = 0.65f, compressionAmount = 0.7f)
+        VocalPreset.VOICE_PITCHER_HELLEKTRO -> VocalParams(
+            cluster = 1.0f, grit = 0.55f, metal = 0.40f, space = 0.55f,
+            monster = 0.35f, words = 0.45f, pitchShift = 2.0,
+            formantShift = 1.0, toneEq = 0.40f,
+            distortionAmount = 0.45f, distortionType = DistortionType.TUBE,
+            flanger = 0.30f, deEss = 0.7f, gateAmount = 0.35f,
+            chorusAmount = 1.5f, delayAmount = 1.2f, reverbAmount = 1.1f,
+            ringModAmount = 0.7f, bitcrushAmount = 0.5f,
+            breathiness = 0.20f, voicePitcherMix = 1f,
+            screamAmount = 0.45f, compressionAmount = 0.6f)
+        VocalPreset.VOICE_PITCHER_HARSH -> VocalParams(
+            cluster = 0.65f, grit = 0.85f, metal = 0.45f, space = 0.28f,
+            monster = 0.50f, words = 0.55f, pitchShift = -2.0,
+            formantShift = -2.5, toneEq = 0.20f,
+            distortionAmount = 0.75f, distortionType = DistortionType.HARSH_CLIP,
+            megaphone = 0.20f, deEss = 0.55f, gateAmount = 0.55f,
+            chorusAmount = 0.4f, delayAmount = 0.8f, reverbAmount = 0.6f,
+            ringModAmount = 0.9f, bitcrushAmount = 1.3f,
+            breathiness = 0.05f, voicePitcherMix = 1f,
+            screamAmount = 0.80f, compressionAmount = 0.85f)
 
     }
 
@@ -380,6 +452,23 @@ object VocalChain {
             ringHz = 130.0, metalScale = 0.55f, crushBits = 9, crushHold = 2)
         VocalPreset.HARSH_EBM_SHOUT -> Config(105.0, 7.0, -18.0, 0.35, 0.0, 0.0, 0f, 0.12f, 10200.0, 0.11, 0.18f, 0.55f, 0.40f,
             ringHz = 120.0, metalScale = 0.45f, crushBits = 10, crushHold = 2)
+        // Voice Pitcher clean voices: gentle comp, wide top, no
+        // hidden shift — pitch/formant live in the params so the
+        // sliders show and move them. Variants get their genre
+        // chain (cluster scale, ring carrier, crush) underneath.
+        VocalPreset.VOICE_PITCHER_SOFT_FEMININE -> Config(85.0, 4.0, -16.0, 1.0, 0.0, 0.0, 0f, 0.16f, 12500.0, 0.75, 0.24f, 0.75f, 0.60f)
+        VocalPreset.VOICE_PITCHER_FEMININE -> Config(90.0, 4.0, -16.0, 1.0, 0.0, 0.0, 0f, 0.16f, 12500.0, 0.75, 0.24f, 0.75f, 0.60f)
+        VocalPreset.VOICE_PITCHER_MASCULINE -> Config(75.0, 4.0, -16.0, 1.0, 0.0, 0.0, 0f, 0.14f, 11500.0, 0.75, 0.22f, 0.72f, 0.60f)
+        VocalPreset.VOICE_PITCHER_DEEP_MASCULINE -> Config(65.0, 5.0, -17.0, 1.0, 0.0, 0.0, 0f, 0.14f, 10500.0, 0.75, 0.24f, 0.78f, 0.55f)
+        VocalPreset.VOICE_PITCHER_CHILDLIKE -> Config(120.0, 4.0, -16.0, 1.0, 0.0, 0.0, 0f, 0.18f, 13000.0, 0.75, 0.26f, 0.78f, 0.60f)
+        VocalPreset.VOICE_PITCHER_MONSTER -> Config(60.0, 8.0, -19.0, 1.0, 0.0, -12.0, 0.30f, 0.18f, 8000.0, 0.75, 0.30f, 0.85f, 0.35f,
+            ringHz = 55.0, metalScale = 0.5f, crushBits = 8, crushHold = 3)
+        VocalPreset.VOICE_PITCHER_AGGROTECH -> Config(105.0, 10.0, -21.0, 1.4, 0.0, -12.0, 0.32f, 0.26f, 9200.0, 0.75, 0.34f, 0.82f, 0.24f,
+            ringHz = 90.0, metalScale = 0.65f, crushBits = 8, crushHold = 2)
+        VocalPreset.VOICE_PITCHER_HELLEKTRO -> Config(130.0, 9.0, -20.0, 1.0, 0.0, 0.0, 0f, 0.34f, 11000.0, 0.75, 0.32f, 0.86f, 0.28f,
+            ringHz = 200.0, metalScale = 0.55f, crushBits = 9, crushHold = 2)
+        VocalPreset.VOICE_PITCHER_HARSH -> Config(110.0, 9.0, -20.0, 0.8, 0.0, -12.0, 0.22f, 0.14f, 9800.0, 0.12, 0.20f, 0.62f, 0.32f,
+            ringHz = 130.0, metalScale = 0.6f, crushBits = 8, crushHold = 2)
     }
 
     fun process(input: FloatArray, sampleRate: Int, preset: VocalPreset): FloatArray =
@@ -410,6 +499,17 @@ object VocalChain {
                 params.correctionScale
             )
         }
+        // Voice Pitcher compression (own knob; 0 = as before).
+        if (params.compressionAmount > 0.001f) {
+            val c = params.compressionAmount.coerceIn(0f, 1f)
+            val comp = Compressor(sampleRate).apply {
+                ratio = 2.0 + 8.0 * c; thresholdDb = -10.0 - 14.0 * c
+                attackMs = 3.0; releaseMs = 110.0; makeupDb = 6.0 * c
+            }
+            mono = FloatArray(mono.size) { comp.processMono(mono[it]) }
+        }
+        // Original voice, kept for the Voice Pitcher Mix blend.
+        val dryVoice = mono
         if (kotlin.math.abs(params.pitchShift) > 0.01) {
             val shifter = PitchShifter(params.pitchShift, sampleRate)
             mono = FloatArray(mono.size) { shifter.process(mono[it]) }
@@ -430,6 +530,9 @@ object VocalChain {
             }
             mono = FloatArray(mono.size) { shelf2.process(shelf.process(mono[it])) }
         }
+        // Breathiness, then Mix against the original voice.
+        mono = VoicePitcher.breathiness(mono, sampleRate, params.breathiness)
+        mono = VoicePitcher.mix(dryVoice, mono, params.voicePitcherMix)
         var stereo = processBase(mono, sampleRate, preset, params, bpm)
         stereo = applyRackEffects(stereo, mono, sampleRate, params, bpm)
         if (params.normalize) {
@@ -460,6 +563,19 @@ object VocalChain {
                 stereo[i * 2] += wet[i] * amount * gains[0] * 1.4142f
                 stereo[i * 2 + 1] += wet[i] * amount * gains[1] * 1.4142f
             }
+        }
+        if (params.screamAmount > 0.001f) {
+            // Scream: driven, torn layer blended over the voice,
+            // harder and brighter as the knob rises.
+            val s = params.screamAmount.coerceIn(0f, 1f)
+            val hp = Biquad(sampleRate).apply { setHighpass(700.0) }
+            val mono = monoOf()
+            val wet = FloatArray(frames) {
+                val driven = kotlin.math.tanh(
+                    (hp.process(mono[it]) * (1f + s * 20f)).toDouble()).toFloat()
+                driven * s * 0.65f
+            }
+            mixMono(wet, 1f)
         }
         if (params.harmonizer > 0.001f) {
             for ((semis, pan) in listOf(4.0 to -0.5f, 7.0 to 0.5f, 12.0 to 0f, -12.0 to 0f)) {

@@ -287,7 +287,7 @@ class VocalStackTest {
 
     @Test
     fun newScreamShriekGrowlAndGenrePresets() {
-        assertEquals(48, VocalPreset.values().size)
+        assertEquals(57, VocalPreset.values().size)
         val input = vocalLike()
         val names = VocalPreset.values().map { it.displayName.lowercase() }
         assertTrue(names.none { it.contains("auto") && it.contains("tune") })

@@ -277,7 +277,11 @@ object ProjectIO {
             "\"ringModAmount\": ${p.ringModAmount}, " +
             "\"bitcrushAmount\": ${p.bitcrushAmount}, " +
             "\"correctionScale\": " + jsonString(p.correctionScale) + ", " +
-            "\"formantKeep\": ${p.formantKeep}}"
+            "\"formantKeep\": ${p.formantKeep}, " +
+            "\"breathiness\": ${p.breathiness}, " +
+            "\"voicePitcherMix\": ${p.voicePitcherMix}, " +
+            "\"screamAmount\": ${p.screamAmount}, " +
+            "\"compressionAmount\": ${p.compressionAmount}}"
 
     /** Voice-effect stack (v3.22), in order, top first. Only
      *  written when a stack exists, so old songs save unchanged
@@ -393,6 +397,16 @@ object ProjectIO {
         p.correctionScale = map.str("correctionScale", p.correctionScale)
             .takeIf { it in StudioTools.CORRECTION_SCALES } ?: ""
         p.formantKeep = map.bool("formantKeep", p.formantKeep)
+        // Voice Pitcher (v3.24); absent in old songs = defaults,
+        // so they load and sound exactly as before.
+        p.breathiness = map.dbl("breathiness", p.breathiness.toDouble())
+            .toFloat().coerceIn(0f, 1f)
+        p.voicePitcherMix = map.dbl("voicePitcherMix", p.voicePitcherMix.toDouble())
+            .toFloat().coerceIn(0f, 1f)
+        p.screamAmount = map.dbl("screamAmount", p.screamAmount.toDouble())
+            .toFloat().coerceIn(0f, 1f)
+        p.compressionAmount = map.dbl("compressionAmount", p.compressionAmount.toDouble())
+            .toFloat().coerceIn(0f, 1f)
         return p
     }
 

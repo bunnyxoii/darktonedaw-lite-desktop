@@ -160,6 +160,20 @@ class LiveVocalProcessor(
     private var sReverbAmt = 1f
     private var sRingAmt = 1f
     private var sCrushAmt = 1f
+    // Voice Pitcher (v3.24) state: breath air + shaped noise,
+    // extra compression, scream drive — all smoothed live.
+    private val breathAir = Biquad(sampleRate).apply { setHighpass(4500.0) }
+    private var breathEnv = 0.0
+    private var breathSeed = 0x2545F491
+    private var breathNoiseLp = 0.0
+    private val pitcherComp = Compressor(sampleRate).apply {
+        attackMs = 3.0; releaseMs = 110.0
+    }
+    private val screamHp = Biquad(sampleRate).apply { setHighpass(700.0) }
+    private var sBreathiness = 0f
+    private var sPitcherMix = 1f
+    private var sScream = 0f
+    private var sCompression = 0f
     private var sPitchShift = Double.NaN
     private var sFormantShift = Double.NaN
     private var sToneEq = Float.NaN
@@ -258,6 +272,8 @@ class LiveVocalProcessor(
             sChorusAmt = params.chorusAmount; sDelayAmt = params.delayAmount
             sReverbAmt = params.reverbAmount; sRingAmt = params.ringModAmount
             sCrushAmt = params.bitcrushAmount
+            sBreathiness = params.breathiness; sPitcherMix = params.voicePitcherMix
+            sScream = params.screamAmount; sCompression = params.compressionAmount
         } else {
             sCluster = smooth(sCluster, params.cluster.coerceIn(0f, 1f))
             sGrit = smooth(sGrit, params.grit.coerceIn(0f, 1f))
@@ -282,6 +298,10 @@ class LiveVocalProcessor(
             sReverbAmt = smooth(sReverbAmt, params.reverbAmount.coerceIn(0f, 2f))
             sRingAmt = smooth(sRingAmt, params.ringModAmount.coerceIn(0f, 2f))
             sCrushAmt = smooth(sCrushAmt, params.bitcrushAmount.coerceIn(0f, 2f))
+            sBreathiness = smooth(sBreathiness, params.breathiness.coerceIn(0f, 1f))
+            sPitcherMix = smooth(sPitcherMix, params.voicePitcherMix.coerceIn(0f, 1f))
+            sScream = smooth(sScream, params.screamAmount.coerceIn(0f, 1f))
+            sCompression = smooth(sCompression, params.compressionAmount.coerceIn(0f, 1f))
         }
         // Pitch/formant/tone glide toward the slider value each block.
         sPitchShift = if (sPitchShift.isNaN()) params.pitchShift
@@ -349,6 +369,14 @@ class LiveVocalProcessor(
             lastToneEq = sToneEq
         }
         tempoDelay.bpm = bpm
+        if (sCompression > 0.001f) {
+            pitcherComp.ratio = 2.0 + 8.0 * sCompression
+            pitcherComp.thresholdDb = -10.0 - 14.0 * sCompression
+            pitcherComp.makeupDb = 6.0 * sCompression
+        }
+        val breathAttack = exp(-1.0 / (0.004 * sampleRate))
+        val breathRelease = exp(-1.0 / (0.090 * sampleRate))
+        val breathNoiseCoef = exp(-2.0 * PI * 2500.0 / sampleRate)
 
         val gateAttack = exp(-1.0 / (0.005 * sampleRate))
         val gateRelease = exp(-1.0 / (0.120 * sampleRate))
@@ -422,9 +450,30 @@ class LiveVocalProcessor(
                 }
                 x = correctionShifter.process(x)
             }
+            // Voice Pitcher: compression, then pitch + formant,
+            // breathiness on the pitched voice, Mix blending the
+            // original voice back in. Heard live, baked the same.
+            if (sCompression > 0.001f) x = pitcherComp.processMono(x)
+            val dryVoice = x
             if (abs(sPitchShift) > 0.01) x = pitchShifter.process(x)
             if (abs(lastFormantShift) > 0.01) {
                 x = formantShelf2.process(formantShelf1.process(x))
+            }
+            if (sBreathiness > 0.001f) {
+                val level = abs(x).toDouble()
+                val bc = if (level > breathEnv) breathAttack else breathRelease
+                breathEnv = bc * breathEnv + (1.0 - bc) * level
+                breathSeed = breathSeed * 1103515245 + 12345
+                val white = ((breathSeed ushr 9) and 0x7FFFFF) / 4194304.0 - 1.0
+                breathNoiseLp = breathNoiseCoef * breathNoiseLp +
+                    (1.0 - breathNoiseCoef) * white
+                val breath = (white - breathNoiseLp) * breathEnv *
+                    sBreathiness * 0.55
+                x = (x + breathAir.process(x) * sBreathiness * 1.4f + breath)
+                    .toFloat()
+            }
+            if (sPitcherMix < 0.999f) {
+                x = dryVoice * (1f - sPitcherMix) + x * sPitcherMix
             }
             monoDry[i] = x
 
@@ -513,6 +562,14 @@ class LiveVocalProcessor(
             out[idx + 1] += wet * amount * panTmp[1] * 1.4142f
         }
 
+        if (sScream > 0.001f) {
+            for (i in 0 until count) {
+                val driven = tanh(
+                    (screamHp.process(monoDry[i]) * (1f + sScream * 20f))
+                        .toDouble()).toFloat()
+                mixMonoAt(i, driven * sScream * 0.65f, 1f, 0f)
+            }
+        }
         if (sHarmonizer > 0.001f) {
             for (i in 0 until count) {
                 for (h in 0 until 4) {

@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.23 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.24 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.23";
+    static final String VERSION = "3.24";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -294,7 +294,32 @@ public class Main {
             && stackPeak>0.01 && twicePeak>0.01 && stackOriginalKept
             && stackRoundtrip==3
             && StudioTools.INSTANCE.getCORRECTION_SCALES().size()==8
-            && VocalPreset.values().length==48;
+            && VocalPreset.values().length==57;
+        // v3.24 Voice Pitcher probe: feminine up / masculine
+        // down (pitch+formant together), breathiness + mix +
+        // scream + compression heard in a bake, full-chain
+        // variants, stack/bake keeps original, params roundtrip.
+        Project vpp=new Project(); vpp.setBpm(120.0); VocalGridRows.INSTANCE.ensure(vpp);
+        VocalTrack vpt=vpp.getVocalTracks().get(0); VocalStack.INSTANCE.ensure(vpt);
+        int vppAt=VocalStack.INSTANCE.addPreset(vpt,VocalPreset.VOICE_PITCHER_FEMININE);
+        VocalStack.INSTANCE.addPreset(vpt,VocalPreset.VOICE_PITCHER_AGGROTECH);
+        VocalParams fem=VocalChain.INSTANCE.paramsFor(VocalPreset.VOICE_PITCHER_FEMININE);
+        VocalParams masc=VocalChain.INSTANCE.paramsFor(VocalPreset.VOICE_PITCHER_MASCULINE);
+        float[] vppIn=tone.clone();
+        float[] vppBaked=LiveVocalKt.bakeVocalStack(vppIn,
+            VocalStack.INSTANCE.effective(vpt),120.0,48000);
+        double vppPeak=0; for(float fl:vppBaked) vppPeak=Math.max(vppPeak,Math.abs(fl));
+        boolean vppKept=true;
+        for(int i=0;i<tone.length;i++) if(vppIn[i]!=tone[i]) vppKept=false;
+        Project vpp2=ProjectIO.INSTANCE.load(ProjectIO.INSTANCE.save(vpp));
+        VocalParams femBack=vpp2.getVocalTracks().get(0).getEffectLayers().get(1).getParams();
+        boolean pitcherOk=vppAt==1 && VoicePitcher.INSTANCE.getPRESETS().size()==9
+            && fem.getPitchShift()>0 && fem.getFormantShift()>0 && fem.getBreathiness()>0
+            && masc.getPitchShift()<0 && masc.getFormantShift()<0
+            && vppPeak>0.01 && vppKept
+            && Math.abs(femBack.getPitchShift()-fem.getPitchShift())<0.001
+            && Math.abs(femBack.getBreathiness()-fem.getBreathiness())<0.001
+            && vpp2.getVocalTracks().get(0).getEffectLayers().size()==3;
         // v3.23 your-folders probe: each kind its own folder,
         // recent remembered, plain fallback when a folder is
         // gone, encode/decode roundtrip, and a real song file
@@ -344,8 +369,8 @@ public class Main {
           +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size()
           +" stackOk="+stackOk+" stackOrder="+stackOrder
           +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak
-          +" foldersOk="+foldersOk);
-        if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=48
+          +" foldersOk="+foldersOk+" pitcherOk="+pitcherOk);
+        if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=57
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
           || GridLength.INSTANCE.fiveMinuteSteps(140)!=2800
@@ -355,7 +380,7 @@ public class Main {
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
           || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
-          || !stackOk || !foldersOk) System.exit(1);
+          || !stackOk || !foldersOk || !pitcherOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -2126,7 +2151,7 @@ public class Main {
     int masterIndex(){ String[] all={"Club Loud","Streaming","Raw"}; for(int i=0;i<all.length;i++) if(all[i].equals(project.getMasterPreset())) return i; return 1; }
     // ---------- Vocals ----------
     /** Per-row vocal adjustment boxes: this row's own volume, pan,
-     *  preset (all 48), pitch, tone, macros, distortion, space/reverb.
+     *  preset (all 57), pitch, tone, macros, distortion, space/reverb.
      *  Non-modal and live: adjust while listening, like the Vocals tab. */
 
 
@@ -2208,10 +2233,88 @@ public class Main {
                     selVocalLayer=at; VocalStack.INSTANCE.syncToClips(project,t); after.run(); previewVocal();
                     status(uv.getName()+" added as layer(s) from "+(at+1)+".");})));
         }
+        box.add(voicePitcherPanel(t,after));
         box.add(flow(
             btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay(t)),
             lab("Bakes every layer into a new vocal on its own new row. "
                 +"Add more layers on that copy and bake again, as many times as you want.")));
+        return box;
+    }
+
+    /**
+     * Voice Pitcher (v3.24): pitch + formant together so a voice
+     * can sound more feminine, more masculine, childlike or
+     * monstrous, with the WHOLE chain in this one place —
+     * distortion kind + drive, scream, cluster, chorus, echo,
+     * reverb, ring-mod, bitcrush, EQ/tone, gate, compression
+     * and the rest — each its own live knob on the layer being
+     * edited. Presets are starting points added as a new layer
+     * on top (stack, reorder, bypass, remove, bake like any
+     * layer); aggrotech / hellektro / harsh variants carry the
+     * full genre chain in one layer.
+     */
+    JPanel voicePitcherPanel(VocalTrack t,Runnable after){
+        VocalEffectLayer layer=selLayer(t);
+        VocalParams q=layer.getParams();
+        JPanel box=section("🎚 Voice Pitcher — layer "+(selVocalLayer+1)
+            +" ("+layer.getName()+"), every knob live while it plays");
+        box.add(lab("Pitch and formant together change how feminine, masculine, "
+            +"childlike or monstrous a voice sounds. Pick a starting point — "
+            +"it adds as a new layer on top — then move the knobs while it plays. "
+            +"Bake it into a new copy when you love it; the original is kept."));
+        JPanel presets=flow(lab("Voice Pitcher presets (add as layer):"));
+        for(VocalPreset vp:VoicePitcher.INSTANCE.getPRESETS())
+            presets.add(btn("＋ "+VoicePitcher.INSTANCE.shortName(vp),e->{pushUndo();
+                int at=VocalStack.INSTANCE.addPreset(t,vp);
+                if(at<0){ status("That is "+VocalStack.MAX_LAYERS+" layers — the most this computer should run at once. Remove or bypass one first."); return; }
+                selVocalLayer=at; VocalStack.INSTANCE.syncToClips(project,t); after.run(); previewVocal();
+                status(vp.getDisplayName()+" added as layer "+(at+1)
+                    +" — move Pitch, Formant, Breathiness and Mix while it plays. Layers now: "
+                    +VocalStack.INSTANCE.describe(VocalStack.INSTANCE.effective(t)));}));
+        box.add(presets);
+        if(VoicePitcher.INSTANCE.isVoicePitcher(layer.getPreset()))
+            box.add(lab(VoicePitcher.INSTANCE.describe(layer.getPreset())));
+        box.add(sliderRow("Voice Pitcher Pitch (semitones)",-12,12,q.getPitchShift(),v->{q.setPitchShift(v); syncClipParams(t);}));
+        box.add(sliderRow("Voice Pitcher Formant",-12,12,q.getFormantShift(),v->{q.setFormantShift(v); syncClipParams(t);}));
+        box.add(sliderRow("Voice Pitcher Breathiness",0,1,q.getBreathiness(),v->{q.setBreathiness((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Voice Pitcher Mix (0 = original voice, 1 = all pitched)",0,1,q.getVoicePitcherMix(),v->{q.setVoicePitcherMix((float)v); syncClipParams(t);}));
+        box.add(flow(tog("Formant keep (voice keeps its body)",q.getFormantKeep(),
+            on->{q.setFormantKeep(on); syncClipParams(t);})));
+        box.add(lab("Full chain, same layer — distortion, scream and every other adjustment:"));
+        box.add(sliderRow("Distortion drive / amount",0,1,q.getDistortionAmount(),v->{q.setDistortionAmount((float)v); syncClipParams(t);}));
+        box.add(flow(lab("Distortion kind:"),combo(
+            Arrays.stream(DistortionType.values()).map(DistortionType::getDisplayName).toArray(String[]::new),
+            q.getDistortionType().ordinal(),i->{q.setDistortionType(DistortionType.values()[i]); syncClipParams(t);})));
+        box.add(sliderRow("Scream amount",0,1,q.getScreamAmount(),v->{q.setScreamAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Cluster (pitch-cluster voices)",0,1,q.getCluster(),v->{q.setCluster((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Monster (octave-down layer)",0,1,q.getMonster(),v->{q.setMonster((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Grit (saturation)",0,1,q.getGrit(),v->{q.setGrit((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Metal (ring mod + crush)",0,1,q.getMetal(),v->{q.setMetal((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Space (echo + reverb send)",0,1,q.getSpace(),v->{q.setSpace((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Words (clean blend)",0,1,q.getWords(),v->{q.setWords((float)v); syncClipParams(t);}));
+        box.add(lab("Each effect its own knob (1 = as the preset sounds, 0 = off, 2 = double):"));
+        box.add(sliderRow("Chorus amount",0,2,q.getChorusAmount(),v->{q.setChorusAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Delay / echo amount",0,2,q.getDelayAmount(),v->{q.setDelayAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Reverb amount",0,2,q.getReverbAmount(),v->{q.setReverbAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Ring mod amount",0,2,q.getRingModAmount(),v->{q.setRingModAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Bitcrush amount",0,2,q.getBitcrushAmount(),v->{q.setBitcrushAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("EQ / Tone (dark–bright)",-1,1,q.getToneEq(),v->{q.setToneEq((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Noise gate",0,1,q.getGateAmount(),v->{q.setGateAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Compression amount",0,1,q.getCompressionAmount(),v->{q.setCompressionAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("De-esser",0,1,q.getDeEss(),v->{q.setDeEss((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Harmonizer",0,1,q.getHarmonizer(),v->{q.setHarmonizer((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Flanger",0,1,q.getFlanger(),v->{q.setFlanger((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Phaser",0,1,q.getPhaser(),v->{q.setPhaser((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Vocoder",0,1,q.getVocoderAmount(),v->{q.setVocoderAmount((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Telephone",0,1,q.getTelephone(),v->{q.setTelephone((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Megaphone",0,1,q.getMegaphone(),v->{q.setMegaphone((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Whisper enhance",0,1,q.getWhisperEnhance(),v->{q.setWhisperEnhance((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Growl enhance",0,1,q.getGrowlEnhance(),v->{q.setGrowlEnhance((float)v); syncClipParams(t);}));
+        box.add(sliderRow("Stutter",0,1,q.getStutter(),v->{q.setStutter((float)v); syncClipParams(t);}));
+        box.add(flow(
+            btn("▶ Play Vocal With Effect (adjust while listening)",e->previewVocal()),
+            btn("✔ Apply / Bake Stack — new copy, original kept",e->saveVocalsThisWay(t)),
+            lab("Bakes Voice Pitcher and every layer into a new vocal; original kept.")));
         return box;
     }
     /** Save My Version: name this row's preset+rack as her own
@@ -2354,7 +2457,7 @@ public class Main {
         root.add(rowBox);
         root.add(vocalStackPanel(t,()->{selTrack=idx; vocalPanelRow=idx; changed();}));
         // Preset + shape, for the layer being edited.
-        JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 48 + your saved versions, for "+t.getName());
+        JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 57 + your saved versions, for "+t.getName());
         presetBox.add(lab("Picking a preset here changes only layer "+(selVocalLayer+1)
             +". To stack another preset on top, use ＋ Add Preset As Layer above."));
         presetBox.add(flow(lab("Preset for layer "+(selVocalLayer+1)+":"),
@@ -2552,7 +2655,7 @@ public class Main {
         root.add(flow(tog("Mute this row",t.getMute(),on->{t.setMute(on); autosave();}),
             tog("Solo this row",t.getSolo(),on->{t.setSolo(on); autosave();})));
         root.add(vocalStackPanel(t,()->{dialog.dispose(); changed(); vocalAdjustDialog(rowIdx);}));
-        JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 48, for "+t.getName());
+        JPanel presetBox=section("Layer "+(selVocalLayer+1)+" preset — all 57, for "+t.getName());
         presetBox.add(flow(lab("Preset for layer "+(selVocalLayer+1)+":"),
             combo(presetNames(),selLayer(t).getPreset().ordinal(),i->{
             pushUndo(); VocalPreset vp=VocalPreset.values()[i];
@@ -2658,7 +2761,7 @@ public class Main {
         root.add(tracks);
         root.add(vocalStackPanel(t,()->changed()));
         JPanel preset=section("Layer "+(selVocalLayer+1)+" preset — "+t.getName()
-            +" (48 presets; picking one changes only this layer)");
+            +" (57 presets; picking one changes only this layer)");
         JPanel grid=new JPanel(new GridLayout(0,4,6,6)); grid.setBackground(bg);
         for(VocalPreset vp:VocalPreset.values())
             grid.add(btn((vp==selLayer(t).getPreset()?"▶ ":"")+vp.getDisplayName(),e->{pushUndo();
@@ -3008,7 +3111,7 @@ public class Main {
                     status("Glass colour set to your own colour.");
                 }})));
         root.add(head("About"));
-        root.add(lab("DarkToneDAW Lite "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 260 synth sounds, 48 vocal presets, offline, no account, no ads."));
+        root.add(lab("DarkToneDAW Lite "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 260 synth sounds, 57 vocal presets, offline, no account, no ads."));
         root.add(flow(btn("Donate: Cash App $Zoeflapjacks",e->about()),
             btn("Report a problem (email)",e->reportProblem()),btn("About / Licenses",e->about())));
         root.add(lab("You can find me Bunny Xoii on Facebook"));
@@ -3040,6 +3143,7 @@ public class Main {
           +"   Vocal rows sit under the music rows on the Pattern grid (3 to start) — Adjust each row, move/copy/split/trim vocal blocks.\n"
           +"   Select Mode + drag highlights rows; Ctrl+C/X/V/D copy/cut/paste/duplicate, Ctrl+Z undo.\n"
           +"   Pick a monster preset, move Pitch + Tone while it plays. Stack presets as layers (🧱 Voice effect layers): add, reorder, bypass, remove — heard live. Apply / Bake makes a new copy, original kept; layer and bake again.\n"
+          +"   🎚 Voice Pitcher (in the layers box): Soft Feminine / Feminine / Masculine / Deep Masculine / Childlike / Monster, plus Aggrotech / Hellektro / Harsh Industrial full-chain variants. Pitch + Formant together, Breathiness, Mix, distortion kind + drive, scream, chorus, echo, reverb, ring-mod, bitcrush, EQ, gate and compression — every knob its own, live, in that one panel.\n"
           +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
           +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"
@@ -3051,7 +3155,7 @@ public class Main {
     void reportProblem(){ info("Email zoeflapjacks@gmail.com\nSubject: DarkToneDAW Lite desktop "+VERSION+" problem report\n"
         +"Say what happened, your system, and the version. Nothing is sent automatically — you send it yourself."); }
     void about(){ info("DarkToneDAW Lite "+VERSION+" — Free DAW for Android, Windows and Linux\n"
-        +"109 instruments · 260 synth sounds · 48 vocal presets · offline · no account · no ads\n\n"
+        +"109 instruments · 260 synth sounds · 57 vocal presets · offline · no account · no ads\n\n"
         +"Donate: Cash App $Zoeflapjacks\nYou can find me Bunny Xoii on Facebook\n"
         +"Report a problem: zoeflapjacks@gmail.com\nCopyright (c) 2026 Bunny Xii — MIT License"); }
     // ---------- playback ----------

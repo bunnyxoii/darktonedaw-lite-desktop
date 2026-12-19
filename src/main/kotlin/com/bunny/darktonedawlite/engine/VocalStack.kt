@@ -5,7 +5,7 @@ package com.bunny.darktonedawlite.engine
  * vocal row. Layer 1 hears the recording, layer 2 hears layer 1,
  * and so on down the list — order matters and is hers to change
  * with the up/down buttons. Every layer is a preset (any of the
- * 48, or a saved version) with its own full set of knobs, its own
+ * 57, or a saved version) with its own full set of knobs, its own
  * bypass, and can be removed. Adding a preset never replaces the
  * layers already there unless she picks Replace on that layer.
  *
@@ -229,6 +229,9 @@ object VocalStack {
                 "${p.vocoderAmount},${p.normalize},${p.chorusAmount}," +
                 "${p.delayAmount},${p.reverbAmount},${p.ringModAmount}," +
                 "${p.bitcrushAmount},${p.correctionScale},${p.formantKeep}," +
-                "${p.correctionSpeed},${p.correctionKey},${p.correctionMinor}"
+                "${p.correctionSpeed},${p.correctionKey},${p.correctionMinor}," +
+                "${p.breathiness},${p.voicePitcherMix},${p.screamAmount}," +
+                "${p.compressionAmount},${p.breathReduce},${p.humRemove}," +
+                "${p.clickReduce}"
         }
 }

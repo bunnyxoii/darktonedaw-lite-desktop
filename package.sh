@@ -1,8 +1,9 @@
 #!/bin/bash
 set -e
+umask 022
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.23
+V=3.24
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
 cd build/classes && $JAVA_HOME/bin/jar cfe ../../staging/app/DarkToneDAW-Lite.jar com.bunny.darktonedawlite.desktop.Main . >/dev/null && cd ../..
@@ -41,8 +42,8 @@ DT
 chmod -R a+rX staging/pkgroot
 export PATH=$HOME/workspace/editor-build/tool-debs/bin:$PATH
 FPM=$(ls $HOME/.cache/electron-builder/fpm@2.1.4/*/fpm | head -1)
-"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 48 vocal presets, offline, no account, no ads." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
-"$FPM" -s dir -t rpm -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-x86_64.rpm opt usr
+"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 57 vocal presets, offline, no account, no ads." --depends libx11-6 --depends libxext6 --depends libxi6 --depends libxrender1 --depends libxtst6 --depends 'libasound2t64 | libasound2' --depends fontconfig -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
+"$FPM" -s dir -t rpm -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." --depends libX11 --depends libXext --depends libXi --depends libXrender --depends libXtst --depends alsa-lib --depends fontconfig -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-x86_64.rpm opt usr
 # AppImage: AppDir + mksquashfs + runtime
 mkdir -p staging/AppDir/usr
 cp -r staging/linux/DarkToneDAW-Lite staging/AppDir/usr/
@@ -84,13 +85,13 @@ BAT
 python3 - <<'PY'
 import zipfile,pathlib
 src=pathlib.Path('staging/win/DarkToneDAW-Lite')
-with zipfile.ZipFile('dist/DarkToneDAW-Lite-3.23-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile('dist/DarkToneDAW-Lite-3.24-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
     for p in src.rglob('*'):
         if p.is_file(): z.write(p, 'DarkToneDAW-Lite/'+str(p.relative_to(src)))
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "DarkToneDAW Lite"
-OutFile "../dist/DarkToneDAW-Lite-3.23-Setup.exe"
+OutFile "../dist/DarkToneDAW-Lite-3.24-Setup.exe"
 InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
 RequestExecutionLevel admin
 Page directory

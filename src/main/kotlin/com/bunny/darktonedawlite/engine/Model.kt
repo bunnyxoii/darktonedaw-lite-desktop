@@ -774,14 +774,27 @@ enum class VocalPreset(val displayName: String) {
     HELLEKTRO_SHRIEK("Hellektro Shriek"),
     HELLEKTRO_TERROR_SCREAM("Hellektro Terror Scream"),
     HARSH_EBM_SCREAM("Harsh EBM Scream"),
-    HARSH_EBM_SHOUT("Harsh EBM Shout")
+    HARSH_EBM_SHOUT("Harsh EBM Shout"),
+    // v3.24 Voice Pitcher: pitch + formant together so a voice
+    // can sound more feminine, more masculine, childlike or
+    // monstrous, plus full-chain aggrotech / hellektro / harsh
+    // variants. Starting points only — every knob moves live.
+    VOICE_PITCHER_SOFT_FEMININE("Voice Pitcher — Soft Feminine"),
+    VOICE_PITCHER_FEMININE("Voice Pitcher — Feminine"),
+    VOICE_PITCHER_MASCULINE("Voice Pitcher — Masculine"),
+    VOICE_PITCHER_DEEP_MASCULINE("Voice Pitcher — Deep Masculine"),
+    VOICE_PITCHER_CHILDLIKE("Voice Pitcher — Childlike"),
+    VOICE_PITCHER_MONSTER("Voice Pitcher — Monster"),
+    VOICE_PITCHER_AGGROTECH("Voice Pitcher — Aggrotech"),
+    VOICE_PITCHER_HELLEKTRO("Voice Pitcher — Hellektro"),
+    VOICE_PITCHER_HARSH("Voice Pitcher — Harsh Industrial")
 }
 
 /**
  * One voice-effect layer in a stack (v3.22). Layers run in list
  * order, top first: layer 1 hears the recording, layer 2 hears
  * layer 1, and so on. A preset is just a layer with a name, so
- * any of the 48 presets (or a saved version) can be added on top
+ * any of the 57 presets (or a saved version) can be added on top
  * of another. Bypass skips the layer without removing it.
  */
 class VocalEffectLayer @JvmOverloads constructor(
@@ -948,7 +961,13 @@ class VocalParams(
     // formant keep. Empty scale = follow correctionMinor, exactly
     // as old songs behaved.
     var correctionScale: String = "",
-    var formantKeep: Boolean = false     // keep voice body while pitch moves
+    var formantKeep: Boolean = false,    // keep voice body while pitch moves
+    // Voice Pitcher (v3.24), each its own live knob. Defaults
+    // leave every older preset/song sounding exactly as before.
+    var breathiness: Float = 0f,         // airy breath added, 0..1
+    var voicePitcherMix: Float = 1f,     // 1 = all pitched, 0 = original voice
+    var screamAmount: Float = 0f,        // driven scream layer, 0..1
+    var compressionAmount: Float = 0f    // extra compression, 0..1
 ) {
     fun copy(): VocalParams = VocalParams(
         cluster, grit, metal, space, monster, words, pitchShift, formantShift,
@@ -956,7 +975,9 @@ class VocalParams(
         correctionSpeed, correctionKey, correctionMinor, harmonizer, flanger,
         phaser, gateAmount, deEss, breathReduce, humRemove, clickReduce,
         telephone, megaphone, whisperEnhance, growlEnhance, reverse, stutter,
-        vocoderAmount, normalize
+        vocoderAmount, normalize, chorusAmount, delayAmount, reverbAmount,
+        ringModAmount, bitcrushAmount, correctionScale, formantKeep,
+        breathiness, voicePitcherMix, screamAmount, compressionAmount
     )
 
     override fun equals(other: Any?): Boolean {

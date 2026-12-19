@@ -50,6 +50,10 @@ object GridVocalPanel {
         "effect-stack", "add-layer-preset", "add-layer-saved",
         "layer-edit", "layer-bypass", "layer-up", "layer-down",
         "layer-remove", "apply-bake-stack",
+        // Voice Pitcher (v3.24): presets + full chain in one panel
+        "voice-pitcher-presets", "voice-pitcher-pitch",
+        "voice-pitcher-formant", "breathiness", "voice-pitcher-mix",
+        "scream-amount", "compression-amount",
         // Own live controls (v3.22)
         "chorus-amount", "delay-amount", "reverb-amount",
         "ring-mod-amount", "bitcrush-amount",
@@ -118,7 +122,11 @@ object GridVocalPanel {
         "ring-mod-amount" to "ringModAmount",
         "bitcrush-amount" to "bitcrushAmount",
         "correction-scale" to "correctionScale",
-        "formant-keep" to "formantKeep"
+        "formant-keep" to "formantKeep",
+        "breathiness" to "breathiness",
+        "voice-pitcher-mix" to "voicePitcherMix",
+        "scream-amount" to "screamAmount",
+        "compression-amount" to "compressionAmount"
     )
 
     /** Adjust button toggles: same row closes, another row switches. */
@@ -259,5 +267,14 @@ object GridVocalPanel {
             "Harsh EBM Scream: dry barked scream, slapback, words clear."
         VocalPreset.HARSH_EBM_SHOUT ->
             "Harsh EBM Shout: dry commanding shout, tight and distorted."
+        VocalPreset.VOICE_PITCHER_SOFT_FEMININE,
+        VocalPreset.VOICE_PITCHER_FEMININE,
+        VocalPreset.VOICE_PITCHER_MASCULINE,
+        VocalPreset.VOICE_PITCHER_DEEP_MASCULINE,
+        VocalPreset.VOICE_PITCHER_CHILDLIKE,
+        VocalPreset.VOICE_PITCHER_MONSTER,
+        VocalPreset.VOICE_PITCHER_AGGROTECH,
+        VocalPreset.VOICE_PITCHER_HELLEKTRO,
+        VocalPreset.VOICE_PITCHER_HARSH -> VoicePitcher.describe(preset)
     }
 }

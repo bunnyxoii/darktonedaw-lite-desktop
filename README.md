@@ -12,9 +12,11 @@ it great for witch house and industrial. 109 instruments (46 Dark
 Industrial/Hellektro), a full **Synth tab with 260 original sounds free**
 (bass, lead, pad, strings, choir, bells, arp, drone, horror, industrial and
 more — browse pop-up with search, categories and a thick draggable
-scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 48 vocal
-presets including mid/high screams, shrieks, growls and genre screams
-(Aggrotech / Hellektro / Harsh EBM) with Pitch + Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
+scrollbar, layers/splits, chord/arp/glide, Random, Save My Sound), 57 vocal
+presets including Voice Pitcher (Soft Feminine, Feminine, Masculine,
+Deep Masculine, Childlike, Monster, plus Aggrotech / Hellektro /
+Harsh Industrial full-chain variants), mid/high screams, shrieks,
+growls and genre screams (Aggrotech / Hellektro / Harsh EBM) with Pitch + Tone sliders, step sequencer grid (16/32/64/Full — Full holds a whole
 **5-minute song** at your tempo; starts with 10 rows and you can
 **add as many rows as you want — no limit**), record your keys into the chart,
 record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
@@ -74,6 +76,33 @@ Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v3.24 — Voice Pitcher
+- **🎚 Voice Pitcher** (in the 🧱 Voice effect layers box on the
+  Vocals tab, the grid vocal panel and the Adjust dialog): pitch
+  and formant moved together so a voice can sound more feminine,
+  more masculine, childlike or monstrous. Presets are starting
+  points — **Soft Feminine, Feminine, Masculine, Deep Masculine,
+  Childlike, Monster**, plus full-chain **Aggrotech, Hellektro
+  and Harsh Industrial** variants — added as a new layer on top,
+  so they stack, reorder, bypass, remove and bake like any layer.
+- **The whole chain in that one panel**, each knob its own and
+  heard live while the vocal plays: Pitch (semitones), Formant,
+  Breathiness, Mix (original voice ↔ all pitched), distortion
+  kind + drive, Scream amount, Cluster, Monster, Grit, Metal,
+  Space, Words, Chorus, Delay/echo, Reverb, Ring mod, Bitcrush,
+  EQ/Tone, Noise gate, Compression, de-esser, harmonizer,
+  flanger, phaser, vocoder, telephone, megaphone, whisper,
+  growl and stutter.
+- **✔ Apply / Bake** bakes Voice Pitcher and every layer into a
+  new copy on its own row; the original recording and row are
+  kept, and you can layer and bake again. All Voice Pitcher
+  settings save inside the song; old songs load and sound
+  exactly as before.
+- Linux packages fixed for normal users: files inside the .deb,
+  .rpm, tar.gz and AppImage are readable/runnable by everyone
+  (no more Permission denied on Ubuntu), and the .deb/.rpm now
+  declare the X11/ALSA/font libraries they need.
 
 ## New in v3.23 — your folders: Songs, Projects, Vocals, Exports
 - **Choose a folder for each kind of file** (Project tab →
