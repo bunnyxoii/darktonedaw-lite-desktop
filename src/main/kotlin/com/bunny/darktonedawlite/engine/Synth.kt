@@ -575,7 +575,10 @@ class Voice(
                     Wave.SQUARE -> v = square(3) * 0.8f
                     Wave.PWM -> {
                         val pw = 0.5 + 0.32 * sin(2.0 * PI * 0.4 * t)
-                        v = square(3, pw) * 0.8f
+                        // Centre the pulse: an off-centre pulse
+                        // width is a DC offset (mean 2pw-1), which
+                        // thumped and ate headroom (DC 0.42!).
+                        v = (square(3, pw) - (2.0 * pw - 1.0).toFloat()) * 0.8f
                     }
                     Wave.SYNC -> {
                         // Hard-sync-ish: slave saw reset by master phase.

@@ -25,6 +25,12 @@ object VocalGridRows {
     /** Vocal grid lines every song starts with. */
     const val MIN_ROWS = 3
 
+    /** Furthest grid step a vocal block may sit on — the grid's
+     *  own maximum (GridLength.MAX_STEPS). Past this a song
+     *  could never render or export, so edits refuse plainly
+     *  instead of placing a block no export can reach. */
+    const val MAX_STEP = 8192.0
+
     /**
      * Make sure the song has at least [MIN_ROWS] vocal rows, preserving
      * every existing row and take exactly as it was. New rows start
@@ -131,7 +137,7 @@ object VocalGridRows {
     /** Put [clip] at an absolute grid step on vocal row [rowIndex]. */
     private fun place(project: Project, clip: VocalClip, rowIndex: Int, startStep: Double): Boolean {
         val track = project.vocalTracks.getOrNull(rowIndex) ?: return false
-        if (startStep < 0) return false
+        if (!startStep.isFinite() || startStep < 0 || startStep > MAX_STEP) return false
         val spb = project.stepsPerBar.coerceIn(4, 32)
         clip.trackId = track.id
         clip.startBar = floor(startStep / spb).toInt()
@@ -169,7 +175,7 @@ object VocalGridRows {
 
     /** Seconds one grid step lasts at [bpm] (16th notes). */
     fun secondsPerStep(bpm: Double): Double =
-        60.0 / bpm.coerceIn(30.0, 300.0) / 4.0
+        60.0 / (if (bpm.isFinite()) bpm else 140.0).coerceIn(30.0, 300.0) / 4.0
 
     /** Block length in steps for a recording of [samples] at 48 kHz. */
     fun durationStepsFor(samples: Int, bpm: Double): Double =
@@ -187,7 +193,8 @@ object VocalGridRows {
         val totalSec = audioSamples.toDouble() / SAMPLE_RATE
         val endSec = if (clip.trimEndSec > clip.trimStartSec) clip.trimEndSec else totalSec
         val audibleSec = maxOf(0.0, endSec - clip.trimStartSec)
-        clip.durationSteps = audibleSec / speed.coerceIn(0.5, 1.5) / secondsPerStep(bpm)
+        val safeSpeed = (if (speed.isFinite()) speed else 1.0).coerceIn(0.5, 1.5)
+        clip.durationSteps = audibleSec / safeSpeed / secondsPerStep(bpm)
     }
 
     /**
@@ -201,10 +208,15 @@ object VocalGridRows {
     fun splitBlock(project: Project, clip: VocalClip, atStep: Double): VocalClip? {
         ensure(project)
         if (clip !in project.vocalClips || clip.durationSteps <= 0) return null
+        if (!atStep.isFinite() || !clip.durationSteps.isFinite()) return null
         val spb = project.stepsPerBar
         val start = clip.startStep(spb)
         val end = start + clip.durationSteps
         if (atStep <= start || atStep >= end) return null
+        // Validate the landing row BEFORE touching the clip: a
+        // refused split must change nothing at all.
+        val rowIndex = project.vocalTracks.indexOfFirst { it.id == clip.trackId }
+        if (rowIndex < 0 || atStep > MAX_STEP) return null
         val track = TrackMix.trackFor(project, clip)
         val speed = (track?.speed ?: 1.0).coerceIn(0.5, 1.5)
         val firstSteps = atStep - start
@@ -232,8 +244,7 @@ object VocalGridRows {
             second.trimStartSec +
                 second.durationSteps * secondsPerStep(project.bpm) * speed
         }
-        val rowIndex = project.vocalTracks.indexOfFirst { it.id == clip.trackId }
-        if (rowIndex < 0 || !place(project, second, rowIndex, atStep)) return null
+        if (!place(project, second, rowIndex, atStep)) return null
         project.vocalClips.add(second)
         return second
     }
@@ -251,7 +262,9 @@ object VocalGridRows {
     ): Boolean {
         ensure(project)
         if (clip !in project.vocalClips) return false
-        if (newStartStep < 0 || newDurationSteps < 1.0) return false
+        if (!newStartStep.isFinite() || !newDurationSteps.isFinite()) return false
+        if (newStartStep < 0 || newStartStep > MAX_STEP) return false
+        if (newDurationSteps < 1.0 || newDurationSteps > MAX_STEP) return false
         val track = TrackMix.trackFor(project, clip)
         val speed = (track?.speed ?: 1.0).coerceIn(0.5, 1.5)
         val start = clip.startStep(project.stepsPerBar)
@@ -264,7 +277,7 @@ object VocalGridRows {
             trimStart = 0.0
         }
         val rowIndex = project.vocalTracks.indexOfFirst { it.id == clip.trackId }
-        if (rowIndex < 0) return false
+        if (rowIndex < 0 || actualStart > MAX_STEP) return false
         clip.trimStartSec = trimStart
         clip.durationSteps = newDurationSteps
         clip.fadeInSteps = clip.fadeInSteps.coerceIn(0.0, newDurationSteps)
@@ -286,7 +299,9 @@ object VocalGridRows {
     ): Int {
         ensure(project)
         val row = rowIndex.coerceIn(0, project.vocalTracks.size - 1)
-        place(project, clip, row, maxOf(0.0, playheadStep))
+        val at = if (playheadStep.isFinite())
+            playheadStep.coerceIn(0.0, MAX_STEP) else 0.0
+        place(project, clip, row, at)
         val track = project.vocalTracks[row]
         clip.preset = track.preset
         clip.ownEffect = false
@@ -300,5 +315,35 @@ object VocalGridRows {
         ensureDuration(clip, audioSamples, project.bpm, track.speed)
         if (clip !in project.vocalClips) project.vocalClips.add(clip)
         return row
+    }
+
+    /**
+     * Rename the recording [clip] plays. Chopped pieces all share
+     * one recording file, so EVERY block using that file is
+     * renamed together — renaming only the chosen piece would
+     * leave the rest pointing at a file that no longer exists
+     * and they would go silent. A name another recording already
+     * uses is made unique ("Name 2.wav"), never stolen. A blank
+     * or symbols-only name changes nothing and returns null.
+     * [existingFiles] is every recording file name in use.
+     * Returns the new file name; the caller moves the audio.
+     */
+    fun renameRecording(
+        project: Project, clip: VocalClip, newName: String,
+        existingFiles: Set<String>
+    ): String? {
+        val base = newName.replace(Regex("[^A-Za-z0-9 _-]"), "").trim()
+        if (base.isEmpty()) return null
+        val oldFile = clip.fileName
+        var file = "$base.wav"
+        var suffix = 2
+        while (file != oldFile && file in existingFiles) {
+            file = "$base ${suffix++}.wav"
+        }
+        if (file == oldFile) return file
+        for (c in project.vocalClips) {
+            if (c.fileName == oldFile) c.fileName = file
+        }
+        return file
     }
 }

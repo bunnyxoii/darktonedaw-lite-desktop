@@ -882,5 +882,26 @@ fun bakeVocalStack(
         processor.processBlock(inBuf, 0, n, layers, bpm, out, pos)
         pos += n
     }
+    // DC blocker (~8 Hz one-pole, per channel): asymmetric
+    // vocal distortion can leave a steady offset in the baked
+    // copy; remove it so bakes/exports sit centred.
+    var inL = 0f; var outL = 0f; var inR = 0f; var outR = 0f
+    var i = 0
+    while (i + 1 < out.size) {
+        val l = out[i]; val r = out[i + 1]
+        outL = l - inL + 0.999f * outL; inL = l
+        outR = r - inR + 0.999f * outR; inR = r
+        out[i] = outL; out[i + 1] = outR
+        i += 2
+    }
+    // Ceiling: a wild stack must never bake/export clipped
+    // (Cyber Demon peaked at 1.18). Scale the whole bake down
+    // evenly — shape kept, no harsh clipping.
+    var peak = 0f
+    for (s in out) if (abs(s) > peak) peak = abs(s)
+    if (peak > 0.99f) {
+        val g = 0.99f / peak
+        for (j in out.indices) out[j] *= g
+    }
     return out
 }

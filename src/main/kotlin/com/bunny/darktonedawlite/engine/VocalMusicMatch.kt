@@ -1,6 +1,7 @@
 package com.bunny.darktonedawlite.engine
 
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
@@ -23,7 +24,8 @@ import kotlin.math.sqrt
  * What it changes — all of it ordinary, still-adjustable settings,
  * nothing baked and the recording itself never touched:
  *  - Sync: vocal blocks snap to whole grid steps, block lengths
- *    to whole steps, a speed within 3% of 100% becomes exactly
+ *    to whole steps (never shorter — the tail of the voice
+ *    is kept), a speed within 3% of 100% becomes exactly
  *    100% (the song tempo), and leading silence in a whole,
  *    unchopped take (when its audio is loaded) is trimmed
  *    non-destructively so the voice starts on its block. A take
@@ -235,7 +237,13 @@ object VocalMusicMatch {
             clip.startBar = (snapped / spb).toInt()
             clip.startStepOffset = snapped - clip.startBar * spb
             if (clip.durationSteps > 0) {
-                clip.durationSteps = max(1.0, round(clip.durationSteps))
+                // Whole steps, but NEVER shorter: a take whose
+                // length is not whole steps (32.4) rounded down
+                // to 32 would cut the last bit of voice, because
+                // the block length caps the sound. Rounding up
+                // only extends the block; the trim window still
+                // limits what plays, so no extra voice appears.
+                clip.durationSteps = max(1.0, ceil(clip.durationSteps - 1e-6))
             }
             // Leading silence: trim it (non-destructive — the trim
             // fields stay editable and the file is untouched) so

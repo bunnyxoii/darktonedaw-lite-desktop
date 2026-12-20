@@ -3775,6 +3775,18 @@ object DesktopSynth {
         val lengthSec = song.lengthSteps * secPerStep + 2.0
         val out = FloatArray((lengthSec * SR).toInt() * 2)
         renderSongInto(out, 0, song, bpm)
+        // DC blocker (~8 Hz one-pole): some patches (drones,
+        // asymmetric drive) sit off-centre; centre them so
+        // synth songs/live notes don't thump or eat headroom.
+        var inL = 0f; var outL = 0f; var inR = 0f; var outR = 0f
+        var i = 0
+        while (i + 1 < out.size) {
+            val l = out[i]; val r = out[i + 1]
+            outL = l - inL + 0.999f * outL; inL = l
+            outR = r - inR + 0.999f * outR; inR = r
+            out[i] = outL; out[i + 1] = outR
+            i += 2
+        }
         // gentle ceiling so stacked layers never clip harshly
         var peak = 0f
         for (s in out) peak = max(peak, abs(s))

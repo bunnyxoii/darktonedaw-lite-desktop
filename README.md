@@ -77,6 +77,22 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.28 — repeat end-to-end fixes: chopped vocals, bake, clean sound, Linux install
+- Vocal Music Match no longer cuts the last bit of voice off a
+  chopped take, and renaming a chopped piece renames every piece
+  of that recording together — the rest never goes silent, and a
+  name already in use never overwrites another take.
+- Bake, preview and vocal export now keep the row's speed and
+  timing offset, so a piece comes out the length it plays.
+- Move / copy / trim / split / paste now refuse impossible
+  squares plainly instead of placing broken blocks, and a damaged
+  song file can no longer make export try to build a gigantic file.
+- Cleaner sound: a low rumble/offset that sat under dense mixes
+  and some sounds (PWM Lead, Gated Synth, Distorted Choir, clap)
+  is removed, and baking a loud vocal stack no longer clips.
+- Linux: the `.deb` and `.rpm` install cleanly even when
+  `libxtst6` is not on the machine — the bundled copy runs it.
+
 ## New in v3.27 — end-to-end fixes: clip editing + Vocal Music Match together
 - Fixes found by making a whole song end to end (record, clip-edit,
   Vocal Music Match, bake, export): trimming a vocal block's start
@@ -410,7 +426,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.27-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.28-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

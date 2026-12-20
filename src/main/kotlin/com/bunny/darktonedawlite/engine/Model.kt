@@ -1206,12 +1206,17 @@ class Project(
             val endBar = kotlin.math.ceil(v.endStep(spb) / spb).toInt()
             end = maxOf(end, maxOf(v.startBar + 1, endBar))
         }
-        val barSec = 4.0 * 60.0 / bpm.coerceIn(30.0, 300.0)
+        val safeBpm = if (bpm.isFinite()) bpm else 140.0
+        val barSec = 4.0 * 60.0 / safeBpm.coerceIn(30.0, 300.0)
         for (clip in audioClips) {
-            val clipBars = kotlin.math.ceil(clip.playLengthSec() / barSec).toInt()
-            end = maxOf(end, clip.startBar + maxOf(1, clipBars))
+            val clipBars = kotlin.math.ceil(clip.playLengthSec() / barSec)
+                .coerceIn(1.0, 1024.0).toInt()
+            end = maxOf(end, clip.startBar.coerceIn(0, 1024) + clipBars)
         }
-        return end
+        // Corrupt-file safety: never report a song so long that
+        // export would try to allocate gigabytes (1024 bars is
+        // over half an hour even at the slowest tempo).
+        return end.coerceIn(0, 1024)
     }
 }
 

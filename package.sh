@@ -3,7 +3,7 @@ set -e
 umask 022
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.27
+V=3.28
 export V
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
@@ -21,7 +21,10 @@ cp staging/app/DarkToneDAW-Lite.jar README.md LICENSE staging/linux/DarkToneDAW-
 # Ship our own copy (Ubuntu noble libxtst6 1.2.3, MIT/X11 licence
 # in LICENSE-libXtst.txt) and put lib/ first on the loader path,
 # so .deb/.rpm/tar.gz/AppImage all run with or without libxtst6
-# installed. The package Depends stay as well.
+# installed. It is NOT in the .deb Depends / .rpm Requires:
+# keeping it there made `dpkg -i` refuse to configure the
+# package on a machine without libxtst6, even though the
+# bundled copy runs fine (repeat hunt Dec 19 2026).
 test -f native/linux-x64/libXtst.so.6 || { echo "MISSING native/linux-x64/libXtst.so.6"; exit 1; }
 cp native/linux-x64/libXtst.so.6 staging/linux/DarkToneDAW-Lite/lib/
 cp native/linux-x64/LICENSE-libXtst.txt staging/linux/DarkToneDAW-Lite/lib/
@@ -55,8 +58,8 @@ DT
 chmod -R a+rX staging/pkgroot
 export PATH=$HOME/workspace/editor-build/tool-debs/bin:$PATH
 FPM=$(ls $HOME/.cache/electron-builder/fpm@2.1.4/*/fpm | head -1)
-"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 57 vocal presets, offline, no account, no ads." --depends libx11-6 --depends libxext6 --depends libxi6 --depends libxrender1 --depends libxtst6 --depends 'libasound2t64 | libasound2' --depends fontconfig -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
-"$FPM" -s dir -t rpm -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." --depends libX11 --depends libXext --depends libXi --depends libXrender --depends libXtst --depends alsa-lib --depends fontconfig -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-x86_64.rpm opt usr
+"$FPM" -s dir -t deb -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 57 vocal presets, offline, no account, no ads." --depends libx11-6 --depends libxext6 --depends libxi6 --depends libxrender1 --depends 'libasound2t64 | libasound2' --depends fontconfig -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-amd64.deb opt usr
+"$FPM" -s dir -t rpm -n darktonedaw-lite -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." --depends libX11 --depends libXext --depends libXi --depends libXrender --depends alsa-lib --depends fontconfig -C staging/pkgroot -p dist/DarkToneDAW-Lite-$V-x86_64.rpm opt usr
 # AppImage: AppDir + mksquashfs + runtime
 mkdir -p staging/AppDir/usr
 cp -r staging/linux/DarkToneDAW-Lite staging/AppDir/usr/
@@ -99,13 +102,13 @@ python3 - <<'PY'
 import zipfile,pathlib
 src=pathlib.Path('staging/win/DarkToneDAW-Lite')
 import os as _os
-with zipfile.ZipFile('dist/DarkToneDAW-Lite-'+_os.environ.get('V','3.27')+'-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile('dist/DarkToneDAW-Lite-'+_os.environ.get('V','3.28')+'-windows-x64-portable.zip','w',zipfile.ZIP_DEFLATED) as z:
     for p in src.rglob('*'):
         if p.is_file(): z.write(p, 'DarkToneDAW-Lite/'+str(p.relative_to(src)))
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "DarkToneDAW Lite"
-OutFile "../dist/DarkToneDAW-Lite-3.27-Setup.exe"
+OutFile "../dist/DarkToneDAW-Lite-3.28-Setup.exe"
 InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
 RequestExecutionLevel admin
 Page directory

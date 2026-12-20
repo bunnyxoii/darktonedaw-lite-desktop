@@ -451,6 +451,13 @@ class RenderSession(
         thresholdDb = -12.0; ratio = 3.0; attackMs = 4.0; releaseMs = 160.0; makeupDb = 1.5
     }
     private val limiter = Limiter(SAMPLE_RATE).apply { ceiling = 0.99f }
+    // DC blocker state (one-pole highpass ~15 Hz, per channel):
+    // asymmetric distortion (Crunch/Fuzz/Tube), PWM and some
+    // vocal chains put a steady offset in the waveform — it
+    // wastes headroom, thumps on start/stop and offsets every
+    // export. Removed here so live, stems and exports agree.
+    private var dcInL = 0f; private var dcOutL = 0f
+    private var dcInR = 0f; private var dcOutR = 0f
 
     // Reused work buffers (grown as needed, never shrunk).
     private var mixBuf = FloatArray(0)
@@ -594,6 +601,7 @@ class RenderSession(
         seekStep(0.0)
         chorus.reset(); delay.reset(); reverb.reset()
         masterComp.reset(); limiter.reset()
+        dcInL = 0f; dcOutL = 0f; dcInR = 0f; dcOutR = 0f
     }
 
     fun stopAllNotes() {
@@ -1360,6 +1368,18 @@ class RenderSession(
         reverb.roomSize = project.reverbRoom
         reverb.damping = project.reverbDamping
         reverb.processSend(reverbBus, mixBuf, 0, numSamples, project.reverbLevel)
+
+        // DC blocker before the master chain (see state above).
+        for (i in 0 until numSamples) {
+            val l = mixBuf[i * 2]; val r = mixBuf[i * 2 + 1]
+            // When the song goes silent (volume/mute/stop), let
+            // the offset die fast instead of thumping on alone.
+            val coeffL = if (kotlin.math.abs(l) < 0.01f) 0.98f else 0.998f
+            val coeffR = if (kotlin.math.abs(r) < 0.01f) 0.98f else 0.998f
+            dcOutL = l - dcInL + coeffL * dcOutL; dcInL = l
+            dcOutR = r - dcInR + coeffR * dcOutR; dcInR = r
+            mixBuf[i * 2] = dcOutL; mixBuf[i * 2 + 1] = dcOutR
+        }
 
         // Master chain (stems bypass volume+comp so they sum honestly;
         // the limiter always stays as a safety ceiling).

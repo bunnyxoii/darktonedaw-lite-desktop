@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.27 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.28 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.27";
+    static final String VERSION = "3.28";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -387,6 +387,23 @@ public class Main {
             && epBack.getVocalClips().stream().anyMatch(c->c.getFadeInSteps()==0.5)
             && GridVocalPanel.INSTANCE.getCONTROL_IDS().contains("clip-paste-overlay")
             && GridVocalPanel.INSTANCE.getCONTROL_IDS().contains("clip-edit-small-part-own-effect");
+        // Repeat-hunt probe: Match never shortens a fractional
+        // take, and a piece on a 150% row previews/bakes/exports
+        // at the length it plays (row speed in the audio).
+        Project rp=new Project(); rp.setBpm(120.0); VocalGridRows.INSTANCE.ensure(rp);
+        VocalClip rc=new VocalClip("repeat.wav",0,VocalPreset.CLEAN);
+        float[] repeatTake=new float[(int)(4.05*48000)];
+        for(int i=0;i<repeatTake.length;i++) repeatTake[i]=(float)(Math.sin(2*Math.PI*220*i/48000.0)*0.4);
+        VocalGridRows.INSTANCE.placeRecording(rp,rc,0,0.0,repeatTake.length);
+        VocalMusicMatch.INSTANCE.apply(rp,rp.getVocalTracks().get(0),Map.of("repeat.wav",repeatTake));
+        Main probeMain=new Main(); probeMain.project=rp;
+        rp.getVocalTracks().get(0).setSpeed(1.5);
+        float[] pieceFast=probeMain.pieceAudio(rc,repeatTake);
+        rp.getVocalTracks().get(0).setSpeed(1.0);
+        float[] pieceNormal=probeMain.pieceAudio(rc,repeatTake);
+        boolean repeatOk=rc.getDurationSteps()>=32.4 && rc.getDurationSteps()==33.0
+            && pieceFast.length<pieceNormal.length*0.75
+            && pieceFast.length>pieceNormal.length*0.55;
         // v3.23 your-folders probe: each kind its own folder,
         // recent remembered, plain fallback when a folder is
         // gone, encode/decode roundtrip, and a real song file
@@ -436,7 +453,7 @@ public class Main {
           +" guardOk="+guardOk+" undoProbeSnaps="+undoProbe.size()
           +" stackOk="+stackOk+" stackOrder="+stackOrder
           +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak
-          +" foldersOk="+foldersOk+" pitcherOk="+pitcherOk+" matchOk="+matchOk+" clipEditOk="+editOk
+          +" repeatOk="+repeatOk+" foldersOk="+foldersOk+" pitcherOk="+pitcherOk+" matchOk="+matchOk+" clipEditOk="+editOk
           +" matchKey="+mr.getAnalysis().getKeyName());
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=57
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
@@ -448,7 +465,7 @@ public class Main {
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
           || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
-          || !stackOk || !foldersOk || !pitcherOk || !matchOk || !editOk) System.exit(1);
+          || !stackOk || !repeatOk || !foldersOk || !pitcherOk || !matchOk || !editOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -3224,23 +3241,43 @@ public class Main {
         return p;
     }
     void renameClip(VocalClip c){
-        String n=ask("Rename this vocal:",c.getFileName().replace(".wav","")); if(n==null) return; pushUndo();
-        String file=n.replaceAll("[^A-Za-z0-9 _-]","")+".wav";
-        float[] a=vocalAudio.remove(c.getFileName()); if(a!=null){ vocalAudio.put(file,a); saveAudioFile("vocals",file,a,1); }
-        c.setFileName(file); changed(); status("Renamed to "+n);
+        String n=ask("Rename this vocal:",c.getFileName().replace(".wav","")); if(n==null) return;
+        // Chopped pieces share one recording: rename every piece
+        // using it together, and never steal another take's name
+        // (that would silence the other pieces / overwrite a take).
+        String oldFile=c.getFileName();
+        String file=VocalGridRows.INSTANCE.renameRecording(project,c,n,vocalAudio.keySet());
+        if(file==null){ status("That name has no letters or numbers in it. Nothing renamed."); return; }
+        if(file.equals(oldFile)){ status("That is already its name."); return; }
+        pushUndo();
+        float[] a=vocalAudio.remove(oldFile); if(a!=null){ vocalAudio.put(file,a); saveAudioFile("vocals",file,a,1); }
+        changed(); status("Renamed to "+file.replace(".wav","")+" — every piece of that recording renamed with it.");
     }
-    /** The audio of one piece: only its trimmed part of the
-     *  recording, fades applied. The recording is never changed. */
+    /** The audio of one piece as it sounds in the song: only its
+     *  trimmed part of the recording, at its row's speed (pitch
+     *  kept, exactly like playback), cut to its block length,
+     *  fades applied. Preview, Bake and Export WAV all use this,
+     *  so a piece on a 150% row bakes/exports at the length it
+     *  plays, not the raw recording length. The recording
+     *  itself is never changed. */
     float[] pieceAudio(VocalClip c,float[] a){
         int from=(int)Math.max(0,Math.min(a.length,Math.round(c.getTrimStartSec()*48000)));
         int to=c.getTrimEndSec()>c.getTrimStartSec()
             ? (int)Math.max(from,Math.min(a.length,Math.round(c.getTrimEndSec()*48000)))
             : a.length;
+        double speed=Math.max(0.5,Math.min(1.5,trackForClip(c).getSpeed()));
         if(c.getDurationSteps()>0){
-            int block=(int)Math.round(c.getDurationSteps()*48000*60.0/project.getBpm()/4.0*trackForClip(c).getSpeed());
+            int block=(int)Math.round(c.getDurationSteps()*48000*60.0/project.getBpm()/4.0*speed);
             to=Math.min(to,from+Math.max(0,block));
         }
         float[] piece=java.util.Arrays.copyOfRange(a,from,to);
+        if(Math.abs(speed-1.0)>=0.001&&piece.length>0){
+            piece=StudioTools.INSTANCE.timeStretch(piece,1.0/speed);
+            if(c.getDurationSteps()>0){
+                int block=(int)Math.round(c.getDurationSteps()*48000*60.0/project.getBpm()/4.0);
+                if(piece.length>block) piece=java.util.Arrays.copyOf(piece,Math.max(0,block));
+            }
+        }
         int fadeIn=(int)Math.round(c.getFadeInSteps()*48000*60.0/project.getBpm()/4.0);
         int fadeOut=(int)Math.round(c.getFadeOutSteps()*48000*60.0/project.getBpm()/4.0);
         if(fadeIn>0||fadeOut>0)
@@ -3311,6 +3348,10 @@ public class Main {
         // The copy sits at the same level/place as the piece did:
         // row volume/pan on the new row, piece volume/pan on it.
         bakedTrack.setVolume(t.getVolume()); bakedTrack.setPan(t.getPan());
+        // Same timing nudge as the row it came from (the row
+        // speed is already in the baked audio via pieceAudio,
+        // so the new row plays at 100%).
+        bakedTrack.setOffsetMs(t.getOffsetMs());
         VocalClip bakedClip=new VocalClip(file,c.getStartBar(),VocalPreset.CLEAN,c.getVolume(),
             bakedTrack.getParams().copy(),bakedTrack.getId(),false,false);
         bakedClip.setPan(c.getPan());

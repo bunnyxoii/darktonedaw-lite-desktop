@@ -139,7 +139,7 @@ object VocalClipEdit {
         if (from < 0 || to <= from) {
             return "Pick a part first: the end square must be after the start square. Nothing changed."
         }
-        if (to - from > 100000) return "That part is too long to edit in one go. Nothing changed."
+        if (to - from > VocalGridRows.MAX_STEP) return "That part is longer than the whole grid to edit in one go. Nothing changed."
         for (clip in rowClips(project, track)) {
             if (clip.durationSteps > 0) continue
             val start = clip.startStep(project.stepsPerBar)
@@ -337,6 +337,12 @@ object VocalClipEdit {
         }
         if (crossfadeSteps < 0 || crossfadeSteps > 16) {
             return null to "Crossfade must be between 0 and 16 steps. Nothing changed."
+        }
+        // The grid ends at MAX_STEP: pasting past it would make a
+        // song no export could ever render, so refuse plainly.
+        if (atStep + pastedLength(clipboard, track) > VocalGridRows.MAX_STEP) {
+            return null to "That paste square is past the end of the grid " +
+                "(square ${VocalGridRows.MAX_STEP.toInt()}). Pick an earlier square. Nothing changed."
         }
         return track to null
     }

@@ -449,18 +449,18 @@ object ProjectIO {
             ?: throw IllegalArgumentException("Project file is not a JSON object")
         val project = Project(
             name = root.str("name", "Untitled"),
-            bpm = root.dbl("bpm", 140.0),
+            bpm = root.dbl("bpm", 140.0).coerceIn(30.0, 300.0),
             patterns = mutableListOf(),
             blocks = mutableListOf(),
             vocalClips = mutableListOf(),
-            masterVolume = root.dbl("masterVolume", 0.9).toFloat(),
+            masterVolume = root.dbl("masterVolume", 0.9).toFloat().coerceIn(0f, 1.5f),
             swing = root.dbl("swing", 0.0).toFloat().coerceIn(0f, 0.6f),
             humanize = root.dbl("humanize", 0.0).toFloat().coerceIn(0f, 1f),
             masterPreset = root.str("masterPreset", "Streaming"),
             exportNormalize = root.bool("exportNormalize", true),
             exportFadeOut = root.bool("exportFadeOut", false),
             stepsPerBar = root.dbl("stepsPerBar", 16.0).toInt().coerceIn(4, 32),
-            vocalLatencyMs = root.dbl("vocalLatencyMs", 0.0),
+            vocalLatencyMs = root.dbl("vocalLatencyMs", 0.0).coerceIn(-4000.0, 4000.0),
             musicMute = root.bool("musicMute", false),
             musicSolo = root.bool("musicSolo", false),
             vocalMute = root.bool("vocalMute", false),
@@ -479,13 +479,13 @@ object ProjectIO {
             chorusBaseMs = root.dbl("chorusBaseMs", 14.0).coerceIn(1.0, 40.0),
             chorusLevel = root.dbl("chorusLevel", 0.55).toFloat().coerceIn(0f, 1.5f),
             loopRegionOn = root.bool("loopRegionOn", false),
-            loopStartStep = root.dbl("loopStartStep", 0.0).toInt().coerceAtLeast(0),
-            loopEndStep = root.dbl("loopEndStep", 16.0).toInt().coerceAtLeast(1)
+            loopStartStep = root.dbl("loopStartStep", 0.0).toInt().coerceIn(0, GridLength.MAX_STEPS),
+            loopEndStep = root.dbl("loopEndStep", 16.0).toInt().coerceIn(1, GridLength.MAX_STEPS)
         )
         for (sAny in root.list("sections")) {
             val sec = sAny as? Map<*, *> ?: continue
             project.sections.add(
-                SectionLabel(sec.dbl("bar", 0.0).toInt(), sec.str("name", "Section"))
+                SectionLabel(sec.dbl("bar", 0.0).toInt().coerceIn(0, 1024), sec.str("name", "Section"))
             )
         }
         for (aAny in root.list("automation")) {
@@ -496,13 +496,15 @@ object ProjectIO {
             for (pAny in laneMap.list("points")) {
                 val pt = pAny as? Map<*, *> ?: continue
                 lane.points.add(
-                    AutoPoint(pt.dbl("step", 0.0), pt.dbl("value", 0.0).toFloat())
+                    AutoPoint(pt.dbl("step", 0.0).coerceIn(0.0, GridLength.MAX_STEPS.toDouble()),
+                        pt.dbl("value", 0.0).toFloat().coerceIn(0f, 2f))
                 )
             }
             project.automation.add(lane)
         }
         (root["busLevels"] as? Map<*, *>)?.forEach { (k, v) ->
-            if (k is String && v is Number) project.busLevels[k] = v.toFloat()
+            if (k is String && v is Number && v.toDouble().isFinite())
+                project.busLevels[k] = v.toFloat().coerceIn(0f, 1.5f)
         }
         for (pAny in root.list("patterns")) {
             val p = pAny as? Map<*, *> ?: continue
@@ -524,15 +526,15 @@ object ProjectIO {
                 val channel = Channel(
                     instrument = instrument,
                     notes = mutableListOf(),
-                    volume = c.dbl("volume", 0.85).toFloat(),
-                    pan = c.dbl("pan", 0.0).toFloat(),
+                    volume = c.dbl("volume", 0.85).toFloat().coerceIn(0f, 1.5f),
+                    pan = c.dbl("pan", 0.0).toFloat().coerceIn(-1f, 1f),
                     mute = c.bool("mute", false),
                     solo = c.bool("solo", false),
-                    drive = c.dbl("drive", 0.25).toFloat(),
-                    cutoff = c.dbl("cutoff", 0.75).toFloat(),
-                    delaySend = c.dbl("delaySend", 0.0).toFloat(),
-                    reverbSend = c.dbl("reverbSend", 0.12).toFloat(),
-                    chorusSend = c.dbl("chorusSend", 0.0).toFloat(),
+                    drive = c.dbl("drive", 0.25).toFloat().coerceIn(0f, 1f),
+                    cutoff = c.dbl("cutoff", 0.75).toFloat().coerceIn(0f, 1f),
+                    delaySend = c.dbl("delaySend", 0.0).toFloat().coerceIn(0f, 2f),
+                    reverbSend = c.dbl("reverbSend", 0.12).toFloat().coerceIn(0f, 2f),
+                    chorusSend = c.dbl("chorusSend", 0.0).toFloat().coerceIn(0f, 2f),
                     sampleFileName = (c["sampleFile"] as? String)?.takeIf { it.isNotBlank() },
                     sampleDisplayName = c.str("sampleName", ""),
                     sampleRootMidi = c.dbl("sampleRoot", 60.0).toInt().coerceIn(0, 127),
@@ -548,11 +550,11 @@ object ProjectIO {
                     val n = nAny as? Map<*, *> ?: continue
                     channel.notes.add(
                         NoteEvent(
-                            startStep = n.dbl("start", 0.0),
-                            lengthSteps = n.dbl("length", 1.0),
-                            midi = n.dbl("midi", 36.0).toInt(),
-                            velocity = n.dbl("velocity", 0.9).toFloat(),
-                            sampleOffsetSec = n.dbl("sampleOffset", -1.0),
+                            startStep = n.dbl("start", 0.0).coerceIn(0.0, GridLength.MAX_STEPS.toDouble()),
+                            lengthSteps = n.dbl("length", 1.0).coerceIn(0.0, GridLength.MAX_STEPS.toDouble()),
+                            midi = n.dbl("midi", 36.0).toInt().coerceIn(0, 127),
+                            velocity = n.dbl("velocity", 0.9).toFloat().coerceIn(0f, 1.5f),
+                            sampleOffsetSec = n.dbl("sampleOffset", -1.0).coerceIn(-1.0, 86400.0),
                             layerId = n.dbl("layer", 0.0).toInt(),
                             blockPitch = n.dbl("blockPitch", 0.0).coerceIn(-24.0, 24.0),
                             blockTone = n.dbl("blockTone", 0.0).toFloat().coerceIn(-1f, 1f),
@@ -617,7 +619,8 @@ object ProjectIO {
         for (bAny in root.list("blocks")) {
             val b = bAny as? Map<*, *> ?: continue
             project.blocks.add(
-                Block(b.dbl("pattern", 0.0).toInt(), b.dbl("bar", 0.0).toInt())
+                Block(b.dbl("pattern", 0.0).toInt().coerceAtLeast(0),
+                    b.dbl("bar", 0.0).toInt().coerceIn(0, 1024))
             )
         }
         for (tAny in root.list("vocalTracks")) {
@@ -660,11 +663,11 @@ object ProjectIO {
             // Old songs have none of the grid-block fields: they load
             // exactly as they always sounded (on the bar, whole take,
             // no trim), then the vocal grid rows grow underneath them.
-            val trimStart = v.dbl("trimStart", 0.0).coerceAtLeast(0.0)
-            var trimEnd = v.dbl("trimEnd", -1.0)
+            val trimStart = v.dbl("trimStart", 0.0).coerceIn(0.0, 86400.0)
+            var trimEnd = v.dbl("trimEnd", -1.0).coerceIn(-1.0, 86400.0)
             if (trimEnd <= trimStart) trimEnd = -1.0
-            var bar = v.dbl("bar", 0.0).toInt().coerceAtLeast(0)
-            var stepOffset = v.dbl("stepOffset", 0.0).coerceAtLeast(0.0)
+            var bar = v.dbl("bar", 0.0).toInt().coerceIn(0, 1024)
+            var stepOffset = v.dbl("stepOffset", 0.0).coerceIn(0.0, GridLength.MAX_STEPS.toDouble())
             val spb = project.stepsPerBar.coerceIn(4, 32)
             if (stepOffset >= spb) {
                 bar += (stepOffset / spb).toInt()
@@ -675,13 +678,14 @@ object ProjectIO {
                     fileName = v.str("file", ""),
                     startBar = bar,
                     preset = preset,
-                    volume = v.dbl("volume", 0.9).toFloat(),
+                    volume = v.dbl("volume", 0.9).toFloat().coerceIn(0f, 1.5f),
                     params = paramsFrom(v["params"] as? Map<*, *>, VocalChain.paramsFor(preset)),
                     trackId = v.dbl("track", 1.0).toInt(),
                     mute = v.bool("mute", false),
                     solo = v.bool("solo", false),
                     startStepOffset = stepOffset,
-                    durationSteps = v.dbl("durationSteps", 0.0).coerceAtLeast(0.0),
+                    durationSteps = v.dbl("durationSteps", 0.0)
+                        .coerceIn(0.0, GridLength.MAX_STEPS.toDouble()),
                     trimStartSec = trimStart,
                     trimEndSec = trimEnd,
                     effectLayers = layersFrom(v),
@@ -731,24 +735,24 @@ object ProjectIO {
                 AudioClip(
                     fileName = fileName,
                     displayName = a.str("name", fileName),
-                    startBar = a.dbl("bar", 0.0).toInt().coerceAtLeast(0),
-                    startStepOffset = a.dbl("stepOffset", 0.0),
-                    trimStartSec = a.dbl("trimStart", 0.0).coerceAtLeast(0.0),
-                    trimEndSec = a.dbl("trimEnd", -1.0),
+                    startBar = a.dbl("bar", 0.0).toInt().coerceIn(0, 1024),
+                    startStepOffset = a.dbl("stepOffset", 0.0).coerceIn(0.0, 32.0),
+                    trimStartSec = a.dbl("trimStart", 0.0).coerceIn(0.0, 86400.0),
+                    trimEndSec = a.dbl("trimEnd", -1.0).coerceIn(-1.0, 86400.0),
                     loopCount = a.dbl("loops", 1.0).toInt().coerceIn(1, 64),
-                    volume = a.dbl("volume", 0.9).toFloat(),
+                    volume = a.dbl("volume", 0.9).toFloat().coerceIn(0f, 1.5f),
                     pan = a.dbl("pan", 0.0).toFloat().coerceIn(-1f, 1f),
                     pitchSemitones = a.dbl("pitch", 0.0).coerceIn(-24.0, 24.0),
                     speed = a.dbl("speed", 1.0).coerceIn(0.25, 4.0),
                     useVocalPreset = a.bool("useVocalPreset", false),
                     preset = preset,
                     params = paramsFrom(a["params"] as? Map<*, *>, VocalChain.paramsFor(preset)),
-                    delaySend = a.dbl("delaySend", 0.0).toFloat(),
-                    reverbSend = a.dbl("reverbSend", 0.0).toFloat(),
-                    chorusSend = a.dbl("chorusSend", 0.0).toFloat(),
-                    durationSec = a.dbl("duration", 0.0).coerceAtLeast(0.0),
-                    fadeInSec = a.dbl("fadeIn", 0.0).coerceAtLeast(0.0),
-                    fadeOutSec = a.dbl("fadeOut", 0.0).coerceAtLeast(0.0),
+                    delaySend = a.dbl("delaySend", 0.0).toFloat().coerceIn(0f, 2f),
+                    reverbSend = a.dbl("reverbSend", 0.0).toFloat().coerceIn(0f, 2f),
+                    chorusSend = a.dbl("chorusSend", 0.0).toFloat().coerceIn(0f, 2f),
+                    durationSec = a.dbl("duration", 0.0).coerceIn(0.0, 86400.0),
+                    fadeInSec = a.dbl("fadeIn", 0.0).coerceIn(0.0, 3600.0),
+                    fadeOutSec = a.dbl("fadeOut", 0.0).coerceIn(0.0, 3600.0),
                     reversed = a.bool("reversed", false),
                     stretch = a.dbl("stretch", 1.0).coerceIn(0.25, 4.0),
                     effectLayers = layersFrom(a)
@@ -798,8 +802,13 @@ object ProjectIO {
     private fun Map<*, *>.str(key: String, default: String): String =
         (this[key] as? String) ?: default
 
-    private fun Map<*, *>.dbl(key: String, default: Double): Double =
-        (this[key] as? Number)?.toDouble() ?: default
+    private fun Map<*, *>.dbl(key: String, default: Double): Double {
+        // Corrupt-file safety: NaN/Infinity in a song file must
+        // never reach the engine (a 1e999 duration made the song
+        // length overflow and export try to allocate forever).
+        val v = (this[key] as? Number)?.toDouble() ?: return default
+        return if (v.isFinite()) v else default
+    }
 
     private fun Map<*, *>.bool(key: String, default: Boolean): Boolean =
         (this[key] as? Boolean) ?: default
