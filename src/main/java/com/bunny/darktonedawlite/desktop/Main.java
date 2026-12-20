@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.29 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.30 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.29";
+    static final String VERSION = "3.30";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -3989,7 +3989,12 @@ public class Main {
         }catch(Exception e){ SwingUtilities.invokeLater(()->status("Stems failed: "+e.getMessage())); } }).start(); }
     void addZip(ZipOutputStream z,String name,float[] stereo) throws IOException {
         z.putNextEntry(new ZipEntry(name)); z.write(WavIO.INSTANCE.writeInterleaved(stereo,48000,2)); z.closeEntry(); }
-    void exportMidi(boolean song){ File f=pick(true,FolderKind.EXPORTS,
+    void exportMidi(boolean song){
+        int notes=song?MidiExport.INSTANCE.exportableSongNotes(project)
+            :MidiExport.INSTANCE.exportablePatternNotes(project,selPattern);
+        if(notes==0){ status(song?"This song has no notes yet, so there is nothing to export as MIDI. Nothing was written."
+            :"This pattern has no notes yet, so there is nothing to export as MIDI. Nothing was written."); return; }
+        File f=pick(true,FolderKind.EXPORTS,
             FolderPrefs.Companion.safeFileName(project.getName()+(song?"":" pattern"),"mid"),
             song?"Export MIDI (song)":"Export MIDI (pattern)"); if(f==null)return;
         try{ Files.write(f.toPath(),song?MidiExport.INSTANCE.exportSong(project):MidiExport.INSTANCE.exportPattern(project,selPattern));

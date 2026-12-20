@@ -77,6 +77,14 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.30 — same version everywhere, stress-tested
+- Version matched with the phone apps so it is easy to tell
+  which one you have. No features removed, your songs load
+  exactly as before.
+- Another deep round of combination testing: complex songs,
+  chopped vocals, Vocal Music Match, Voice Pitcher, save /
+  load, export and Undo together, plus damaged-file checks.
+
 ## New in v3.29 — deep stress-test fixes
 - A long round of stress testing with dense songs, damaged files
   and nonsense numbers found and fixed crashes and silent
@@ -437,7 +445,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.29-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.30-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

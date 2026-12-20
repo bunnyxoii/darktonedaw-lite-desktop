@@ -75,6 +75,29 @@ object MidiExport {
         else -> 56   // pipe / anvil / chain / sweep: cowbell-ish metal
     }
 
+    /** Notes that would actually be written (finite, on the grid). */
+    fun exportableSongNotes(project: Project): Int {
+        var n = 0
+        for (block in project.blocks) {
+            val pattern = project.patterns.getOrNull(block.patternIndex) ?: continue
+            for (channel in pattern.channels) for (note in channel.notes) {
+                if (note.startStep.isFinite() && note.startStep >= 0 &&
+                    note.startStep < pattern.lengthSteps) n++
+            }
+        }
+        return n
+    }
+
+    fun exportablePatternNotes(project: Project, patternIndex: Int): Int {
+        val pattern = project.patterns.getOrNull(patternIndex) ?: return 0
+        var n = 0
+        for (channel in pattern.channels) for (note in channel.notes) {
+            if (note.startStep.isFinite() && note.startStep >= 0 &&
+                note.startStep < pattern.lengthSteps) n++
+        }
+        return n
+    }
+
     /** Full song: every block, in place, one track per channel row. */
     fun exportSong(project: Project): ByteArray {
         val rows = LinkedHashMap<Int, RowTrack>()
