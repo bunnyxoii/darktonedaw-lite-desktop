@@ -13,13 +13,13 @@ import java.util.List;
 import java.util.function.*;
 import java.util.zip.*;
 
-/** DarkToneDAW Lite desktop (Windows + Linux) v3.28 — Pattern, Keys,
+/** DarkToneDAW Lite desktop (Windows + Linux) v3.29 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.28";
+    static final String VERSION = "3.29";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).

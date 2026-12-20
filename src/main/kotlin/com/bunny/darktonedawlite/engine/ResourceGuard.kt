@@ -46,9 +46,11 @@ object UndoGuard {
  * forever; now the oldest variants fall out past the caps.
  */
 class BoundedAudioCache(
-    private val maxEntries: Int,
-    private val maxFloats: Long
+    maxEntriesIn: Int,
+    maxFloatsIn: Long
 ) {
+    private val maxEntries: Int = maxEntriesIn.coerceIn(0, 100000)
+    private val maxFloats: Long = maxFloatsIn.coerceIn(0L, 512L * 1024 * 1024)
     private val map = LinkedHashMap<String, FloatArray>(16, 0.75f, true)
     private var floats = 0L
 
@@ -66,7 +68,7 @@ class BoundedAudioCache(
         // A single render bigger than the whole budget is used
         // once and not kept, so it cannot evict everything else
         // or sit in memory for the rest of the session.
-        if (value.size.toLong() > maxFloats) return value
+        if (maxEntries <= 0 || value.size.toLong() > maxFloats) return value
         map[key] = value
         floats += value.size
         val iter = map.entries.iterator()

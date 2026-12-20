@@ -77,6 +77,17 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.29 — deep stress-test fixes
+- A long round of stress testing with dense songs, damaged files
+  and nonsense numbers found and fixed crashes and silent
+  sound-poisoning: corrupt project/WAV/JSON/MIDI files, impossible
+  paste/move/trim numbers, vocal and synth knobs, resampling and
+  export now refuse plainly or clean safely instead of crashing,
+  going silent, or trying to build a gigantic file.
+- Synth names with backslashes, held tones, stutter and beatbox
+  keep working exactly; long file names are shortened safely.
+- Your songs load exactly as before.
+
 ## New in v3.28 — repeat end-to-end fixes: chopped vocals, bake, clean sound, Linux install
 - Vocal Music Match no longer cuts the last bit of voice off a
   chopped take, and renaming a chopped piece renames every piece
@@ -426,7 +437,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.28-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `DarkToneDAW-Lite-3.29-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.

@@ -24,6 +24,9 @@ object LoopRegion {
         endStep <= startStep ->
             "The loop end number must be bigger than the start " +
                 "number — pick a start, then a later end."
+        endStep > GridLength.MAX_STEPS ->
+            "The loop end cannot be past step ${GridLength.MAX_STEPS} — " +
+                "that is where the grid ends."
         else -> null
     }
 
@@ -43,8 +46,18 @@ object LoopRegion {
     fun setFromUiNumbers(
         project: Project, startNumber: Int, endNumber: Int
     ): String {
-        val start = startNumber - 1
-        val end = endNumber
+        // Long maths so typed huge numbers refuse instead of wrapping.
+        val startLong = startNumber.toLong() - 1L
+        val endLong = endNumber.toLong()
+        if (startLong < 0L || endLong <= startLong ||
+            endLong > GridLength.MAX_STEPS) {
+            return problem(
+                startLong.coerceIn(-1L, GridLength.MAX_STEPS.toLong()).toInt(),
+                endLong.coerceIn(0L, (GridLength.MAX_STEPS + 1).toLong()).toInt()
+            ) ?: "Those loop numbers do not fit on the grid."
+        }
+        val start = startLong.toInt()
+        val end = endLong.toInt()
         problem(start, end)?.let { return it }
         project.loopStartStep = start
         project.loopEndStep = end

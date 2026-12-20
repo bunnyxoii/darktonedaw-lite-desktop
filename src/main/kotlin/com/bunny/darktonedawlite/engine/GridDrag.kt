@@ -44,10 +44,11 @@ object GridDrag {
                 "Music blocks cannot go on a vocal row. " +
                     "Drop it on a music row, or drag vocal blocks on the vocal rows.")
         }
-        if (toRow < 0 || toStep < 0) {
-            return Result(false, "That drop would fall off the grid.")
+        if (toRow < 0 || toStep < 0 || toStep >= GridLength.MAX_STEPS) {
+            return Result(false, "That drop would fall off the grid — " +
+                "the grid ends at step ${GridLength.MAX_STEPS}.")
         }
-        val fromStep = floor(note.startStep).toInt()
+        val fromStep = floor(Dsp.fin(note.startStep, 0.0)).toInt()
         if (toRow == fromRow && toStep == fromStep) {
             return Result(true, "Block stayed where it was.")
         }
@@ -94,8 +95,9 @@ object GridDrag {
                 "Music blocks cannot go on a vocal row. " +
                     "Drop it on a music row, or drag vocal blocks on the vocal rows.")
         }
-        if (toRow < 0 || toStep < 0) {
-            return Result(false, "That drop would fall off the grid.")
+        if (toRow < 0 || toStep < 0 || toStep >= GridLength.MAX_STEPS) {
+            return Result(false, "That drop would fall off the grid — " +
+                "the grid ends at step ${GridLength.MAX_STEPS}.")
         }
         val target = pat.channels[toRow]
         target.notes.removeAll {
@@ -147,11 +149,25 @@ object GridDrag {
         val pat = project.patterns.getOrNull(patternIndex)
             ?: return "There is no pattern to move that highlight in."
         val totalRows = musicRowCount + project.vocalTracks.size
-        if (rect.stepStart + dStep < 0) {
+        // Long maths: huge typed/dragged numbers must refuse, not wrap.
+        if (rect.stepStart.toLong() + dStep < 0L) {
             return "That would drag blocks off the start of the grid."
         }
+        if (rect.stepEnd.toLong() + dStep >= GridLength.MAX_STEPS) {
+            return "That would drag blocks off the end of the grid — " +
+                "the grid ends at step ${GridLength.MAX_STEPS}."
+        }
+        if (rect.rowStart < 0 || rect.rowEnd < rect.rowStart ||
+            rect.rowEnd - rect.rowStart > 4096) {
+            return "That highlight does not fit on the grid."
+        }
         for (row in rect.rowStart..rect.rowEnd) {
-            val dest = row + dRow
+            val destLong = row.toLong() + dRow
+            if (destLong < 0L || destLong >= totalRows) {
+                return "That would drag blocks off the grid — " +
+                    "drop the highlight higher, or add more rows first."
+            }
+            val dest = destLong.toInt()
             if (dest < 0 || dest >= totalRows) {
                 return "That would drag blocks off the grid — " +
                     "drop the highlight higher, or add more rows first."

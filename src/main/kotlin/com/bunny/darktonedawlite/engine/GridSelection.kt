@@ -195,6 +195,16 @@ object GridSelection {
         if (clipboard.isEmpty) return "Nothing copied yet — highlight some blocks and Copy first."
         if (repeat < 1) return "Paste repeat needs to be at least 1."
         if (targetStep < 0) return "That paste would start before the grid begins."
+        // The grid ends at MAX_STEPS squares: a huge target/repeat
+        // used to wrap past Int.MAX_VALUE and paste at a negative
+        // step, or loop millions of times (deep 3.28).
+        val pasteEnd = targetStep.toLong() +
+            repeat.toLong() * clipboard.widthSteps.coerceAtLeast(1).toLong()
+        if (pasteEnd > GridLength.MAX_STEPS) {
+            return "That paste would run past the end of the grid " +
+                "(square ${GridLength.MAX_STEPS}). Pick an earlier square " +
+                "or fewer repeats. Nothing changed."
+        }
         val pat = pattern(project, patternIndex)
             ?: return "There is no pattern to paste into."
         val totalRows = musicRowCount + project.vocalTracks.size

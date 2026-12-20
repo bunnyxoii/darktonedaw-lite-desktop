@@ -85,7 +85,10 @@ object TouchSelect {
         visibleRight: Float, visibleBottom: Float,
         edgeZonePx: Float, maxStepPx: Float
     ): EdgeScroll {
-        if (edgeZonePx <= 0f || maxStepPx <= 0f) return EdgeScroll(0, 0)
+        if (!fingerX.isFinite() || !fingerY.isFinite() ||
+            edgeZonePx <= 0f || maxStepPx <= 0f ||
+            !edgeZonePx.isFinite() || !maxStepPx.isFinite())
+            return EdgeScroll(0, 0)
         fun axis(finger: Float, low: Float, high: Float): Int {
             // A visible span narrower than two edge zones would
             // fight itself; shrink the zone to fit.
@@ -131,10 +134,19 @@ object TouchSelect {
         startMidX: Float, startMidY: Float,
         midX: Float, midY: Float,
         maxScrollX: Int, maxScrollY: Int
-    ): Pair<Int, Int> = Pair(
-        clampScroll(startScrollX - (midX - startMidX).toInt(), maxScrollX),
-        clampScroll(startScrollY - (midY - startMidY).toInt(), maxScrollY)
-    )
+    ): Pair<Int, Int> {
+        fun axis(start: Int, from: Float, to: Float, maxScroll: Int): Int {
+            val delta = to - from
+            if (!delta.isFinite()) return clampScroll(start, maxScroll)
+            val moved = start.toLong() - delta.toLong()
+            return clampScroll(
+                moved.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt(),
+                maxScroll)
+        }
+        return Pair(
+            axis(startScrollX, startMidX, midX, maxScrollX),
+            axis(startScrollY, startMidY, midY, maxScrollY))
+    }
 
     /**
      * The square under a finger, clamped onto the grid so a finger
@@ -221,8 +233,14 @@ object TouchSelect {
         val spb = stepsPerBar.coerceIn(4, 32)
         val firstBar = min(startBar, endBar)
         val lastBar = max(startBar, endBar)
-        val startSquare = (firstBar - 1) * spb + 1
-        val endSquare = lastBar * spb
+        // Long maths, clamped to just past the grid: a typed bar
+        // like 99999999 used to overflow Int and wrap the
+        // highlight back to the start of the song (deep 3.28).
+        val cap = shownSteps.toLong() + 1L
+        val startSquare = ((firstBar.toLong() - 1L) * spb + 1L)
+            .coerceIn(-cap, cap).toInt()
+        val endSquare = (lastBar.toLong() * spb)
+            .coerceIn(-cap, cap).toInt()
         return manualRange(startSquare, endSquare, firstRowText,
             lastRowText, totalRows, shownSteps, "bar")
     }
@@ -241,6 +259,10 @@ object TouchSelect {
         if (firstStep < 1) {
             notes.add("start pulled up to square 1")
             firstStep = 1
+        }
+        if (lastStep < 1) {
+            notes.add("end pulled up to square 1")
+            lastStep = 1
         }
         if (lastStep > shownSteps) {
             notes.add("end pulled back to square $shownSteps, " +
@@ -272,6 +294,10 @@ object TouchSelect {
         if (firstRow < 1) {
             notes.add("first row pulled up to row 1")
             firstRow = 1
+        }
+        if (lastRow < 1) {
+            notes.add("last row pulled up to row 1")
+            lastRow = 1
         }
         if (lastRow > totalRows) {
             notes.add("last row pulled back to row $totalRows, " +

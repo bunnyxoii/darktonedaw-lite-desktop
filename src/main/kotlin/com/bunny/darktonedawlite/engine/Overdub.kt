@@ -17,12 +17,15 @@ enum class QuantizeStrength(val displayName: String) {
 
 object Overdub {
     /** Quantize a fractional step position. */
-    fun quantize(step: Double, strength: QuantizeStrength): Double = when (strength) {
-        QuantizeStrength.OFF -> step
-        QuantizeStrength.FULL -> step.roundToInt().toDouble()
-        QuantizeStrength.LIGHT -> {
-            val nearest = step.roundToInt().toDouble()
-            step + (nearest - step) * 0.5
+    fun quantize(stepIn: Double, strength: QuantizeStrength): Double {
+        val step = Dsp.fin(stepIn, 0.0).coerceIn(0.0, GridLength.MAX_STEPS.toDouble())
+        return when (strength) {
+            QuantizeStrength.OFF -> step
+            QuantizeStrength.FULL -> step.roundToInt().toDouble()
+            QuantizeStrength.LIGHT -> {
+                val nearest = step.roundToInt().toDouble()
+                step + (nearest - step) * 0.5
+            }
         }
     }
 
@@ -46,8 +49,8 @@ object Overdub {
         strength: QuantizeStrength
     ): NoteEvent? {
         val channel = pattern.channels.getOrNull(channelIndex) ?: return null
-        val length = maxOf(1, pattern.lengthSteps)
-        var wrapped = stepFloat % length
+        val length = pattern.lengthSteps.coerceIn(1, GridLength.MAX_STEPS)
+        var wrapped = Dsp.fin(stepFloat, 0.0) % length
         if (wrapped < 0) wrapped += length
         var start = quantize(wrapped, strength)
         if (start >= length) start -= length
@@ -58,9 +61,9 @@ object Overdub {
         }
         val note = NoteEvent(
             start,
-            heldSteps.coerceIn(0.25, length.toDouble()),
-            midi,
-            velocity.coerceIn(0.05f, 1.5f),
+            Dsp.fin(heldSteps, 1.0).coerceIn(0.25, length.toDouble()),
+            midi.coerceIn(0, 127),
+            Dsp.fin(velocity, 0.9f).coerceIn(0.05f, 1.5f),
             layerId = layerId
         )
         channel.notes.add(note)

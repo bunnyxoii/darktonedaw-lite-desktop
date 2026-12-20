@@ -485,8 +485,18 @@ object VocalChain {
         params: VocalParams,
         bpm: Double = 140.0
     ): FloatArray {
+        // Corrupt values never poison the chain: non-finite
+        // samples become silence, every knob clamps to its
+        // slider range, on a copy so the song is untouched
+        // (deep 3.28). Normal values pass through unchanged.
+        val params = sanitizeParams(params)
+        val sampleRate = sampleRate.coerceIn(4000, 384000)
+        val bpm = (if (bpm.isFinite()) bpm else 140.0).coerceIn(30.0, 300.0)
         // ---- Vocal rack: cleanup + correction before, effects after ----
-        var mono = input
+        var mono = FloatArray(input.size) {
+            val s = input[it]
+            if (s.isFinite()) s.coerceIn(-1.5f, 1.5f) else 0f
+        }
         if (params.reverse) mono = mono.reversedArray()
         mono = StudioTools.vocalCleanup(
             mono, sampleRate, params.gateAmount, params.deEss,
@@ -544,7 +554,56 @@ object VocalChain {
         }
         Limiter(sampleRate).apply { ceiling = 0.97f }
             .process(stereo, 0, stereo.size / 2)
+        for (i in stereo.indices) {
+            if (!stereo[i].isFinite()) stereo[i] = 0f
+        }
         return stereo
+    }
+
+    /** A copy of [src] with every knob finite and in range. */
+    fun sanitizeParams(src: VocalParams): VocalParams {
+        val p = src.copy()
+        fun f(v: Float, lo: Float, hi: Float, d: Float) =
+            (if (v.isFinite()) v else d).coerceIn(lo, hi)
+        p.cluster = f(p.cluster, 0f, 1f, 0.85f)
+        p.grit = f(p.grit, 0f, 1f, 0.3f)
+        p.metal = f(p.metal, 0f, 1f, 0.15f)
+        p.space = f(p.space, 0f, 1f, 0.45f)
+        p.monster = f(p.monster, 0f, 1f, 0.25f)
+        p.words = f(p.words, 0f, 1f, 0.5f)
+        p.pitchShift = (if (p.pitchShift.isFinite()) p.pitchShift else 0.0)
+            .coerceIn(-24.0, 24.0)
+        p.formantShift = (if (p.formantShift.isFinite()) p.formantShift else 0.0)
+            .coerceIn(-24.0, 24.0)
+        p.toneEq = f(p.toneEq, -1f, 1f, 0f)
+        p.distortionAmount = f(p.distortionAmount, 0f, 1f, 0f)
+        p.correctionStrength = f(p.correctionStrength, 0f, 1f, 0f)
+        p.correctionSpeed = f(p.correctionSpeed, 0f, 1f, 0.5f)
+        p.correctionKey = p.correctionKey.coerceIn(0, 11)
+        p.harmonizer = f(p.harmonizer, 0f, 1f, 0f)
+        p.flanger = f(p.flanger, 0f, 1f, 0f)
+        p.phaser = f(p.phaser, 0f, 1f, 0f)
+        p.gateAmount = f(p.gateAmount, 0f, 1f, 0f)
+        p.deEss = f(p.deEss, 0f, 1f, 0f)
+        p.breathReduce = f(p.breathReduce, 0f, 1f, 0f)
+        p.humRemove = f(p.humRemove, 0f, 1f, 0f)
+        p.clickReduce = f(p.clickReduce, 0f, 1f, 0f)
+        p.telephone = f(p.telephone, 0f, 1f, 0f)
+        p.megaphone = f(p.megaphone, 0f, 1f, 0f)
+        p.whisperEnhance = f(p.whisperEnhance, 0f, 1f, 0f)
+        p.growlEnhance = f(p.growlEnhance, 0f, 1f, 0f)
+        p.stutter = f(p.stutter, 0f, 1f, 0f)
+        p.vocoderAmount = f(p.vocoderAmount, 0f, 1f, 0f)
+        p.chorusAmount = f(p.chorusAmount, 0f, 2f, 1f)
+        p.delayAmount = f(p.delayAmount, 0f, 2f, 1f)
+        p.reverbAmount = f(p.reverbAmount, 0f, 2f, 1f)
+        p.ringModAmount = f(p.ringModAmount, 0f, 2f, 1f)
+        p.bitcrushAmount = f(p.bitcrushAmount, 0f, 2f, 1f)
+        p.breathiness = f(p.breathiness, 0f, 1f, 0f)
+        p.voicePitcherMix = f(p.voicePitcherMix, 0f, 1f, 1f)
+        p.screamAmount = f(p.screamAmount, 0f, 1f, 0f)
+        p.compressionAmount = f(p.compressionAmount, 0f, 1f, 0f)
+        return p
     }
 
     /** Post-chain rack effects on interleaved stereo. */

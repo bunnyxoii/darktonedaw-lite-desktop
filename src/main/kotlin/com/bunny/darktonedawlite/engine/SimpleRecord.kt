@@ -139,9 +139,9 @@ class SimpleRecordSession(
         open.remove(midi)?.let { previous ->
             finished.add(previous.copy(endMs = maxOf(previous.startMs, nowMs - startsAtMs)))
         }
-        open[midi] = PlayedKey(
-            midi = midi,
-            velocity = velocity,
+        open[midi.coerceIn(0, 127)] = PlayedKey(
+            midi = midi.coerceIn(0, 127),
+            velocity = Dsp.fin(velocity, 0.9f).coerceIn(0.05f, 1.5f),
             channelIndex = channelIndex,
             startMs = nowMs - startsAtMs,
             endMs = nowMs - startsAtMs
@@ -175,18 +175,21 @@ object SimpleRecord {
 
     /** Milliseconds one 16th-note step lasts at [bpm]. */
     fun stepDurationMs(bpm: Double): Double =
-        15000.0 / bpm.coerceIn(40.0, 240.0)
+        15000.0 / Dsp.fin(bpm, 140.0).coerceIn(40.0, 240.0)
 
     /** Elapsed milliseconds -> elapsed steps (16ths) at [bpm]. */
     fun msToSteps(elapsedMs: Long, bpm: Double): Double =
-        elapsedMs * bpm.coerceIn(40.0, 240.0) / 15000.0
+        elapsedMs.coerceIn(-86400000L, 86400000L) *
+            Dsp.fin(bpm, 140.0).coerceIn(40.0, 240.0) / 15000.0
 
     /** One bar (4 beats) of count-in clicks at [bpm], in milliseconds. */
     fun countInMs(bpm: Double): Long =
-        (240000.0 / bpm.coerceIn(40.0, 240.0)).toLong()
+        (240000.0 / Dsp.fin(bpm, 140.0).coerceIn(40.0, 240.0)).toLong()
 
     /** The chart block a note starting at [startStep] shows in. */
-    fun blockForStep(startStep: Double): Int = floor(startStep).toInt()
+    fun blockForStep(startStep: Double): Int =
+        floor(Dsp.fin(startStep, 0.0)
+            .coerceIn(0.0, GridLength.MAX_STEPS.toDouble())).toInt()
 
     /**
      * Write a finished take into the pattern as blocks.

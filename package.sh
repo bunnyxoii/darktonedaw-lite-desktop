@@ -3,7 +3,7 @@ set -e
 umask 022
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.28
+V=3.29
 export V
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
@@ -108,7 +108,7 @@ with zipfile.ZipFile('dist/DarkToneDAW-Lite-'+_os.environ.get('V','3.28')+'-wind
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "DarkToneDAW Lite"
-OutFile "../dist/DarkToneDAW-Lite-3.28-Setup.exe"
+OutFile "../dist/DarkToneDAW-Lite-3.29-Setup.exe"
 InstallDir "$PROGRAMFILES64\DarkToneDAW Lite"
 RequestExecutionLevel admin
 Page directory

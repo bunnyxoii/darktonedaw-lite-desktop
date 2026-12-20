@@ -80,14 +80,15 @@ object MidiExport {
         val rows = LinkedHashMap<Int, RowTrack>()
         for (block in project.blocks) {
             val pattern = project.patterns.getOrNull(block.patternIndex) ?: continue
-            val blockTick = block.startBar.toLong() * STEPS_PER_BAR * TICKS_PER_STEP
+            val blockTick = block.startBar.coerceIn(0, 1024).toLong() *
+                STEPS_PER_BAR * TICKS_PER_STEP
             for ((rowIndex, channel) in pattern.channels.withIndex()) {
                 if (channel.notes.isEmpty()) continue
                 val row = rows.getOrPut(rowIndex) { RowTrack(rowIndex, channel) }
                 for (note in channel.notes) {
                     // Kept-but-past-the-grid notes do not play, so
                     // they do not export either (see Engine).
-                    if (note.startStep < 0 ||
+                    if (!note.startStep.isFinite() || note.startStep < 0 ||
                         note.startStep >= pattern.lengthSteps) continue
                     row.notes.add(
                         (blockTick + (note.startStep * TICKS_PER_STEP).roundToLong()) to note)
@@ -106,7 +107,7 @@ object MidiExport {
             if (channel.notes.isEmpty()) continue
             val row = RowTrack(rowIndex, channel)
             for (note in channel.notes) {
-                if (note.startStep < 0 ||
+                if (!note.startStep.isFinite() || note.startStep < 0 ||
                     note.startStep >= pattern.lengthSteps) continue
                 row.notes.add(((note.startStep * TICKS_PER_STEP).roundToLong()) to note)
             }
@@ -125,7 +126,8 @@ object MidiExport {
 
         val conductor = ArrayList<Event>()
         conductor.add(Event(0, 0, metaText(0x03, title)))
-        val microsPerQuarter = (60_000_000.0 / bpm.coerceIn(20.0, 400.0)).roundToInt()
+        val safeBpm = if (bpm.isFinite()) bpm else 140.0
+        val microsPerQuarter = (60_000_000.0 / safeBpm.coerceIn(20.0, 400.0)).roundToInt()
         conductor.add(Event(0, 1, byteArrayOf(
             0xFF.toByte(), 0x51, 0x03,
             ((microsPerQuarter shr 16) and 0xFF).toByte(),
@@ -158,32 +160,39 @@ object MidiExport {
                 events.add(Event(0, 1, byteArrayOf(
                     (0xC0 or ch).toByte(), program(inst).toByte())))
             }
-            val vol = (channel.volume.coerceIn(0f, 1f) * 127).roundToInt()
-            val pan = ((channel.pan.coerceIn(-1f, 1f) + 1f) * 63.5f).roundToInt()
+            fun fin(v: Float, d: Float) = if (v.isFinite()) v else d
+            val vol = (fin(channel.volume, 0.85f).coerceIn(0f, 1f) * 127).roundToInt()
+            val pan = ((fin(channel.pan, 0f).coerceIn(-1f, 1f) + 1f) * 63.5f).roundToInt()
             events.add(Event(0, 2, byteArrayOf((0xB0 or ch).toByte(), 7, vol.toByte())))
             events.add(Event(0, 3, byteArrayOf((0xB0 or ch).toByte(), 10, pan.toByte())))
             // Brightness (CC74) from cutoff+tone, resonance (CC71).
-            val bright = ((channel.cutoff + channel.shape.tone * 0.4f)
+            val bright = ((fin(channel.cutoff, 0.75f) +
+                fin(channel.shape.tone, 0f) * 0.4f)
                 .coerceIn(0f, 1f) * 127).roundToInt()
             events.add(Event(0, 4, byteArrayOf((0xB0 or ch).toByte(), 74, bright.toByte())))
-            val reso = (channel.shape.resonance.coerceIn(0f, 1f) * 127).roundToInt()
+            val reso = (fin(channel.shape.resonance, 0.25f).coerceIn(0f, 1f) * 127).roundToInt()
             events.add(Event(0, 4, byteArrayOf((0xB0 or ch).toByte(), 71, reso.toByte())))
-            val reverb = (channel.reverbSend.coerceIn(0f, 1f) * 127).roundToInt()
+            val reverb = (fin(channel.reverbSend, 0f).coerceIn(0f, 1f) * 127).roundToInt()
             events.add(Event(0, 4, byteArrayOf((0xB0 or ch).toByte(), 91, reverb.toByte())))
-            val chorus = (channel.chorusSend.coerceIn(0f, 1f) * 127).roundToInt()
+            val chorus = (fin(channel.chorusSend, 0f).coerceIn(0f, 1f) * 127).roundToInt()
             events.add(Event(0, 4, byteArrayOf((0xB0 or ch).toByte(), 93, chorus.toByte())))
 
-            val pitchShift = (channel.shape.pitchOffset()).roundToInt()
+            val pitchOffset = channel.shape.pitchOffset()
+            val pitchShift = (if (pitchOffset.isFinite()) pitchOffset else 0.0)
+                .coerceIn(-48.0, 48.0).roundToInt()
             val sorted = row.notes.sortedBy { it.first }
             val nextOnSamePitch = HashMap<Int, Long>()
             val prepared = ArrayList<Triple<Long, Long, NoteEvent>>()
             for (i in sorted.indices.reversed()) {
                 val (tick, note) = sorted[i]
+                fun finD(v: Double, d: Double) = if (v.isFinite()) v else d
                 val pitch = if (inst.isDrum) drumNote(inst, note.midi)
-                    else (note.midi + pitchShift + note.blockPitch.roundToInt())
+                    else (note.midi.coerceIn(0, 127) + pitchShift +
+                        finD(note.blockPitch, 0.0).coerceIn(-24.0, 24.0).roundToInt())
                         .coerceIn(0, 127)
-                var dur = (note.lengthSteps * note.blockLength.coerceIn(0.05, 8.0) *
-                    TICKS_PER_STEP).roundToLong().coerceAtLeast(30)
+                var dur = (finD(note.lengthSteps, 1.0).coerceIn(0.0, 8192.0) *
+                    finD(note.blockLength, 1.0).coerceIn(0.05, 8.0) *
+                    TICKS_PER_STEP).roundToLong().coerceIn(30, 8192L * TICKS_PER_STEP)
                 val held = note.heldTone?.takeIf { it.enabled }
                 if (inst.isDrum && held == null) {
                     dur = minOf(dur, TICKS_PER_STEP.toLong())
@@ -196,20 +205,23 @@ object MidiExport {
             var bendRangeSet = false
             for ((tick, dur, note) in prepared) {
                 val held = note.heldTone?.takeIf { it.enabled }
+                fun finD(v: Double, d: Double) = if (v.isFinite()) v else d
                 val pitch = if (inst.isDrum && held == null) {
                     drumNote(inst, note.midi)
                 } else {
-                    (note.midi + pitchShift + note.blockPitch.roundToInt() +
-                        (held?.startSemitones?.roundToInt() ?: 0))
+                    (note.midi.coerceIn(0, 127) + pitchShift +
+                        finD(note.blockPitch, 0.0).coerceIn(-24.0, 24.0).roundToInt() +
+                        finD(held?.startSemitones ?: 0.0, 0.0)
+                            .coerceIn(-24.0, 24.0).roundToInt())
                         .coerceIn(0, 127)
                 }
-                if (note.blockPan != 0f) {
-                    val blockPan = (((channel.pan + note.blockPan)
+                if (note.blockPan.isFinite() && note.blockPan != 0f) {
+                    val blockPan = (((fin(channel.pan, 0f) + note.blockPan)
                         .coerceIn(-1f, 1f) + 1f) * 63.5f).roundToInt()
                     events.add(Event(tick, 8, byteArrayOf(
                         (0xB0 or ch).toByte(), 10, blockPan.toByte())))
                 }
-                val vel = (note.velocity.coerceIn(0.01f, 1f) * 127)
+                val vel = (fin(note.velocity, 0.9f).coerceIn(0.01f, 1f) * 127)
                     .roundToInt().coerceIn(1, 127)
                 if (held != null && !bendRangeSet) {
                     // Pitch bend range +/-24 semitones (RPN 0,0).
@@ -224,10 +236,13 @@ object MidiExport {
                 if (held != null) {
                     // Bend follows the shape, sampled every half step.
                     val steps = maxOf(2, (dur / (TICKS_PER_STEP / 2)).toInt())
+                        .coerceAtMost(4096)
                     for (i in 0..steps) {
                         val frac = i.toDouble() / steps
-                        val semis = HeldTone.pitchAt(held, frac) -
-                            held.startSemitones.roundToInt()
+                        val semisRaw = HeldTone.pitchAt(held, frac) -
+                            finD(held.startSemitones, 0.0)
+                                .coerceIn(-24.0, 24.0).roundToInt()
+                        val semis = finD(semisRaw, 0.0).coerceIn(-24.0, 24.0)
                         val bend = (8192 + (semis / 24.0 * 8192)
                             .roundToInt()).coerceIn(0, 16383)
                         events.add(Event(

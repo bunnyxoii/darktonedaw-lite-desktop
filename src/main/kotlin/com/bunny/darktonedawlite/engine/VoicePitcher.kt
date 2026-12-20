@@ -75,8 +75,12 @@ object VoicePitcher {
      * and stays silent in the gaps. Deterministic (fixed seed),
      * so previews, bakes and tests agree.
      */
-    fun breathiness(input: FloatArray, sampleRate: Int, amount: Float): FloatArray {
-        val a = amount.coerceIn(0f, 1f)
+    fun breathiness(inputIn: FloatArray, sampleRateIn: Int, amount: Float): FloatArray {
+        val input = FloatArray(inputIn.size) {
+            Dsp.fin(inputIn[it], 0f).coerceIn(-1.5f, 1.5f)
+        }
+        val sampleRate = sampleRateIn.coerceIn(4000, 384000)
+        val a = Dsp.fin(amount, 0f).coerceIn(0f, 1f)
         if (a <= 0.001f || input.isEmpty()) return input
         val air = Biquad(sampleRate).apply { setHighpass(4500.0) }
         val out = FloatArray(input.size)
@@ -96,19 +100,19 @@ object VoicePitcher {
             val white = ((seed ushr 9) and 0x7FFFFF) / 4194304.0 - 1.0
             noiseLp = noiseCoef * noiseLp + (1.0 - noiseCoef) * white
             val breath = (white - noiseLp) * env * a * 0.55
-            out[i] = (x + air.process(x) * a * 1.4f + breath).toFloat()
+            out[i] = Dsp.fin(
+                (x + air.process(x) * a * 1.4f + breath).toFloat(), 0f)
         }
         return out
     }
 
     /** Mix: 1 = all pitched voice, 0 = the original voice. */
     fun mix(dry: FloatArray, wet: FloatArray, mix: Float): FloatArray {
-        val m = mix.coerceIn(0f, 1f)
-        if (m >= 0.999f) return wet
+        val m = Dsp.fin(mix, 1f).coerceIn(0f, 1f)
         val out = FloatArray(wet.size)
         for (i in wet.indices) {
-            val d = if (i < dry.size) dry[i] else 0f
-            out[i] = d * (1f - m) + wet[i] * m
+            val d = if (i < dry.size) Dsp.fin(dry[i], 0f) else 0f
+            out[i] = d * (1f - m) + Dsp.fin(wet[i], 0f) * m
         }
         return out
     }

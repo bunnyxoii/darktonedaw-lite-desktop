@@ -231,13 +231,40 @@ class SoundShape(
         sustain, lfoAmount, lfoRate, gateAmount, stutterAmount
     )
 
+    /** Copy with every knob finite and in range (deep 3.28: a NaN
+     *  shape knob must never poison a voice). Normal shapes are
+     *  returned value-identical. */
+    fun sanitized(): SoundShape {
+        fun f(v: Float, d: Float, lo: Float, hi: Float) =
+            (if (v.isFinite()) v else d).coerceIn(lo, hi)
+        fun d(v: Double, def: Double, lo: Double, hi: Double) =
+            (if (v.isFinite()) v else def).coerceIn(lo, hi)
+        return SoundShape(
+            f(distortion, 0f, 0f, 1f), distortionType,
+            d(pitchSemitones, 0.0, -24.0, 24.0),
+            d(fineCents, 0.0, -100.0, 100.0), octave.coerceIn(-2, 2),
+            f(tone, 0f, -1f, 1f), f(resonance, 0.25f, 0f, 1f),
+            f(attackScale, 1f, 0.05f, 8f), f(lengthScale, 1f, 0.03f, 8f),
+            f(warmth, 0f, 0f, 1f), f(glide, 0f, 0f, 1f),
+            f(detuneWidth, 1f, 0f, 2.5f), f(sidechain, 0.68f, 0f, 1f),
+            if (sustain.isFinite()) sustain.coerceIn(-1f, 1f) else -1f,
+            f(lfoAmount, 0f, 0f, 1f), f(lfoRate, 0.35f, 0f, 1f),
+            f(gateAmount, 0f, 0f, 1f), f(stutterAmount, 0f, 0f, 1f)
+        )
+    }
+
     fun isNeutral(): Boolean =
         distortion == 0f && pitchSemitones == 0.0 && fineCents == 0.0 && octave == 0 &&
             tone == 0f && resonance == 0.25f && attackScale == 1f && lengthScale == 1f &&
             warmth == 0f && glide == 0f && detuneWidth == 1f && sidechain == 0.68f
 
     /** Total pitch offset in semitones. */
-    fun pitchOffset(): Double = pitchSemitones + octave * 12.0 + fineCents / 100.0
+    fun pitchOffset(): Double {
+        val semi = if (pitchSemitones.isFinite()) pitchSemitones else 0.0
+        val cents = if (fineCents.isFinite()) fineCents else 0.0
+        return semi.coerceIn(-24.0, 24.0) +
+            octave.coerceIn(-2, 2) * 12.0 + cents.coerceIn(-100.0, 100.0) / 100.0
+    }
 }
 
 /** A sound the user saved themselves ("My Sounds"), reusable across songs. */
@@ -706,7 +733,9 @@ class Pattern(
         return p
     }
 
-    val lengthBars: Int get() = maxOf(1, (lengthSteps + 15) / 16)
+    val lengthBars: Int get() =
+        maxOf(1L, (lengthSteps.coerceAtLeast(0).toLong() + 15L) / 16L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
 data class Block(var patternIndex: Int, var startBar: Int)
@@ -869,15 +898,19 @@ class VocalClip @JvmOverloads constructor(
 ) {
     /** Absolute start on the song grid, in steps. */
     fun startStep(stepsPerBar: Int): Double =
-        startBar.coerceAtLeast(0) * stepsPerBar.coerceIn(4, 32).toDouble() +
-            startStepOffset.coerceAtLeast(0.0)
+        startBar.coerceAtLeast(0).toDouble() *
+            stepsPerBar.coerceIn(4, 32).toDouble() +
+            (if (startStepOffset.isFinite()) startStepOffset else 0.0)
+                .coerceIn(0.0, 8192.0)
 
     /** Absolute end on the song grid, in steps (start + block length;
      *  a whole-recording block counts as one bar until its length is
      *  known, matching how song length always treated it). */
     fun endStep(stepsPerBar: Int): Double =
         startStep(stepsPerBar) +
-            if (durationSteps > 0) durationSteps else stepsPerBar.coerceIn(4, 32).toDouble()
+            if (durationSteps.isFinite() && durationSteps > 0)
+                durationSteps.coerceAtMost(8192.0)
+            else stepsPerBar.coerceIn(4, 32).toDouble()
 
     fun copy(): VocalClip {
         val layers = effectLayers.map { it.copy() }.toMutableList()
@@ -1089,9 +1122,13 @@ class AudioClip @JvmOverloads constructor(
 
     /** Seconds one play-through of the trimmed, speed-adjusted piece lasts. */
     fun playLengthSec(): Double {
-        val end = if (trimEndSec > trimStartSec) trimEndSec else durationSec
-        val trimmed = maxOf(0.0, end - trimStartSec)
-        return trimmed / speed.coerceIn(0.25, 4.0) * stretch.coerceIn(0.25, 4.0) * loopCount.coerceIn(1, 64)
+        fun fin(v: Double, d: Double) = if (v.isFinite()) v else d
+        val start = fin(trimStartSec, 0.0).coerceAtLeast(0.0)
+        val end = if (fin(trimEndSec, -1.0) > start) fin(trimEndSec, -1.0)
+            else fin(durationSec, 0.0)
+        val trimmed = maxOf(0.0, end - start).coerceAtMost(86400.0)
+        return trimmed / fin(speed, 1.0).coerceIn(0.25, 4.0) *
+            fin(stretch, 1.0).coerceIn(0.25, 4.0) * loopCount.coerceIn(1, 64)
     }
 }
 
@@ -1112,8 +1149,10 @@ class AutomationLane(
 
     /** Value at a song step, linear between points; null if no points. */
     fun valueAt(songStep: Double): Float? {
-        if (points.isEmpty()) return null
-        val sorted = points.sortedBy { it.songStep }
+        if (!songStep.isFinite()) return null
+        val usable = points.filter { it.songStep.isFinite() && it.value.isFinite() }
+        if (usable.isEmpty()) return null
+        val sorted = usable.sortedBy { it.songStep }
         if (songStep <= sorted.first().songStep) return sorted.first().value
         if (songStep >= sorted.last().songStep) return sorted.last().value
         for (i in 0 until sorted.size - 1) {
@@ -1193,30 +1232,36 @@ class Project(
     @Volatile var loopEndStep: Int = 16
 ) {
     fun songLengthBars(): Int {
-        var end = 0
+        // Long maths throughout: a corrupt/huge start bar must cap
+        // at 1024, never wrap round to a tiny song (deep 3.28).
+        var end = 0L
         for (b in blocks) {
-            val bars = if (b.patternIndex in patterns.indices) patterns[b.patternIndex].lengthBars else 1
-            end = maxOf(end, b.startBar + bars)
+            val bars = if (b.patternIndex in patterns.indices)
+                patterns[b.patternIndex].lengthBars else 1
+            end = maxOf(end, b.startBar.coerceAtLeast(0).toLong() + bars)
         }
         for (v in vocalClips) {
             // A vocal block counts to where it ends on the grid, so a
             // block placed far along a Full grid lengthens the song
             // (and its export) to fit, exactly like a music block.
             val spb = stepsPerBar.coerceIn(4, 32)
-            val endBar = kotlin.math.ceil(v.endStep(spb) / spb).toInt()
-            end = maxOf(end, maxOf(v.startBar + 1, endBar))
+            val endBar = kotlin.math.ceil(v.endStep(spb) / spb)
+            val endBarLong = if (endBar.isFinite())
+                endBar.coerceIn(0.0, 1e9).toLong() else 1024L
+            end = maxOf(end, maxOf(
+                v.startBar.coerceAtLeast(0).toLong() + 1L, endBarLong))
         }
         val safeBpm = if (bpm.isFinite()) bpm else 140.0
         val barSec = 4.0 * 60.0 / safeBpm.coerceIn(30.0, 300.0)
         for (clip in audioClips) {
             val clipBars = kotlin.math.ceil(clip.playLengthSec() / barSec)
-                .coerceIn(1.0, 1024.0).toInt()
-            end = maxOf(end, clip.startBar.coerceIn(0, 1024) + clipBars)
+                .coerceIn(1.0, 1024.0).toLong()
+            end = maxOf(end, clip.startBar.coerceIn(0, 1024).toLong() + clipBars)
         }
         // Corrupt-file safety: never report a song so long that
         // export would try to allocate gigabytes (1024 bars is
         // over half an hour even at the slowest tempo).
-        return end.coerceIn(0, 1024)
+        return end.coerceIn(0L, 1024L).toInt()
     }
 }
 

@@ -78,8 +78,22 @@ data class FolderPrefs(
                 .replace(Regex("\\s+"), " ").trim().trim('.')
             val base = if (clean.isBlank()) "My Song" else clean
             val e = ext.trim().trimStart('.')
-            return if (e.isEmpty() || base.lowercase().endsWith("." + e.lowercase())) base
-                   else "$base.$e"
+            val full = if (e.isEmpty() ||
+                base.lowercase().endsWith("." + e.lowercase())) base
+                else "$base.$e"
+            // Filesystems cap names at 255 bytes; a 500-letter song
+            // name must still save (deep 3.28). Keep the extension
+            // and never split a surrogate pair.
+            if (full.toByteArray(Charsets.UTF_8).size <= 200) return full
+            val suffix = if (e.isEmpty() || full == base) "" else ".$e"
+            var keep = base
+            while (keep.isNotEmpty() &&
+                (keep + suffix).toByteArray(Charsets.UTF_8).size > 200) {
+                keep = keep.dropLast(1)
+            }
+            if (keep.isNotEmpty() && keep.last().isHighSurrogate())
+                keep = keep.dropLast(1)
+            return (if (keep.isBlank()) "My Song" else keep.trim()) + suffix
         }
     }
 

@@ -10,9 +10,11 @@ package com.bunny.darktonedawlite.engine
  * stops by itself and the UI saves what it has.
  */
 class MixCapture(
-    val sampleRate: Int = SAMPLE_RATE,
-    val maxFrames: Int = SAMPLE_RATE * 300 // 5 minutes
+    sampleRate: Int = SAMPLE_RATE,
+    maxFrames: Int = SAMPLE_RATE * 300 // 5 minutes
 ) {
+    val sampleRate: Int = sampleRate.coerceIn(4000, 384000)
+    val maxFrames: Int = maxFrames.coerceIn(0, SAMPLE_RATE * 3600)
     private val chunks = ArrayList<ShortArray>()
 
     /** Stereo frames captured so far. */
@@ -80,13 +82,13 @@ object VocalNaming {
 
     /** e.g. "Vocal 1 take 2" — the name box starts with this. */
     fun suggestedTakeName(trackName: String, takeCountOnTrack: Int): String {
-        val track = trackName.trim().ifEmpty { "Vocal" }
-        return "$track take ${maxOf(1, takeCountOnTrack)}"
+        val track = trackName.trim().take(80).ifEmpty { "Vocal" }
+        return "$track take ${takeCountOnTrack.coerceIn(1, 99999)}"
     }
 
     /** e.g. "Untitled Song mix" — the bounce name box starts here. */
     fun suggestedMixName(projectName: String): String {
-        val song = projectName.trim().ifEmpty { "Untitled Song" }
+        val song = projectName.trim().take(80).ifEmpty { "Untitled Song" }
         return "$song mix"
     }
 }

@@ -221,7 +221,8 @@ class LiveVocalProcessor(
 
     /** Samples of effect tail after the raw clip ends, at current Space. */
     fun tailSamples(params: VocalParams): Int =
-        (sampleRate * (0.6 + 1.8 * params.space.coerceIn(0f, 1f))).toInt()
+        (sampleRate * (0.6 + 1.8 *
+            Dsp.fin(params.space, 0.5f).coerceIn(0f, 1f))).toInt()
 
     // ~30 ms glide, time-based so live (1024) and export (4096) blocks
     // land on the same sound.
@@ -236,11 +237,19 @@ class LiveVocalProcessor(
      * slider move lands on this very block. [bypass] = hear the original.
      */
     fun processBlock(
-        input: FloatArray, inputOffset: Int, count: Int,
-        params: VocalParams, bpm: Double,
+        input: FloatArray, inputOffset: Int, countIn: Int,
+        paramsIn: VocalParams, bpmIn: Double,
         out: FloatArray, outOffset: Int = 0,
         bypass: Boolean = false
     ) {
+        // Corrupt knobs/audio never poison the live chain (deep 3.28).
+        val params = VocalChain.sanitizeParams(paramsIn)
+        val bpm = Dsp.fin(bpmIn, 140.0).coerceIn(30.0, 300.0)
+        if (inputOffset < 0 || outOffset < 0) return
+        val count = minOf(countIn,
+            (input.size - inputOffset).coerceAtLeast(0),
+            (out.size / 2 - outOffset).coerceAtLeast(0),
+            sampleRate * 10)
         if (count <= 0) return
         smoothAlpha = (1.0 - exp(-count / (0.030 * sampleRate))).toFloat()
         if (chorusBus.size < count * 2) {
@@ -251,7 +260,7 @@ class LiveVocalProcessor(
         }
         if (bypass) {
             for (i in 0 until count) {
-                val x = input[inputOffset + i]
+                val x = Dsp.fin(input[inputOffset + i], 0f)
                 out[(outOffset + i) * 2] = x
                 out[(outOffset + i) * 2 + 1] = x
             }
@@ -721,7 +730,7 @@ fun bakeAdjustedVocal(
     sampleRate: Int = SAMPLE_RATE
 ): FloatArray {
     val processor = LiveVocalProcessor(preset, sampleRate)
-    processor.rawPeak = input.maxOfOrNull { abs(it) } ?: 0f
+    processor.rawPeak = input.maxOfOrNull { abs(Dsp.fin(it, 0f)) } ?: 0f
     val total = input.size + processor.tailSamples(params)
     val out = FloatArray(total * 2)
     val block = 1024
@@ -783,22 +792,28 @@ class LiveVocalStackProcessor(private val sampleRate: Int = SAMPLE_RATE) {
 
     /** Tail after the recording ends: every sounding layer rings. */
     fun tailSamples(layers: List<VocalEffectLayer>): Int {
-        var total = 0
-        for (layer in layers) {
+        var total = 0L
+        for (layer in layers.take(64)) {
             if (layer.bypass) continue
-            total += (sampleRate * (0.6 + 1.8 * layer.params.space.coerceIn(0f, 1f))).toInt()
+            total += (sampleRate * (0.6 + 1.8 *
+                Dsp.fin(layer.params.space, 0.5f).coerceIn(0f, 1f))).toLong()
         }
-        return total
+        return total.coerceAtMost(sampleRate * 30L).toInt()
     }
 
     fun processBlock(
-        input: FloatArray, inputOffset: Int, count: Int,
+        input: FloatArray, inputOffset: Int, countIn: Int,
         layers: List<VocalEffectLayer>, bpm: Double,
         out: FloatArray, outOffset: Int = 0,
         bypassAll: Boolean = false
     ) {
+        if (inputOffset < 0 || outOffset < 0) return
+        val count = minOf(countIn,
+            (input.size - inputOffset).coerceAtLeast(0),
+            (out.size / 2 - outOffset).coerceAtLeast(0),
+            sampleRate * 10)
         if (count <= 0) return
-        val active = layers.filter { !it.bypass }
+        val active = layers.take(64).filter { !it.bypass }
         if (active.isEmpty()) {
             for (i in 0 until count) {
                 val x = input[inputOffset + i]
@@ -863,7 +878,7 @@ fun bakeVocalStack(
     sampleRate: Int = SAMPLE_RATE
 ): FloatArray {
     val processor = LiveVocalStackProcessor(sampleRate)
-    processor.rawPeak = input.maxOfOrNull { abs(it) } ?: 0f
+    processor.rawPeak = input.maxOfOrNull { abs(Dsp.fin(it, 0f)) } ?: 0f
     val total = input.size + processor.tailSamples(layers)
     val out = FloatArray(total * 2)
     val reverse = VocalStack.reverses(layers)

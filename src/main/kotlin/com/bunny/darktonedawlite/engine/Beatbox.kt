@@ -75,7 +75,11 @@ object Beatbox {
      * Analyse a mono 48 kHz mouth recording. Never throws on quiet/noisy
      * input — it returns guidance in plain words instead.
      */
-    fun analyse(mono48k: FloatArray): BeatboxResult {
+    fun analyse(monoIn: FloatArray): BeatboxResult {
+        // Corrupt samples are silence, never NaN poison (deep 3.28).
+        val mono48k = FloatArray(monoIn.size) {
+            Dsp.fin(monoIn[it], 0f).coerceIn(-1.5f, 1.5f)
+        }
         if (mono48k.size < SAMPLE_RATE / 4) {
             return BeatboxResult(
                 emptyList(),
@@ -328,16 +332,19 @@ object Beatbox {
         layerId: Int = 0,
         rowInstruments: Map<BeatboxKind, InstrumentId> = emptyMap()
     ): Map<InstrumentId, List<NoteEvent>> {
-        val stepsPerSecond = bpm.coerceIn(30.0, 300.0) / 60.0 * 4.0
+        val stepsPerSecond = Dsp.fin(bpm, 140.0).coerceIn(30.0, 300.0) / 60.0 * 4.0
         val totalSteps = bars.coerceIn(1, 4) * STEPS_PER_BAR
+        val safeStrength = Dsp.fin(strength, 1f).coerceIn(0f, 1f)
+        val safeSwing = Dsp.fin(swing, 0f).coerceIn(0f, 0.6f)
         val out = LinkedHashMap<InstrumentId, MutableList<NoteEvent>>()
-        for (hit in hits) {
-            val rawStep = hit.timeSec * stepsPerSecond
-            var step = rawStep + (rawStep.roundToInt() - rawStep) *
-                strength.coerceIn(0f, 1f)
+        for (hit in hits.take(4096)) {
+            val rawStep = Dsp.fin(hit.timeSec, -1.0) * stepsPerSecond
+            if (!rawStep.isFinite() || rawStep < -0.5 ||
+                rawStep >= totalSteps) continue
+            var step = rawStep + (rawStep.roundToInt() - rawStep) * safeStrength
             // Swing: odd 16ths sit late.
             val nearest = step.roundToInt()
-            if (nearest % 2 == 1) step += swing.coerceIn(0f, 0.6f).toDouble()
+            if (nearest % 2 == 1) step += safeSwing.toDouble()
             if (step < -0.5 || step >= totalSteps - 0.5 + 0.5) {
                 if (step >= totalSteps) continue
             }
@@ -353,11 +360,12 @@ object Beatbox {
                 InstrumentId.PLUCK -> 64
                 else -> 36
             }
+            val velocity = Dsp.fin(hit.velocity, 0.9f).coerceIn(0.05f, 1.5f)
             val existing = list.firstOrNull {
-                abs(it.startStep - step) < 0.26 && strength > 0.5f
+                abs(it.startStep - step) < 0.26 && safeStrength > 0.5f
             }
             if (existing != null) {
-                if (hit.velocity > existing.velocity) existing.velocity = hit.velocity
+                if (velocity > existing.velocity) existing.velocity = velocity
                 continue
             }
             list.add(
@@ -365,7 +373,7 @@ object Beatbox {
                     startStep = step,
                     lengthSteps = 1.0,
                     midi = midi,
-                    velocity = hit.velocity,
+                    velocity = velocity,
                     layerId = layerId
                 )
             )

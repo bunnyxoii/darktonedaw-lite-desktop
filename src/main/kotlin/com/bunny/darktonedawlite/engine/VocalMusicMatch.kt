@@ -107,26 +107,31 @@ object VocalMusicMatch {
                 if (channel.instrument.isDrum || channel.mute) continue
                 if (anySolo && !channel.solo) continue
                 for (note in channel.notes) {
-                    val w = min(16.0, max(0.25, note.lengthSteps)) *
-                        max(0.05f, note.velocity) * max(0.05f, channel.volume)
+                    val w = min(16.0, max(0.25,
+                        Dsp.fin(note.lengthSteps, 1.0))) *
+                        max(0.05f, Dsp.fin(note.velocity, 0.9f)) *
+                        max(0.05f, Dsp.fin(channel.volume, 0.85f))
                     val midi = round(
-                        note.midi + note.blockPitch + channel.shape.pitchOffset()
+                        note.midi.coerceIn(0, 127) +
+                            Dsp.fin(note.blockPitch, 0.0).coerceIn(-24.0, 24.0) +
+                            channel.shape.pitchOffset()
                     ).toInt()
                     val pc = ((midi % 12) + 12) % 12
                     pitchWeight[pc] += w
                     if (channel.instrument.isBassLike) pitchWeight[pc] += w
                     totalWeight += w
                     notes++
-                    toneSum += w * (channel.shape.tone +
-                        (channel.eqHigh - channel.eqLow) * 0.5f +
-                        note.blockTone * 0.5f)
-                    reverbSum += w * channel.reverbSend
-                    delaySum += w * channel.delaySend
-                    levelSum += w * channel.volume
+                    toneSum += w * (Dsp.fin(channel.shape.tone, 0f) +
+                        (Dsp.fin(channel.eqHigh, 0f) -
+                            Dsp.fin(channel.eqLow, 0f)) * 0.5f +
+                        Dsp.fin(note.blockTone, 0f) * 0.5f)
+                    reverbSum += w * Dsp.fin(channel.reverbSend, 0f)
+                    delaySum += w * Dsp.fin(channel.delaySend, 0f)
+                    levelSum += w * Dsp.fin(channel.volume, 0.85f)
                 }
             }
         }
-        if (notes == 0 || totalWeight <= 0.0) {
+        if (notes == 0 || !totalWeight.isFinite() || totalWeight <= 0.0) {
             return Analysis(false, 0, 0, true, 0.0, 0f, 0.45f, 1f, 1f, 0.7f)
         }
         // Bass votes counted double above; normalise by the plain
@@ -159,12 +164,15 @@ object VocalMusicMatch {
             musicNotes = notes,
             keyRoot = bestRoot,
             minor = bestMinor,
-            keyFit = bestFit,
-            toneTarget = (toneSum / totalWeight).toFloat().coerceIn(-0.6f, 0.6f),
-            spaceTarget = max(avgReverb, avgDelay * 1.4f).coerceIn(0.15f, 0.85f),
-            reverbTarget = (avgReverb * 2.2f).coerceIn(0.4f, 1.8f),
-            delayTarget = (avgDelay * 2.6f).coerceIn(0.3f, 1.8f),
-            musicLevel = (levelSum / totalWeight).toFloat().coerceIn(0f, 1f)
+            keyFit = Dsp.fin(bestFit, 0.0).coerceIn(0.0, 1.0),
+            toneTarget = Dsp.fin((toneSum / totalWeight).toFloat(), 0f)
+                .coerceIn(-0.6f, 0.6f),
+            spaceTarget = Dsp.fin(max(avgReverb, avgDelay * 1.4f), 0.45f)
+                .coerceIn(0.15f, 0.85f),
+            reverbTarget = Dsp.fin(avgReverb * 2.2f, 1f).coerceIn(0.4f, 1.8f),
+            delayTarget = Dsp.fin(avgDelay * 2.6f, 1f).coerceIn(0.3f, 1.8f),
+            musicLevel = Dsp.fin((levelSum / totalWeight).toFloat(), 0.7f)
+                .coerceIn(0f, 1f)
         )
     }
 
@@ -172,17 +180,20 @@ object VocalMusicMatch {
      * First real voice in a take, seconds in, or 0 when it starts
      * right away / is silent. 48 kHz mono, as vocals are stored.
      */
-    fun leadingSilenceSec(audio: FloatArray, sampleRate: Int = 48000): Double {
-        if (audio.isEmpty() || sampleRate <= 0) return 0.0
+    fun leadingSilenceSec(audio: FloatArray, sampleRateIn: Int = 48000): Double {
+        val sampleRate = sampleRateIn.coerceIn(4000, 384000)
+        if (audio.isEmpty()) return 0.0
         var peak = 0f
-        for (s in audio) peak = max(peak, abs(s))
+        for (s in audio) peak = max(peak, abs(Dsp.fin(s, 0f)))
         if (peak < 0.01f) return 0.0
         val threshold = max(0.015f, peak * 0.08f)
         val window = max(1, sampleRate / 200) // 5 ms
         var i = 0
         while (i + window <= audio.size) {
             var sum = 0.0
-            for (j in i until i + window) sum += audio[j].toDouble() * audio[j]
+            for (j in i until i + window) {
+                val v = Dsp.fin(audio[j], 0f).toDouble(); sum += v * v
+            }
             if (sqrt(sum / window) >= threshold) {
                 return max(0.0, i.toDouble() / sampleRate - 0.02)
             }
@@ -195,16 +206,22 @@ object VocalMusicMatch {
     fun activeRms(audio: FloatArray): Double {
         if (audio.isEmpty()) return 0.0
         var peak = 0f
-        for (s in audio) peak = max(peak, abs(s))
+        for (s in audio) peak = max(peak, abs(Dsp.fin(s, 0f)))
         if (peak < 0.01f) return 0.0
         val gate = peak * 0.05f
         var sum = 0.0; var n = 0
-        for (s in audio) if (abs(s) >= gate) { sum += s.toDouble() * s; n++ }
-        return if (n == 0) 0.0 else sqrt(sum / n)
+        for (s in audio) {
+            val v = Dsp.fin(s, 0f)
+            if (abs(v) >= gate) { sum += v.toDouble() * v; n++ }
+        }
+        val rms = if (n == 0) 0.0 else sqrt(sum / n)
+        return if (rms.isFinite()) rms else 0.0
     }
 
     private fun blend(current: Float, target: Float, amount: Float): Float =
-        current + (target - current) * amount
+        Dsp.fin(current, target) +
+            (Dsp.fin(target, 0f) - Dsp.fin(current, target)) *
+            Dsp.fin(amount, 0f).coerceIn(0f, 1f)
 
     /**
      * Match [track] to the music. [vocalAudio] is the loaded takes
@@ -231,11 +248,13 @@ object VocalMusicMatch {
         for (clip in clips) {
             if (clip.ownEffect) continue
             aligned++
-            val start = clip.startStep(spb)
+            val start = Dsp.fin(clip.startStep(spb), 0.0)
+                .coerceIn(0.0, GridLength.MAX_STEPS.toDouble())
             val snapped = max(0.0, round(start))
             if (abs(snapped - start) > 0.001) moved++
             clip.startBar = (snapped / spb).toInt()
             clip.startStepOffset = snapped - clip.startBar * spb
+            if (!clip.durationSteps.isFinite()) clip.durationSteps = 0.0
             if (clip.durationSteps > 0) {
                 // Whole steps, but NEVER shorter: a take whose
                 // length is not whole steps (32.4) rounded down
@@ -243,7 +262,9 @@ object VocalMusicMatch {
                 // the block length caps the sound. Rounding up
                 // only extends the block; the trim window still
                 // limits what plays, so no extra voice appears.
-                clip.durationSteps = max(1.0, ceil(clip.durationSteps - 1e-6))
+                clip.durationSteps = max(1.0,
+                    ceil(clip.durationSteps.coerceAtMost(
+                        GridLength.MAX_STEPS.toDouble()) - 1e-6))
             }
             // Leading silence: trim it (non-destructive — the trim
             // fields stay editable and the file is untouched) so
@@ -262,6 +283,8 @@ object VocalMusicMatch {
                 }
             }
         }
+        if (!track.speed.isFinite()) track.speed = 1.0
+        if (!track.volume.isFinite()) track.volume = 0.9f
         var speedSnapped = false
         if (abs(track.speed - 1.0) in 0.0001..0.03) {
             track.speed = 1.0
@@ -307,7 +330,7 @@ object VocalMusicMatch {
         }
         track.volume = blend(track.volume, desired, 0.7f).coerceIn(0.1f, 1.5f)
 
-        val bpm = project.bpm.coerceIn(30.0, 300.0)
+        val bpm = Dsp.fin(project.bpm, 140.0).coerceIn(30.0, 300.0)
         val message = buildString {
             append("$LABEL: ${track.name} matched to the music")
             if (a.hasMusic) {

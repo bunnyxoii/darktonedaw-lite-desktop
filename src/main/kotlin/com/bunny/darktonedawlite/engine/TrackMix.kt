@@ -139,10 +139,12 @@ object TrackMix {
 
     /** Milliseconds -> steps (16ths) at [bpm], for timing nudges. */
     fun offsetSteps(offsetMs: Double, bpm: Double): Double =
-        offsetMs * bpm.coerceIn(40.0, 240.0) / 15000.0
+        Dsp.fin(offsetMs, 0.0).coerceIn(-60000.0, 60000.0) *
+            Dsp.fin(bpm, 140.0).coerceIn(40.0, 240.0) / 15000.0
 
     /** One beat in milliseconds at [bpm] (the plain nudge unit). */
-    fun beatMs(bpm: Double): Double = 60000.0 / bpm.coerceIn(40.0, 240.0)
+    fun beatMs(bpm: Double): Double =
+        60000.0 / Dsp.fin(bpm, 140.0).coerceIn(40.0, 240.0)
 
     /**
      * Sync / align everything: music and every vocal track back to

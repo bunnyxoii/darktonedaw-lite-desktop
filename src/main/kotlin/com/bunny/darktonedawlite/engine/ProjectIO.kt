@@ -7,6 +7,26 @@ package com.bunny.darktonedawlite.engine
  */
 object ProjectIO {
 
+    // Saving must never write NaN/Infinity into the JSON: that is
+    // not valid JSON and the song would not load back (deep 3.28).
+    // Finite values keep their exact text, so normal songs save
+    // byte-for-byte as before.
+    private fun num(v: Double, d: Double = 0.0): String =
+        (if (v.isFinite()) v else d).toString()
+    private fun num(v: Float, d: Float = 0f): String =
+        (if (v.isFinite()) v else d).toString()
+    private fun num(v: Int): String = v.toString()
+
+    // Synth text inside the project is re-encoded through the
+    // synth reader/writer on save and load, so corrupt numbers
+    // (NaN/Infinity from a damaged file) never travel further
+    // and a saved song always loads back (deep 3.28). Normal
+    // synth text is already in this exact form.
+    private fun cleanSynthData(s: String): String =
+        if (s.isBlank()) "" else SynthIO.encodeSongs(SynthIO.decodeSongs(s))
+    private fun cleanSynthUserData(s: String): String =
+        if (s.isBlank()) "" else SynthIO.encodePatches(SynthIO.decodePatches(s))
+
     fun save(project: Project): String {
         // A saved song always carries its named vocal track(s), so
         // save -> load -> save reproduces the identical file.
@@ -15,120 +35,120 @@ object ProjectIO {
         sb.append("{\n")
         sb.append("  \"format\": \"darktonedaw-project\", \"version\": 3,\n")
         sb.append("  \"name\": ").append(jsonString(project.name)).append(",\n")
-        sb.append("  \"bpm\": ").append(project.bpm).append(",\n")
-        sb.append("  \"masterVolume\": ").append(project.masterVolume).append(",\n")
-        sb.append("  \"swing\": ").append(project.swing)
-            .append(", \"humanize\": ").append(project.humanize)
+        sb.append("  \"bpm\": ").append(num(project.bpm, 140.0)).append(",\n")
+        sb.append("  \"masterVolume\": ").append(num(project.masterVolume)).append(",\n")
+        sb.append("  \"swing\": ").append(num(project.swing))
+            .append(", \"humanize\": ").append(num(project.humanize))
             .append(", \"masterPreset\": ").append(jsonString(project.masterPreset))
             .append(", \"exportNormalize\": ").append(project.exportNormalize)
             .append(", \"exportFadeOut\": ").append(project.exportFadeOut)
-            .append(", \"stepsPerBar\": ").append(project.stepsPerBar)
-            .append(", \"vocalLatencyMs\": ").append(project.vocalLatencyMs)
+            .append(", \"stepsPerBar\": ").append(num(project.stepsPerBar))
+            .append(", \"vocalLatencyMs\": ").append(num(project.vocalLatencyMs))
             .append(", \"musicMute\": ").append(project.musicMute)
             .append(", \"musicSolo\": ").append(project.musicSolo)
             .append(", \"vocalMute\": ").append(project.vocalMute)
             .append(", \"vocalSolo\": ").append(project.vocalSolo)
-            .append(", \"musicOffsetMs\": ").append(project.musicOffsetMs)
-            .append(", \"delayBeats\": ").append(project.delayBeats)
-            .append(", \"delayFeedback\": ").append(project.delayFeedback)
-            .append(", \"delayLevel\": ").append(project.delayLevel)
-            .append(", \"reverbRoom\": ").append(project.reverbRoom)
-            .append(", \"reverbDamping\": ").append(project.reverbDamping)
-            .append(", \"reverbLevel\": ").append(project.reverbLevel)
-            .append(", \"chorusRateHz\": ").append(project.chorusRateHz)
-            .append(", \"chorusDepthMs\": ").append(project.chorusDepthMs)
-            .append(", \"chorusBaseMs\": ").append(project.chorusBaseMs)
-            .append(", \"chorusLevel\": ").append(project.chorusLevel)
+            .append(", \"musicOffsetMs\": ").append(num(project.musicOffsetMs))
+            .append(", \"delayBeats\": ").append(num(project.delayBeats))
+            .append(", \"delayFeedback\": ").append(num(project.delayFeedback))
+            .append(", \"delayLevel\": ").append(num(project.delayLevel))
+            .append(", \"reverbRoom\": ").append(num(project.reverbRoom))
+            .append(", \"reverbDamping\": ").append(num(project.reverbDamping))
+            .append(", \"reverbLevel\": ").append(num(project.reverbLevel))
+            .append(", \"chorusRateHz\": ").append(num(project.chorusRateHz))
+            .append(", \"chorusDepthMs\": ").append(num(project.chorusDepthMs))
+            .append(", \"chorusBaseMs\": ").append(num(project.chorusBaseMs))
+            .append(", \"chorusLevel\": ").append(num(project.chorusLevel))
             .append(", \"loopRegionOn\": ").append(project.loopRegionOn)
-            .append(", \"loopStartStep\": ").append(project.loopStartStep)
-            .append(", \"loopEndStep\": ").append(project.loopEndStep)
+            .append(", \"loopStartStep\": ").append(num(project.loopStartStep))
+            .append(", \"loopEndStep\": ").append(num(project.loopEndStep))
             .append(",\n")
         sb.append("  \"sections\": [")
         for ((si, sec) in project.sections.withIndex()) {
             if (si > 0) sb.append(", ")
-            sb.append("{\"bar\": ").append(sec.bar)
+            sb.append("{\"bar\": ").append(num(sec.bar))
                 .append(", \"name\": ").append(jsonString(sec.name)).append("}")
         }
         sb.append("],\n  \"automation\": [")
         for ((ai, lane) in project.automation.withIndex()) {
             if (ai > 0) sb.append(", ")
-            sb.append("{\"channel\": ").append(lane.channelIndex)
+            sb.append("{\"channel\": ").append(num(lane.channelIndex))
                 .append(", \"param\": ").append(jsonString(lane.param))
                 .append(", \"points\": [")
             for ((pi2, pt) in lane.points.withIndex()) {
                 if (pi2 > 0) sb.append(", ")
-                sb.append("{\"step\": ").append(pt.songStep)
-                    .append(", \"value\": ").append(pt.value).append("}")
+                sb.append("{\"step\": ").append(num(pt.songStep))
+                    .append(", \"value\": ").append(num(pt.value)).append("}")
             }
             sb.append("]}")
         }
         sb.append("],\n  \"busLevels\": {")
         for ((bi2, entry) in project.busLevels.entries.withIndex()) {
             if (bi2 > 0) sb.append(", ")
-            sb.append(jsonString(entry.key)).append(": ").append(entry.value)
+            sb.append(jsonString(entry.key)).append(": ").append(num(entry.value))
         }
         sb.append("},\n")
         sb.append("  \"patterns\": [\n")
         for ((pi, pattern) in project.patterns.withIndex()) {
             sb.append("    {\"name\": ").append(jsonString(pattern.name))
-                .append(", \"lengthSteps\": ").append(pattern.lengthSteps)
+                .append(", \"lengthSteps\": ").append(num(pattern.lengthSteps))
                 .append(", \"channels\": [\n")
             for ((ci, ch) in pattern.channels.withIndex()) {
                 sb.append("      {\"instrument\": ").append(jsonString(ch.instrument.name))
-                    .append(", \"volume\": ").append(ch.volume)
-                    .append(", \"pan\": ").append(ch.pan)
+                    .append(", \"volume\": ").append(num(ch.volume))
+                    .append(", \"pan\": ").append(num(ch.pan))
                     .append(", \"mute\": ").append(ch.mute)
                     .append(", \"solo\": ").append(ch.solo)
-                    .append(", \"drive\": ").append(ch.drive)
-                    .append(", \"cutoff\": ").append(ch.cutoff)
-                    .append(", \"delaySend\": ").append(ch.delaySend)
-                    .append(", \"reverbSend\": ").append(ch.reverbSend)
-                    .append(", \"chorusSend\": ").append(ch.chorusSend)
+                    .append(", \"drive\": ").append(num(ch.drive))
+                    .append(", \"cutoff\": ").append(num(ch.cutoff))
+                    .append(", \"delaySend\": ").append(num(ch.delaySend))
+                    .append(", \"reverbSend\": ").append(num(ch.reverbSend))
+                    .append(", \"chorusSend\": ").append(num(ch.chorusSend))
                     .append(", \"sampleFile\": ")
                     .append(if (ch.sampleFileName == null) "null" else jsonString(ch.sampleFileName!!))
                     .append(", \"sampleName\": ").append(jsonString(ch.sampleDisplayName))
-                    .append(", \"sampleRoot\": ").append(ch.sampleRootMidi)
+                    .append(", \"sampleRoot\": ").append(num(ch.sampleRootMidi))
                     .append(", \"name\": ").append(jsonString(ch.name))
-                    .append(", \"eqLow\": ").append(ch.eqLow)
-                    .append(", \"eqMid\": ").append(ch.eqMid)
-                    .append(", \"eqHigh\": ").append(ch.eqHigh)
-                    .append(", \"compAmount\": ").append(ch.compAmount)
+                    .append(", \"eqLow\": ").append(num(ch.eqLow))
+                    .append(", \"eqMid\": ").append(num(ch.eqMid))
+                    .append(", \"eqHigh\": ").append(num(ch.eqHigh))
+                    .append(", \"compAmount\": ").append(num(ch.compAmount))
                     .append(", \"bus\": ").append(jsonString(ch.bus))
                     .append(", \"shape\": ").append(shapeJson(ch.shape))
                     .append(", \"notes\": [")
                 for ((ni, n) in ch.notes.withIndex()) {
                     if (ni > 0) sb.append(", ")
-                    sb.append("{\"start\": ").append(n.startStep)
-                        .append(", \"length\": ").append(n.lengthSteps)
-                        .append(", \"midi\": ").append(n.midi)
-                        .append(", \"velocity\": ").append(n.velocity)
-                        .append(", \"sampleOffset\": ").append(n.sampleOffsetSec)
-                        .append(", \"layer\": ").append(n.layerId)
-                        .append(", \"blockPitch\": ").append(n.blockPitch)
-                        .append(", \"blockTone\": ").append(n.blockTone)
-                        .append(", \"blockDistortion\": ").append(n.blockDistortion)
-                        .append(", \"blockLength\": ").append(n.blockLength)
-                        .append(", \"blockPan\": ").append(n.blockPan)
+                    sb.append("{\"start\": ").append(num(n.startStep))
+                        .append(", \"length\": ").append(num(n.lengthSteps))
+                        .append(", \"midi\": ").append(num(n.midi))
+                        .append(", \"velocity\": ").append(num(n.velocity))
+                        .append(", \"sampleOffset\": ").append(num(n.sampleOffsetSec))
+                        .append(", \"layer\": ").append(num(n.layerId))
+                        .append(", \"blockPitch\": ").append(num(n.blockPitch))
+                        .append(", \"blockTone\": ").append(num(n.blockTone))
+                        .append(", \"blockDistortion\": ").append(num(n.blockDistortion))
+                        .append(", \"blockLength\": ").append(num(n.blockLength))
+                        .append(", \"blockPan\": ").append(num(n.blockPan))
                         .append(", \"blockDistortionType\": \"")
                         .append(n.blockDistortionType?.name ?: "").append("\"")
                     // Held Tone (v2.4.4): only written when present,
                     // so songs without one save exactly as before.
-                    val held = n.heldTone
+                    val held = n.heldTone?.clamped()
                     if (held != null) {
                         sb.append(", \"heldTone\": {\"enabled\": ")
                             .append(held.enabled)
                             .append(", \"synthSound\": ")
                             .append(jsonString(held.synthSound))
-                            .append(", \"start\": ").append(held.startSemitones)
-                            .append(", \"end\": ").append(held.endSemitones)
+                            .append(", \"start\": ").append(num(held.startSemitones))
+                            .append(", \"end\": ").append(num(held.endSemitones))
                             .append(", \"shape\": ")
                             .append(jsonString(held.shape.name))
                             .append(", \"amount\": ")
-                            .append(held.amountSemitones)
-                            .append(", \"attack\": ").append(held.attackSec)
-                            .append(", \"release\": ").append(held.releaseSec)
-                            .append(", \"sustain\": ").append(held.sustainLevel)
-                            .append(", \"glide\": ").append(held.glideSec)
+                            .append(num(held.amountSemitones))
+                            .append(", \"attack\": ").append(num(held.attackSec))
+                            .append(", \"release\": ").append(num(held.releaseSec))
+                            .append(", \"sustain\": ").append(num(held.sustainLevel))
+                            .append(", \"glide\": ").append(num(held.glideSec))
                             .append("}")
                     }
                     sb.append("}")
@@ -144,21 +164,21 @@ object ProjectIO {
         sb.append("  ],\n  \"blocks\": [")
         for ((bi, b) in project.blocks.withIndex()) {
             if (bi > 0) sb.append(", ")
-            sb.append("{\"pattern\": ").append(b.patternIndex)
-                .append(", \"bar\": ").append(b.startBar).append("}")
+            sb.append("{\"pattern\": ").append(num(b.patternIndex))
+                .append(", \"bar\": ").append(num(b.startBar)).append("}")
         }
         sb.append("],\n  \"vocalTracks\": [")
         for ((ti, t) in project.vocalTracks.withIndex()) {
             if (ti > 0) sb.append(", ")
-            sb.append("{\"id\": ").append(t.id)
+            sb.append("{\"id\": ").append(num(t.id))
                 .append(", \"name\": ").append(jsonString(t.name))
-                .append(", \"volume\": ").append(t.volume)
-                .append(", \"pan\": ").append(t.pan)
+                .append(", \"volume\": ").append(num(t.volume))
+                .append(", \"pan\": ").append(num(t.pan))
                 .append(", \"mute\": ").append(t.mute)
                 .append(", \"solo\": ").append(t.solo)
                 .append(", \"preset\": ").append(jsonString(t.preset.name))
-                .append(", \"offsetMs\": ").append(t.offsetMs)
-                .append(", \"speed\": ").append(t.speed)
+                .append(", \"offsetMs\": ").append(num(t.offsetMs))
+                .append(", \"speed\": ").append(num(t.speed))
                 .append(", \"params\": ").append(paramsJson(t.params))
             if (t.effectLayers.isNotEmpty()) {
                 sb.append(", \"effectLayers\": ").append(layersJson(t.effectLayers))
@@ -169,25 +189,25 @@ object ProjectIO {
         for ((vi, v) in project.vocalClips.withIndex()) {
             if (vi > 0) sb.append(", ")
             sb.append("{\"file\": ").append(jsonString(v.fileName))
-                .append(", \"bar\": ").append(v.startBar)
+                .append(", \"bar\": ").append(num(v.startBar))
                 .append(", \"preset\": ").append(jsonString(v.preset.name))
-                .append(", \"volume\": ").append(v.volume)
-                .append(", \"track\": ").append(v.trackId)
+                .append(", \"volume\": ").append(num(v.volume))
+                .append(", \"track\": ").append(num(v.trackId))
                 .append(", \"mute\": ").append(v.mute)
                 .append(", \"solo\": ").append(v.solo)
                 // Vocal grid block placement (v2.4.2): step inside the
                 // bar, block length in steps, trim into the recording.
-                .append(", \"stepOffset\": ").append(v.startStepOffset)
-                .append(", \"durationSteps\": ").append(v.durationSteps)
-                .append(", \"trimStart\": ").append(v.trimStartSec)
-                .append(", \"trimEnd\": ").append(v.trimEndSec)
+                .append(", \"stepOffset\": ").append(num(v.startStepOffset))
+                .append(", \"durationSteps\": ").append(num(v.durationSteps))
+                .append(", \"trimStart\": ").append(num(v.trimStartSec))
+                .append(", \"trimEnd\": ").append(num(v.trimEndSec))
                 .append(", \"params\": ").append(paramsJson(v.params))
             // Clip-edit fields (v3.26) only when used, so a song
             // with no clip edits saves exactly as it always did.
-            if (v.fadeInSteps > 0) sb.append(", \"fadeInSteps\": ").append(v.fadeInSteps)
-            if (v.fadeOutSteps > 0) sb.append(", \"fadeOutSteps\": ").append(v.fadeOutSteps)
+            if (v.fadeInSteps > 0) sb.append(", \"fadeInSteps\": ").append(num(v.fadeInSteps))
+            if (v.fadeOutSteps > 0) sb.append(", \"fadeOutSteps\": ").append(num(v.fadeOutSteps))
             if (v.ownEffect) sb.append(", \"ownEffect\": true")
-            if (v.pan != 0f) sb.append(", \"pan\": ").append(v.pan)
+            if (v.pan != 0f) sb.append(", \"pan\": ").append(num(v.pan))
             if (v.effectLayers.isNotEmpty()) {
                 sb.append(", \"effectLayers\": ").append(layersJson(v.effectLayers))
             }
@@ -209,26 +229,26 @@ object ProjectIO {
             if (ai > 0) sb.append(", ")
             sb.append("{\"file\": ").append(jsonString(a.fileName))
                 .append(", \"name\": ").append(jsonString(a.displayName))
-                .append(", \"bar\": ").append(a.startBar)
-                .append(", \"stepOffset\": ").append(a.startStepOffset)
-                .append(", \"trimStart\": ").append(a.trimStartSec)
-                .append(", \"trimEnd\": ").append(a.trimEndSec)
-                .append(", \"loops\": ").append(a.loopCount)
-                .append(", \"volume\": ").append(a.volume)
-                .append(", \"pan\": ").append(a.pan)
-                .append(", \"pitch\": ").append(a.pitchSemitones)
-                .append(", \"speed\": ").append(a.speed)
+                .append(", \"bar\": ").append(num(a.startBar))
+                .append(", \"stepOffset\": ").append(num(a.startStepOffset))
+                .append(", \"trimStart\": ").append(num(a.trimStartSec))
+                .append(", \"trimEnd\": ").append(num(a.trimEndSec))
+                .append(", \"loops\": ").append(num(a.loopCount))
+                .append(", \"volume\": ").append(num(a.volume))
+                .append(", \"pan\": ").append(num(a.pan))
+                .append(", \"pitch\": ").append(num(a.pitchSemitones))
+                .append(", \"speed\": ").append(num(a.speed))
                 .append(", \"useVocalPreset\": ").append(a.useVocalPreset)
                 .append(", \"preset\": ").append(jsonString(a.preset.name))
                 .append(", \"params\": ").append(paramsJson(a.params))
-                .append(", \"delaySend\": ").append(a.delaySend)
-                .append(", \"reverbSend\": ").append(a.reverbSend)
-                .append(", \"chorusSend\": ").append(a.chorusSend)
-                .append(", \"duration\": ").append(a.durationSec)
-                .append(", \"fadeIn\": ").append(a.fadeInSec)
-                .append(", \"fadeOut\": ").append(a.fadeOutSec)
+                .append(", \"delaySend\": ").append(num(a.delaySend))
+                .append(", \"reverbSend\": ").append(num(a.reverbSend))
+                .append(", \"chorusSend\": ").append(num(a.chorusSend))
+                .append(", \"duration\": ").append(num(a.durationSec))
+                .append(", \"fadeIn\": ").append(num(a.fadeInSec))
+                .append(", \"fadeOut\": ").append(num(a.fadeOutSec))
                 .append(", \"reversed\": ").append(a.reversed)
-                .append(", \"stretch\": ").append(a.stretch)
+                .append(", \"stretch\": ").append(num(a.stretch))
             if (a.effectLayers.isNotEmpty()) {
                 sb.append(", \"effectLayers\": ").append(layersJson(a.effectLayers))
             }
@@ -237,7 +257,7 @@ object ProjectIO {
         sb.append("],\n  \"beatboxLayers\": [")
         for ((li, layer) in project.beatboxLayers.withIndex()) {
             if (li > 0) sb.append(", ")
-            sb.append("{\"id\": ").append(layer.id)
+            sb.append("{\"id\": ").append(num(layer.id))
                 .append(", \"name\": ").append(jsonString(layer.name))
                 .append(", \"mute\": ").append(layer.mute)
                 .append(", \"solo\": ").append(layer.solo).append("}")
@@ -248,46 +268,48 @@ object ProjectIO {
             sb.append("{\"name\": ").append(jsonString(u.name))
                 .append(", \"instrument\": ").append(jsonString(u.instrument.name))
                 .append(", \"shape\": ").append(shapeJson(u.shape))
-                .append(", \"drive\": ").append(u.drive)
-                .append(", \"cutoff\": ").append(u.cutoff)
-                .append(", \"delaySend\": ").append(u.delaySend)
-                .append(", \"reverbSend\": ").append(u.reverbSend)
-                .append(", \"chorusSend\": ").append(u.chorusSend).append("}")
+                .append(", \"drive\": ").append(num(u.drive))
+                .append(", \"cutoff\": ").append(num(u.cutoff))
+                .append(", \"delaySend\": ").append(num(u.delaySend))
+                .append(", \"reverbSend\": ").append(num(u.reverbSend))
+                .append(", \"chorusSend\": ").append(num(u.chorusSend)).append("}")
         }
-        sb.append("],\n  \"synthData\": ").append(jsonString(project.synthData))
-        sb.append(",\n  \"synthUserData\": ").append(jsonString(project.synthUserData))
+        sb.append("],\n  \"synthData\": ")
+            .append(jsonString(cleanSynthData(project.synthData)))
+        sb.append(",\n  \"synthUserData\": ")
+            .append(jsonString(cleanSynthUserData(project.synthUserData)))
         sb.append("\n}\n")
         return sb.toString()
     }
 
     private fun paramsJson(p: VocalParams): String =
-        "{\"cluster\": ${p.cluster}, \"grit\": ${p.grit}, \"metal\": ${p.metal}, " +
-            "\"space\": ${p.space}, \"monster\": ${p.monster}, \"words\": ${p.words}, " +
-            "\"pitchShift\": ${p.pitchShift}, \"formantShift\": ${p.formantShift}, " +
-            "\"toneEq\": ${p.toneEq}, \"distortionAmount\": ${p.distortionAmount}, " +
+        "{\"cluster\": ${num(p.cluster)}, \"grit\": ${num(p.grit)}, \"metal\": ${num(p.metal)}, " +
+            "\"space\": ${num(p.space)}, \"monster\": ${num(p.monster)}, \"words\": ${num(p.words)}, " +
+            "\"pitchShift\": ${num(p.pitchShift)}, \"formantShift\": ${num(p.formantShift)}, " +
+            "\"toneEq\": ${num(p.toneEq)}, \"distortionAmount\": ${num(p.distortionAmount)}, " +
             "\"distortionType\": " + jsonString(p.distortionType.name) + ", " +
-            "\"correctionStrength\": ${p.correctionStrength}, " +
-            "\"correctionSpeed\": ${p.correctionSpeed}, " +
-            "\"correctionKey\": ${p.correctionKey}, " +
+            "\"correctionStrength\": ${num(p.correctionStrength)}, " +
+            "\"correctionSpeed\": ${num(p.correctionSpeed)}, " +
+            "\"correctionKey\": ${num(p.correctionKey)}, " +
             "\"correctionMinor\": ${p.correctionMinor}, " +
-            "\"harmonizer\": ${p.harmonizer}, \"flanger\": ${p.flanger}, " +
-            "\"phaser\": ${p.phaser}, \"gateAmount\": ${p.gateAmount}, " +
-            "\"deEss\": ${p.deEss}, \"breathReduce\": ${p.breathReduce}, " +
-            "\"humRemove\": ${p.humRemove}, \"clickReduce\": ${p.clickReduce}, " +
-            "\"telephone\": ${p.telephone}, \"megaphone\": ${p.megaphone}, " +
-            "\"whisperEnhance\": ${p.whisperEnhance}, " +
-            "\"growlEnhance\": ${p.growlEnhance}, \"reverse\": ${p.reverse}, " +
-            "\"stutter\": ${p.stutter}, \"vocoderAmount\": ${p.vocoderAmount}, " +
-            "\"normalize\": ${p.normalize}, \"chorusAmount\": ${p.chorusAmount}, " +
-            "\"delayAmount\": ${p.delayAmount}, \"reverbAmount\": ${p.reverbAmount}, " +
-            "\"ringModAmount\": ${p.ringModAmount}, " +
-            "\"bitcrushAmount\": ${p.bitcrushAmount}, " +
+            "\"harmonizer\": ${num(p.harmonizer)}, \"flanger\": ${num(p.flanger)}, " +
+            "\"phaser\": ${num(p.phaser)}, \"gateAmount\": ${num(p.gateAmount)}, " +
+            "\"deEss\": ${num(p.deEss)}, \"breathReduce\": ${num(p.breathReduce)}, " +
+            "\"humRemove\": ${num(p.humRemove)}, \"clickReduce\": ${num(p.clickReduce)}, " +
+            "\"telephone\": ${num(p.telephone)}, \"megaphone\": ${num(p.megaphone)}, " +
+            "\"whisperEnhance\": ${num(p.whisperEnhance)}, " +
+            "\"growlEnhance\": ${num(p.growlEnhance)}, \"reverse\": ${p.reverse}, " +
+            "\"stutter\": ${num(p.stutter)}, \"vocoderAmount\": ${num(p.vocoderAmount)}, " +
+            "\"normalize\": ${p.normalize}, \"chorusAmount\": ${num(p.chorusAmount)}, " +
+            "\"delayAmount\": ${num(p.delayAmount)}, \"reverbAmount\": ${num(p.reverbAmount)}, " +
+            "\"ringModAmount\": ${num(p.ringModAmount)}, " +
+            "\"bitcrushAmount\": ${num(p.bitcrushAmount)}, " +
             "\"correctionScale\": " + jsonString(p.correctionScale) + ", " +
             "\"formantKeep\": ${p.formantKeep}, " +
-            "\"breathiness\": ${p.breathiness}, " +
-            "\"voicePitcherMix\": ${p.voicePitcherMix}, " +
-            "\"screamAmount\": ${p.screamAmount}, " +
-            "\"compressionAmount\": ${p.compressionAmount}}"
+            "\"breathiness\": ${num(p.breathiness)}, " +
+            "\"voicePitcherMix\": ${num(p.voicePitcherMix)}, " +
+            "\"screamAmount\": ${num(p.screamAmount)}, " +
+            "\"compressionAmount\": ${num(p.compressionAmount)}}"
 
     /** Voice-effect stack (v3.22), in order, top first. Only
      *  written when a stack exists, so old songs save unchanged
@@ -305,16 +327,16 @@ object ProjectIO {
     }
 
     private fun shapeJson(sh: SoundShape): String =
-        "{\"distortion\": ${sh.distortion}, \"distortionType\": " +
+        "{\"distortion\": ${num(sh.distortion)}, \"distortionType\": " +
             jsonString(sh.distortionType.name) +
-            ", \"pitchSemitones\": ${sh.pitchSemitones}, \"fineCents\": ${sh.fineCents}" +
-            ", \"octave\": ${sh.octave}, \"tone\": ${sh.tone}" +
-            ", \"resonance\": ${sh.resonance}, \"attackScale\": ${sh.attackScale}" +
-            ", \"lengthScale\": ${sh.lengthScale}, \"warmth\": ${sh.warmth}" +
-            ", \"glide\": ${sh.glide}, \"detuneWidth\": ${sh.detuneWidth}" +
-            ", \"sidechain\": ${sh.sidechain}, \"sustain\": ${sh.sustain}" +
-            ", \"lfoAmount\": ${sh.lfoAmount}, \"lfoRate\": ${sh.lfoRate}" +
-            ", \"gateAmount\": ${sh.gateAmount}, \"stutterAmount\": ${sh.stutterAmount}}"
+            ", \"pitchSemitones\": ${num(sh.pitchSemitones)}, \"fineCents\": ${num(sh.fineCents)}" +
+            ", \"octave\": ${num(sh.octave)}, \"tone\": ${num(sh.tone)}" +
+            ", \"resonance\": ${num(sh.resonance)}, \"attackScale\": ${num(sh.attackScale)}" +
+            ", \"lengthScale\": ${num(sh.lengthScale)}, \"warmth\": ${num(sh.warmth)}" +
+            ", \"glide\": ${num(sh.glide)}, \"detuneWidth\": ${num(sh.detuneWidth)}" +
+            ", \"sidechain\": ${num(sh.sidechain)}, \"sustain\": ${num(sh.sustain)}" +
+            ", \"lfoAmount\": ${num(sh.lfoAmount)}, \"lfoRate\": ${num(sh.lfoRate)}" +
+            ", \"gateAmount\": ${num(sh.gateAmount)}, \"stutterAmount\": ${num(sh.stutterAmount)}}"
 
     private fun shapeFrom(map: Map<*, *>?): SoundShape {
         if (map == null) return SoundShape()
@@ -357,38 +379,41 @@ object ProjectIO {
     private fun paramsFrom(map: Map<*, *>?, fallback: VocalParams): VocalParams {
         if (map == null) return fallback
         val p = fallback.copy()
-        p.cluster = map.dbl("cluster", p.cluster.toDouble()).toFloat()
-        p.grit = map.dbl("grit", p.grit.toDouble()).toFloat()
-        p.metal = map.dbl("metal", p.metal.toDouble()).toFloat()
-        p.space = map.dbl("space", p.space.toDouble()).toFloat()
-        p.monster = map.dbl("monster", p.monster.toDouble()).toFloat()
-        p.words = map.dbl("words", p.words.toDouble()).toFloat()
-        p.pitchShift = map.dbl("pitchShift", p.pitchShift)
-        p.formantShift = map.dbl("formantShift", p.formantShift)
-        p.toneEq = map.dbl("toneEq", p.toneEq.toDouble()).toFloat()
-        p.distortionAmount = map.dbl("distortionAmount", p.distortionAmount.toDouble()).toFloat()
+        // Every knob clamped to its slider range on load: a
+        // corrupt 1e9 pitchShift used to crash the pitch shifter
+        // during export (deep 3.28).
+        p.cluster = map.dbl("cluster", p.cluster.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.grit = map.dbl("grit", p.grit.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.metal = map.dbl("metal", p.metal.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.space = map.dbl("space", p.space.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.monster = map.dbl("monster", p.monster.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.words = map.dbl("words", p.words.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.pitchShift = map.dbl("pitchShift", p.pitchShift).coerceIn(-24.0, 24.0)
+        p.formantShift = map.dbl("formantShift", p.formantShift).coerceIn(-24.0, 24.0)
+        p.toneEq = map.dbl("toneEq", p.toneEq.toDouble()).toFloat().coerceIn(-1f, 1f)
+        p.distortionAmount = map.dbl("distortionAmount", p.distortionAmount.toDouble()).toFloat().coerceIn(0f, 1f)
         p.distortionType = try {
             DistortionType.valueOf(map.str("distortionType", p.distortionType.name))
         } catch (e: Exception) { p.distortionType }
-        p.correctionStrength = map.dbl("correctionStrength", p.correctionStrength.toDouble()).toFloat()
-        p.correctionSpeed = map.dbl("correctionSpeed", p.correctionSpeed.toDouble()).toFloat()
+        p.correctionStrength = map.dbl("correctionStrength", p.correctionStrength.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.correctionSpeed = map.dbl("correctionSpeed", p.correctionSpeed.toDouble()).toFloat().coerceIn(0f, 1f)
         p.correctionKey = map.dbl("correctionKey", p.correctionKey.toDouble()).toInt().coerceIn(0, 11)
         p.correctionMinor = map.bool("correctionMinor", p.correctionMinor)
-        p.harmonizer = map.dbl("harmonizer", p.harmonizer.toDouble()).toFloat()
-        p.flanger = map.dbl("flanger", p.flanger.toDouble()).toFloat()
-        p.phaser = map.dbl("phaser", p.phaser.toDouble()).toFloat()
-        p.gateAmount = map.dbl("gateAmount", p.gateAmount.toDouble()).toFloat()
-        p.deEss = map.dbl("deEss", p.deEss.toDouble()).toFloat()
-        p.breathReduce = map.dbl("breathReduce", p.breathReduce.toDouble()).toFloat()
-        p.humRemove = map.dbl("humRemove", p.humRemove.toDouble()).toFloat()
-        p.clickReduce = map.dbl("clickReduce", p.clickReduce.toDouble()).toFloat()
-        p.telephone = map.dbl("telephone", p.telephone.toDouble()).toFloat()
-        p.megaphone = map.dbl("megaphone", p.megaphone.toDouble()).toFloat()
-        p.whisperEnhance = map.dbl("whisperEnhance", p.whisperEnhance.toDouble()).toFloat()
-        p.growlEnhance = map.dbl("growlEnhance", p.growlEnhance.toDouble()).toFloat()
+        p.harmonizer = map.dbl("harmonizer", p.harmonizer.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.flanger = map.dbl("flanger", p.flanger.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.phaser = map.dbl("phaser", p.phaser.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.gateAmount = map.dbl("gateAmount", p.gateAmount.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.deEss = map.dbl("deEss", p.deEss.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.breathReduce = map.dbl("breathReduce", p.breathReduce.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.humRemove = map.dbl("humRemove", p.humRemove.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.clickReduce = map.dbl("clickReduce", p.clickReduce.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.telephone = map.dbl("telephone", p.telephone.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.megaphone = map.dbl("megaphone", p.megaphone.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.whisperEnhance = map.dbl("whisperEnhance", p.whisperEnhance.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.growlEnhance = map.dbl("growlEnhance", p.growlEnhance.toDouble()).toFloat().coerceIn(0f, 1f)
         p.reverse = map.bool("reverse", p.reverse)
-        p.stutter = map.dbl("stutter", p.stutter.toDouble()).toFloat()
-        p.vocoderAmount = map.dbl("vocoderAmount", p.vocoderAmount.toDouble()).toFloat()
+        p.stutter = map.dbl("stutter", p.stutter.toDouble()).toFloat().coerceIn(0f, 1f)
+        p.vocoderAmount = map.dbl("vocoderAmount", p.vocoderAmount.toDouble()).toFloat().coerceIn(0f, 1f)
         p.normalize = map.bool("normalize", p.normalize)
         p.chorusAmount = map.dbl("chorusAmount", p.chorusAmount.toDouble())
             .toFloat().coerceIn(0f, 2f)
@@ -466,8 +491,8 @@ object ProjectIO {
             vocalMute = root.bool("vocalMute", false),
             vocalSolo = root.bool("vocalSolo", false),
             musicOffsetMs = root.dbl("musicOffsetMs", 0.0).coerceIn(-4000.0, 4000.0),
-            synthData = root.str("synthData", ""),
-            synthUserData = root.str("synthUserData", ""),
+            synthData = cleanSynthData(root.str("synthData", "")),
+            synthUserData = cleanSynthUserData(root.str("synthUserData", "")),
             delayBeats = root.dbl("delayBeats", 0.75).coerceIn(0.05, 2.0),
             delayFeedback = root.dbl("delayFeedback", 0.38).toFloat().coerceIn(0f, 0.95f),
             delayLevel = root.dbl("delayLevel", 0.6).toFloat().coerceIn(0f, 1.5f),
@@ -482,18 +507,20 @@ object ProjectIO {
             loopStartStep = root.dbl("loopStartStep", 0.0).toInt().coerceIn(0, GridLength.MAX_STEPS),
             loopEndStep = root.dbl("loopEndStep", 16.0).toInt().coerceIn(1, GridLength.MAX_STEPS)
         )
-        for (sAny in root.list("sections")) {
+        // Corrupt-file list caps (deep 3.28): a real song is nowhere
+        // near these; a hostile file cannot OOM the load.
+        for (sAny in root.list("sections").take(1024)) {
             val sec = sAny as? Map<*, *> ?: continue
             project.sections.add(
                 SectionLabel(sec.dbl("bar", 0.0).toInt().coerceIn(0, 1024), sec.str("name", "Section"))
             )
         }
-        for (aAny in root.list("automation")) {
+        for (aAny in root.list("automation").take(512)) {
             val laneMap = aAny as? Map<*, *> ?: continue
             val lane = AutomationLane(
                 laneMap.dbl("channel", 0.0).toInt(), laneMap.str("param", "volume")
             )
-            for (pAny in laneMap.list("points")) {
+            for (pAny in laneMap.list("points").take(8192)) {
                 val pt = pAny as? Map<*, *> ?: continue
                 lane.points.add(
                     AutoPoint(pt.dbl("step", 0.0).coerceIn(0.0, GridLength.MAX_STEPS.toDouble()),
@@ -506,7 +533,7 @@ object ProjectIO {
             if (k is String && v is Number && v.toDouble().isFinite())
                 project.busLevels[k] = v.toFloat().coerceIn(0f, 1.5f)
         }
-        for (pAny in root.list("patterns")) {
+        for (pAny in root.list("patterns").take(1024)) {
             val p = pAny as? Map<*, *> ?: continue
             val pattern = Pattern(
                 name = p.str("name", "Pattern"),
@@ -516,7 +543,7 @@ object ProjectIO {
                 lengthSteps = p.dbl("lengthSteps", 16.0).toInt().coerceIn(1, GridLength.MAX_STEPS),
                 channels = mutableListOf()
             )
-            for (cAny in p.list("channels")) {
+            for (cAny in p.list("channels").take(MAX_CHANNELS_ON_LOAD)) {
                 val c = cAny as? Map<*, *> ?: continue
                 val instrument = try {
                     InstrumentId.valueOf(c.str("instrument", "KICK"))
@@ -546,7 +573,7 @@ object ProjectIO {
                     compAmount = c.dbl("compAmount", 0.0).toFloat().coerceIn(0f, 1f),
                     bus = c.str("bus", "")
                 )
-                for (nAny in c.list("notes")) {
+                for (nAny in c.list("notes").take(100000)) {
                     val n = nAny as? Map<*, *> ?: continue
                     channel.notes.add(
                         NoteEvent(
@@ -616,14 +643,14 @@ object ProjectIO {
             project.patterns.add(pattern)
         }
         if (project.patterns.isEmpty()) project.patterns.add(Pattern())
-        for (bAny in root.list("blocks")) {
+        for (bAny in root.list("blocks").take(8192)) {
             val b = bAny as? Map<*, *> ?: continue
             project.blocks.add(
                 Block(b.dbl("pattern", 0.0).toInt().coerceAtLeast(0),
                     b.dbl("bar", 0.0).toInt().coerceIn(0, 1024))
             )
         }
-        for (tAny in root.list("vocalTracks")) {
+        for (tAny in root.list("vocalTracks").take(256)) {
             val t = tAny as? Map<*, *> ?: continue
             val preset = try {
                 VocalPreset.valueOf(t.str("preset", "CLASSIC_HELLEKTRO"))
@@ -653,7 +680,7 @@ object ProjectIO {
                 }
             )
         }
-        for (vAny in root.list("vocalClips")) {
+        for (vAny in root.list("vocalClips").take(4096)) {
             val v = vAny as? Map<*, *> ?: continue
             val preset = try {
                 VocalPreset.valueOf(v.str("preset", "CLASSIC_HELLEKTRO"))
@@ -701,7 +728,7 @@ object ProjectIO {
                 }
             )
         }
-        for (uAny in root.list("userVocalPresets")) {
+        for (uAny in root.list("userVocalPresets").take(1024)) {
             val u = uAny as? Map<*, *> ?: continue
             val base = try {
                 VocalPreset.valueOf(u.str("basePreset", "CLASSIC_HELLEKTRO"))
@@ -722,7 +749,7 @@ object ProjectIO {
                 }
             )
         }
-        for (aAny in root.list("audioClips")) {
+        for (aAny in root.list("audioClips").take(1024)) {
             val a = aAny as? Map<*, *> ?: continue
             val preset = try {
                 VocalPreset.valueOf(a.str("preset", "CLEAN"))
@@ -787,11 +814,11 @@ object ProjectIO {
                     name = u.str("name", "My Sound"),
                     instrument = inst,
                     shape = shapeFrom(u["shape"] as? Map<*, *>),
-                    drive = u.dbl("drive", 0.25).toFloat(),
-                    cutoff = u.dbl("cutoff", 0.75).toFloat(),
-                    delaySend = u.dbl("delaySend", 0.0).toFloat(),
-                    reverbSend = u.dbl("reverbSend", 0.12).toFloat(),
-                    chorusSend = u.dbl("chorusSend", 0.0).toFloat()
+                    drive = u.dbl("drive", 0.25).toFloat().coerceIn(0f, 1f),
+                    cutoff = u.dbl("cutoff", 0.75).toFloat().coerceIn(0f, 1f),
+                    delaySend = u.dbl("delaySend", 0.0).toFloat().coerceIn(0f, 2f),
+                    reverbSend = u.dbl("reverbSend", 0.12).toFloat().coerceIn(0f, 2f),
+                    chorusSend = u.dbl("chorusSend", 0.0).toFloat().coerceIn(0f, 2f)
                 )
             )
         }
@@ -837,10 +864,15 @@ object ProjectIO {
 /** Minimal JSON parser: objects, arrays, strings, numbers, booleans, null. */
 private class JsonParser(private val text: String) {
     private var pos = 0
+    private var depth = 0
 
     fun parse(): Any? {
         val value = readValue()
         skipWhitespace()
+        // Trailing junk after the song means a damaged file:
+        // refuse plainly instead of loading half of it.
+        if (pos != text.length)
+            throw IllegalArgumentException("Extra data after the end of the project file")
         return value
     }
 
@@ -851,6 +883,19 @@ private class JsonParser(private val text: String) {
     private fun readValue(): Any? {
         skipWhitespace()
         if (pos >= text.length) throw IllegalArgumentException("Unexpected end of JSON")
+        // Deep nesting in a corrupt file must refuse plainly,
+        // not overflow the stack and crash (deep 3.28). Real
+        // songs nest about six levels.
+        if (++depth > 100)
+            throw IllegalArgumentException("Project file is nested too deeply")
+        try {
+            return readValueInner()
+        } finally {
+            depth--
+        }
+    }
+
+    private fun readValueInner(): Any? {
         return when (text[pos]) {
             '{' -> readObject()
             '[' -> readArray()
@@ -901,7 +946,8 @@ private class JsonParser(private val text: String) {
     }
 
     private fun readString(): String {
-        if (text[pos] != '"') throw IllegalArgumentException("Expected string at $pos")
+        if (pos >= text.length || text[pos] != '"')
+            throw IllegalArgumentException("Expected string at $pos")
         pos++
         val sb = StringBuilder()
         while (pos < text.length) {
@@ -920,8 +966,12 @@ private class JsonParser(private val text: String) {
                         'b' -> sb.append('\b')
                         'f' -> sb.append('')
                         'u' -> {
-                            val hex = text.substring(pos, minOf(pos + 4, text.length))
-                            sb.append(hex.toInt(16).toChar())
+                            if (pos + 4 > text.length)
+                                throw IllegalArgumentException("Bad unicode escape in project file")
+                            val hex = text.substring(pos, pos + 4)
+                            val code = hex.toIntOrNull(16)
+                                ?: throw IllegalArgumentException("Bad unicode escape in project file")
+                            sb.append(code.toChar())
                             pos += 4
                         }
                         else -> sb.append(e)
@@ -954,6 +1004,8 @@ object WavIO {
         writeInterleaved(mono, sampleRate, 1)
 
     fun writeInterleaved(samples: FloatArray, sampleRate: Int, channels: Int): ByteArray {
+        require(channels in 1..2) { "Only mono/stereo WAV supported" }
+        require(sampleRate in 4000..384000) { "Bad WAV sample rate: $sampleRate" }
         val dataSize = samples.size * 2
         val out = ByteArray(44 + dataSize)
         fun putAscii(offset: Int, s: String) {
@@ -980,7 +1032,7 @@ object WavIO {
         putAscii(36, "data"); putInt(40, dataSize)
         var o = 44
         for (s in samples) {
-            val clamped = s.coerceIn(-1f, 1f)
+            val clamped = (if (s.isFinite()) s else 0f).coerceIn(-1f, 1f)
             val v = (clamped * 32767f).toInt()
             out[o] = (v and 0xFF).toByte()
             out[o + 1] = ((v shr 8) and 0xFF).toByte()
@@ -1042,9 +1094,19 @@ object WavIO {
             val chunkId = ascii(pos, 4)
             val chunkSize = intAt(pos + 4)
             val body = pos + 8
+            // A lying chunk size (negative, or past the end of
+            // the file) must not wrap the walk or size an array
+            // negative (deep 3.28).
+            if (chunkSize < 0) {
+                if (chunkId == "data") {
+                    dataOffset = body
+                    dataSize = bytes.size - body
+                }
+                break
+            }
             when (chunkId) {
                 "fmt " -> {
-                    require(body + 16 <= bytes.size) { "WAV format chunk is damaged" }
+                    require(chunkSize >= 16 && body + 16 <= bytes.size) { "WAV format chunk is damaged" }
                     audioFormat = shortAt(body)
                     channels = shortAt(body + 2)
                     sampleRate = intAt(body + 4)
@@ -1060,21 +1122,28 @@ object WavIO {
                     dataSize = minOf(chunkSize, bytes.size - body)
                 }
             }
-            if (chunkSize < 0) break
-            pos = body + chunkSize + (chunkSize % 2)
+            val next = body.toLong() + chunkSize.toLong() + (chunkSize % 2)
+            if (next > bytes.size) break
+            pos = next.toInt()
         }
         require(dataOffset >= 0) { "WAV has no data chunk" }
         require(channels in 1..2) { "Only mono/stereo WAV supported" }
-
+        require(sampleRate in 4000..384000) {
+            "That WAV has a strange sample rate ($sampleRate)"
+        }
+        require(bitsPerSample in listOf(8, 16, 24, 32, 64)) {
+            "Unsupported WAV bits per sample: $bitsPerSample"
+        }
         val bytesPerSample = bitsPerSample / 8
-        require(bytesPerSample > 0) { "Bad bits per sample: $bitsPerSample" }
         val count = dataSize / bytesPerSample
         val samples = FloatArray(count)
         for (i in 0 until count) {
             val o = dataOffset + i * bytesPerSample
             samples[i] = when {
                 audioFormat == 3 && bitsPerSample == 32 ->
-                    Float.fromBits(intAt(o))
+                    Float.fromBits(intAt(o)).let {
+                        if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f
+                    }
                 bitsPerSample == 16 -> {
                     val v = (bytes[o].toInt() and 0xFF) or (bytes[o + 1].toInt() shl 8)
                     v / 32768f
@@ -1089,7 +1158,9 @@ object WavIO {
                 bitsPerSample == 64 && audioFormat == 3 ->
                     Double.fromBits(
                         (intAt(o).toLong() and 0xFFFFFFFFL) or (intAt(o + 4).toLong() shl 32)
-                    ).toFloat().coerceIn(-1f, 1f)
+                    ).toFloat().let {
+                        if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f
+                    }
                 bitsPerSample == 8 -> ((bytes[o].toInt() and 0xFF) - 128) / 128f
                 else -> throw IllegalArgumentException(
                     "Unsupported WAV format: format=$audioFormat bits=$bitsPerSample")

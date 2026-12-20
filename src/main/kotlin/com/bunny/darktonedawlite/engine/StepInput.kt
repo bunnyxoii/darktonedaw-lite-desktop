@@ -36,15 +36,16 @@ class StepInputState(
         val channel = pattern.channels.getOrNull(channelIndex) ?: return false
         if (step !in 0 until GridLength.columnsShown(pattern.lengthSteps)) return false
         // Replace same pitch at same step; other pitches stay (chords).
+        val safeMidi = midi.coerceIn(0, 127)
         channel.notes.removeAll {
-            it.midi == midi && floor(it.startStep).toInt() == step
+            it.midi == safeMidi && floor(it.startStep).toInt() == step
         }
         channel.notes.add(
             NoteEvent(
                 step.toDouble(),
                 channel.instrument.defaultLengthSteps,
-                midi,
-                velocity.coerceIn(0.05f, 1.5f)
+                safeMidi,
+                Dsp.fin(velocity, 0.9f).coerceIn(0.05f, 1.5f)
             )
         )
         if (advance && !chord) advanceSelection(pattern)
@@ -127,10 +128,12 @@ class StepInputState(
     }
 
     /** Fill the selected row with one note on every step. */
-    fun fillRow(pattern: Pattern, midi: Int, velocity: Float = 0.9f): Int {
+    fun fillRow(pattern: Pattern, midiIn: Int, velocityIn: Float = 0.9f): Int {
         val channel = pattern.channels.getOrNull(channelIndex) ?: return 0
+        val midi = midiIn.coerceIn(0, 127)
+        val velocity = Dsp.fin(velocityIn, 0.9f).coerceIn(0.05f, 1.5f)
         var written = 0
-        for (s in 0 until pattern.lengthSteps) {
+        for (s in 0 until pattern.lengthSteps.coerceIn(1, GridLength.MAX_STEPS)) {
             channel.notes.removeAll {
                 it.midi == midi && floor(it.startStep).toInt() == s
             }
@@ -143,8 +146,10 @@ class StepInputState(
     }
 
     /** Fill the selected column: same note on every channel at this step. */
-    fun fillColumn(pattern: Pattern, midi: Int, velocity: Float = 0.9f): Int {
+    fun fillColumn(pattern: Pattern, midiIn: Int, velocityIn: Float = 0.9f): Int {
         if (step !in 0 until GridLength.columnsShown(pattern.lengthSteps)) return 0
+        val midi = midiIn.coerceIn(0, 127)
+        val velocity = Dsp.fin(velocityIn, 0.9f).coerceIn(0.05f, 1.5f)
         var written = 0
         for (channel in pattern.channels) {
             channel.notes.removeAll {

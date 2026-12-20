@@ -50,7 +50,8 @@ object KeyboardLayout {
 
     /** Height the keys get inside a panel of [panelHeightDp]. */
     fun panelKeyboardHeightDp(panelHeightDp: Int, landscape: Boolean): Int =
-        (panelHeightDp - panelHeaderHeightDp(landscape)).coerceAtLeast(0)
+        (panelHeightDp.coerceIn(0, 100000) -
+            panelHeaderHeightDp(landscape)).coerceAtLeast(0)
 
     /**
      * Synchronous target height for the pop-up panel.
@@ -63,10 +64,11 @@ object KeyboardLayout {
     fun panelTargetHeightDp(rootHeightDp: Int, fraction: Double, landscape: Boolean): Int {
         val minHeight = panelMinHeightDp(landscape)
         val root = rootHeightDp.coerceAtLeast(minHeight)
-        val raw = if (fraction >= 0.99) {
+        val safeFraction = Dsp.fin(fraction, 0.5).coerceIn(0.0, 1.0)
+        val raw = if (safeFraction >= 0.99) {
             root - PANEL_FULL_RESERVE_DP
         } else {
-            (root * fraction.coerceIn(0.0, 1.0)).roundToInt()
+            (root * safeFraction).roundToInt()
         }
         return maxOf(raw.coerceAtMost(root), minHeight)
     }

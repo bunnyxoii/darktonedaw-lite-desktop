@@ -20,24 +20,24 @@ import kotlin.math.tanh
  */
 class Voice(
     val instrument: InstrumentId,
-    val midi: Int,
-    val velocity: Float,
+    midiIn: Int,
+    velocityIn: Float,
     /** Gate length in samples; Long.MAX_VALUE = held until noteOff(). Drums ignore it. */
-    gateSamples: Long,
-    private val drive: Float,
-    private val cutoff: Float,          // 0..1
-    volume: Float,
-    pan: Float,
-    delaySend: Float,
-    reverbSend: Float,
-    chorusSend: Float,
-    private val sampleRate: Int = SAMPLE_RATE,
+    gateSamplesIn: Long,
+    driveIn: Float,
+    cutoffIn: Float,          // 0..1
+    volumeIn: Float,
+    panIn: Float,
+    delaySendIn: Float,
+    reverbSendIn: Float,
+    chorusSendIn: Float,
+    sampleRateIn: Int = SAMPLE_RATE,
     /** User-loaded one-shot (mono 48 kHz). When set, it replaces the synth. */
     private val sampleData: FloatArray? = null,
-    private val sampleRootMidi: Int = 60,
-    private val sampleOffsetSec: Double = -1.0,
+    sampleRootMidiIn: Int = 60,
+    sampleOffsetSecIn: Double = -1.0,
     /** Shape Sound + per-block effective settings (neutral = original sound). */
-    private val shape: SoundShape = SoundShape(),
+    shape: SoundShape = SoundShape(),
     private val blockPitch: Double = 0.0,
     private val blockTone: Float = 0f,
     private val blockDistortion: Float = -1f,
@@ -62,6 +62,37 @@ class Voice(
         CHOIR, BELL, GUITAR, FX_SWEEP, FX_HIT, DRONE, KEYS
     }
 
+    // Corrupt knobs never poison a voice (deep 3.28).
+    val midi: Int = midiIn.coerceIn(0, 127)
+    val velocity: Float = Dsp.fin(velocityIn, 0.9f).coerceIn(0f, 1.5f)
+    private val gateSamples: Long =
+        if (gateSamplesIn == Long.MAX_VALUE) Long.MAX_VALUE
+        else gateSamplesIn.coerceIn(0L, 48000L * 600)
+    private val drive: Float = Dsp.fin(driveIn, 0.25f).coerceIn(0f, 1f)
+    private val cutoff: Float = Dsp.fin(cutoffIn, 0.75f).coerceIn(0f, 1f)
+    private val volume: Float = Dsp.fin(volumeIn, 0.85f).coerceIn(0f, 1.5f)
+    private val pan: Float = Dsp.fin(panIn, 0f).coerceIn(-1f, 1f)
+    private val delaySend: Float = Dsp.fin(delaySendIn, 0f).coerceIn(0f, 2f)
+    private val reverbSend: Float = Dsp.fin(reverbSendIn, 0f).coerceIn(0f, 2f)
+    private val chorusSend: Float = Dsp.fin(chorusSendIn, 0f).coerceIn(0f, 2f)
+    private val sampleRate: Int = sampleRateIn.coerceIn(4000, 384000)
+    private val sampleRootMidi: Int = sampleRootMidiIn.coerceIn(0, 127)
+    private val sampleOffsetSec: Double =
+        Dsp.fin(sampleOffsetSecIn, -1.0).coerceIn(-1.0, 3600.0)
+    private val safeShape: SoundShape = shape.sanitized()
+    private val safeBlockPitch: Double =
+        Dsp.fin(blockPitch, 0.0).coerceIn(-24.0, 24.0)
+    private val safeBlockTone: Float = Dsp.fin(blockTone, 0f).coerceIn(-1f, 1f)
+    private val safeBlockDistortion: Float =
+        if (blockDistortion.isFinite()) blockDistortion.coerceIn(-1f, 1f) else -1f
+    private val safeEqLow: Float = Dsp.fin(eqLow, 0f).coerceIn(-1f, 1f)
+    private val safeEqMid: Float = Dsp.fin(eqMid, 0f).coerceIn(-1f, 1f)
+    private val safeEqHigh: Float = Dsp.fin(eqHigh, 0f).coerceIn(-1f, 1f)
+    private val safeComp: Float = Dsp.fin(compAmount, 0f).coerceIn(0f, 1f)
+    private val safeBlockLength: Double =
+        Dsp.fin(blockLength, 1.0).coerceIn(0.03, 8.0)
+    private val safeGlideFrom: Double? =
+        glideFromMidi?.let { Dsp.fin(it, midi.toDouble()).coerceIn(0.0, 127.0) }
     private val recipe: Recipe = recipeFor(instrument)
     private val tweak: Tweak = tweakFor(instrument)
     private val gate: Long = gateSamples
@@ -72,17 +103,17 @@ class Voice(
     val isLiveHeld: Boolean get() = gate == Long.MAX_VALUE && releasedAt < 0
 
     /** Effective pitch offset: channel shape + this block. */
-    private val pitchOffset: Double = shape.pitchOffset() + blockPitch
+    private val pitchOffset: Double = safeShape.pitchOffset() + safeBlockPitch
     private val pitchRatio: Double = Math.pow(2.0, pitchOffset / 12.0)
     private val targetFreq: Double = Dsp.midiToFreq(midi + pitchOffset) * tweak.pitchMult
-    private var freq: Double = if (shape.glide > 0f && glideFromMidi != null &&
+    private var freq: Double = if (safeShape.glide > 0f && safeGlideFrom != null &&
         !instrument.isDrum
     ) {
-        Dsp.midiToFreq(glideFromMidi + pitchOffset) * tweak.pitchMult
+        Dsp.midiToFreq(safeGlideFrom + pitchOffset) * tweak.pitchMult
     } else targetFreq
-    private val glideCoeff: Double = if (shape.glide > 0f) {
+    private val glideCoeff: Double = if (safeShape.glide > 0f) {
         // 0..1 -> roughly 15 ms .. 450 ms glide time.
-        val glideSec = 0.015 + shape.glide * shape.glide * 0.435
+        val glideSec = 0.015 + safeShape.glide * safeShape.glide * 0.435
         exp(-1.0 / (glideSec * sampleRate))
     } else 0.0
 
@@ -108,23 +139,23 @@ class Voice(
     // Crash fix (Dec 17 2026): these five processors were built
     // for EVERY note even when EQ/comp/warmth were off — pure
     // allocation churn. Build them only when actually used.
-    private val warmthLp: OnePole? = if (shape.warmth > 0.001f) {
+    private val warmthLp: OnePole? = if (safeShape.warmth > 0.001f) {
         OnePole(sampleRate).apply { setCutoff(900.0) }
     } else null
-    private val eqLowF: Biquad? = if (eqLow != 0f) {
-        Biquad(sampleRate).apply { setLowShelf(160.0, eqLow * 12.0) }
+    private val eqLowF: Biquad? = if (safeEqLow != 0f) {
+        Biquad(sampleRate).apply { setLowShelf(160.0, safeEqLow * 12.0) }
     } else null
-    private val eqMidF: Biquad? = if (eqMid != 0f) {
-        Biquad(sampleRate).apply { setPeaking(1000.0, 0.8, eqMid * 12.0) }
+    private val eqMidF: Biquad? = if (safeEqMid != 0f) {
+        Biquad(sampleRate).apply { setPeaking(1000.0, 0.8, safeEqMid * 12.0) }
     } else null
-    private val eqHighF: Biquad? = if (eqHigh != 0f) {
-        Biquad(sampleRate).apply { setHighShelf(6500.0, eqHigh * 12.0) }
+    private val eqHighF: Biquad? = if (safeEqHigh != 0f) {
+        Biquad(sampleRate).apply { setHighShelf(6500.0, safeEqHigh * 12.0) }
     } else null
-    private val voiceComp: Compressor? = if (compAmount > 0.001f) {
+    private val voiceComp: Compressor? = if (safeComp > 0.001f) {
         Compressor(sampleRate).apply {
-            ratio = 1.0 + compAmount * 9.0
-            thresholdDb = -10.0 - compAmount * 14.0
-            makeupDb = compAmount * 5.0
+            ratio = 1.0 + safeComp * 9.0
+            thresholdDb = -10.0 - safeComp * 14.0
+            makeupDb = safeComp * 5.0
             attackMs = 3.0; releaseMs = 120.0
         }
     } else null
@@ -132,12 +163,14 @@ class Voice(
     private var stutterCount = 0
     private val crush = Bitcrush()
 
-    private val effectiveTone: Float = (shape.tone + blockTone).coerceIn(-1f, 1f)
+    private val effectiveTone: Float =
+        (safeShape.tone + safeBlockTone).coerceIn(-1f, 1f)
     private val effectiveDistortion: Float =
-        (if (blockDistortion >= 0f) blockDistortion else shape.distortion).coerceIn(0f, 1f)
+        (if (safeBlockDistortion >= 0f) safeBlockDistortion
+         else safeShape.distortion).coerceIn(0f, 1f)
     private val lengthScale: Double =
-        (shape.lengthScale * blockLength).coerceIn(0.03, 8.0)
-    private val resonanceQ: Double = 0.5 + shape.resonance.coerceIn(0f, 1f) * 2.0
+        (safeShape.lengthScale * safeBlockLength).coerceIn(0.03, 8.0)
+    private val resonanceQ: Double = 0.5 + safeShape.resonance.coerceIn(0f, 1f) * 2.0
 
     private val panTmp = FloatArray(2)
     private val gainL: Float
@@ -166,8 +199,9 @@ class Voice(
     private val sampleFilter = Biquad(sampleRate)
     private var sampleGateGain = 1f
     // Held Tone state: current smoothed bend + cached envelope coeffs.
-    private var heldBendSemis: Double = heldNote?.heldTone
-        ?.takeIf { it.enabled }?.startSemitones ?: 0.0
+    private var heldBendSemis: Double = Dsp.fin(
+        heldNote?.heldTone?.takeIf { it.enabled }?.startSemitones ?: 0.0, 0.0)
+        .coerceIn(-24.0, 24.0)
     private var heldBendRatio: Double = HeldTone.ratio(heldBendSemis)
     private var heldSpecSeen: HeldToneSpec? = null
     private var heldAttackInc = 0f
@@ -191,10 +225,10 @@ class Voice(
         sendChorus = chorusSend
 
         val base = envelopeFor(instrument, recipe, midi, gateSamples, sampleRate)
-        attackSec = (base.attack * shape.attackScale.coerceIn(0.05f, 8f) *
+        attackSec = (base.attack * safeShape.attackScale.coerceIn(0.05f, 8f) *
             tweak.attackMult).coerceIn(0.0005, 4.0)
         decaySec = (base.decay * lengthScale * tweak.decayMult).coerceIn(0.01, 12.0)
-        sustainLevel = if (shape.sustain >= 0f) shape.sustain.coerceIn(0f, 1f) else base.sustain
+        sustainLevel = if (safeShape.sustain >= 0f) safeShape.sustain.coerceIn(0f, 1f) else base.sustain
         releaseSec = (base.release * lengthScale.coerceIn(0.2, 3.0)).coerceIn(0.01, 4.0)
         oneShot = base.oneShot
 
@@ -233,7 +267,7 @@ class Voice(
     }
 
     private fun setupOscillators() {
-        val width = shape.detuneWidth.coerceIn(0f, 2.5f).toDouble() * tweak.detuneMult
+        val width = safeShape.detuneWidth.coerceIn(0f, 2.5f).toDouble() * tweak.detuneMult
         when (recipe) {
             Recipe.LEAD -> {
                 val cents = doubleArrayOf(-18.0, -12.0, -6.0, 0.0, 6.0, 12.0, 18.0)
@@ -684,10 +718,10 @@ class Voice(
      */
     private fun shapeStage(x: Float): Float {
         var s = x
-        if (shape.warmth > 0.001f && warmthLp != null) {
+        if (safeShape.warmth > 0.001f && warmthLp != null) {
             val low = warmthLp.process(s)
-            s = s * (1f - shape.warmth * 0.35f) +
-                Dsp.drive(low, shape.warmth * 0.6f) * shape.warmth * 0.8f
+            s = s * (1f - safeShape.warmth * 0.35f) +
+                Dsp.drive(low, safeShape.warmth * 0.6f) * safeShape.warmth * 0.8f
         }
         if (effectiveDistortion > 0.001f) {
             s = distortOversampled(s)
@@ -702,30 +736,30 @@ class Voice(
         if (eqHighF != null) s = eqHighF.process(s)
         if (voiceComp != null) s = voiceComp.processMono(s)
         val tSec = age.toDouble() / sampleRate
-        if (shape.lfoAmount > 0.001f) {
-            val rateHz = 0.2 + shape.lfoRate * 11.8
+        if (safeShape.lfoAmount > 0.001f) {
+            val rateHz = 0.2 + safeShape.lfoRate * 11.8
             val lfo = 0.5 + 0.5 * sin(2.0 * PI * rateHz * tSec)
-            s *= (1f - shape.lfoAmount * 0.75f * lfo.toFloat())
+            s *= (1f - safeShape.lfoAmount * 0.75f * lfo.toFloat())
         }
-        if (shape.gateAmount > 0.001f) {
+        if (safeShape.gateAmount > 0.001f) {
             // Trance gate: 16th-note chopping at a nominal 140 BPM grid
             // scaled by gate amount (depth), hard edges softened 2 ms.
             val gatePhase = (tSec * 140.0 / 60.0 * 4.0) % 1.0
-            val open = if (gatePhase < 0.55) 1f else 1f - shape.gateAmount
+            val open = if (gatePhase < 0.55) 1f else 1f - safeShape.gateAmount
             s *= open
         }
-        if (shape.stutterAmount > 0.001f) {
+        if (safeShape.stutterAmount > 0.001f) {
             val holdSamples = (sampleRate * 0.045).toInt()
             if (stutterCount % holdSamples == 0) stutterHold = s
             stutterCount++
-            s = s * (1f - shape.stutterAmount) + stutterHold * shape.stutterAmount
+            s = s * (1f - safeShape.stutterAmount) + stutterHold * safeShape.stutterAmount
         }
         return s
     }
 
     private fun distortSample(x: Float): Float {
         val a = effectiveDistortion
-        return when (blockDistortionType ?: shape.distortionType) {
+        return when (blockDistortionType ?: safeShape.distortionType) {
             DistortionType.GRIT -> Dsp.drive(x, a * 0.85f)
             DistortionType.CRUNCH -> {
                 val g = 1f + a * 14f
@@ -762,7 +796,7 @@ class Voice(
 
     /** 2x oversampled distortion: interpolate, distort, lowpass, decimate. */
     private fun distortOversampled(x: Float): Float {
-        if ((blockDistortionType ?: shape.distortionType) == DistortionType.BITCRUSH) {
+        if ((blockDistortionType ?: safeShape.distortionType) == DistortionType.BITCRUSH) {
             prevShaped = x
             return distortSample(x)
         }
@@ -786,11 +820,18 @@ class Voice(
         offsetSamples: Int, count: Int, duckEnv: FloatArray?
     ) {
         if (finished) return
+        if (offsetSamples < 0 || count <= 0) return
+        val frames = minOf(count,
+            (mix.size / 2 - offsetSamples).coerceAtLeast(0),
+            (delayBus.size / 2 - offsetSamples).coerceAtLeast(0),
+            (reverbBus.size / 2 - offsetSamples).coerceAtLeast(0),
+            (chorusBus.size / 2 - offsetSamples).coerceAtLeast(0))
+        if (frames <= 0) return
         val ducked = instrument.category == InstrumentCategory.BASS && duckEnv != null &&
-            shape.sidechain > 0.001f
+            safeShape.sidechain > 0.001f
         val filterEnv = recipe == Recipe.BASS || recipe == Recipe.PLUCK ||
             recipe == Recipe.GUITAR
-        for (i in 0 until count) {
+        for (i in 0 until frames) {
             val env = envelope()
             if (filterEnv && i % 64 == 0) {
                 filter.setLowpass(cutoffHz(180.0, 6500.0) * (0.30 + 0.70 * env), 2.2 * resonanceQ)
@@ -823,8 +864,10 @@ class Voice(
                 }
             }
             if (finished) return
-            var s = shapeStage(sample(env))
-            if (ducked) s *= 1f - shape.sidechain.coerceIn(0f, 1f) * duckEnv!![offsetSamples + i]
+            var s = Dsp.fin(shapeStage(sample(env)), 0f)
+            if (ducked && offsetSamples + i < duckEnv!!.size)
+                s *= 1f - safeShape.sidechain.coerceIn(0f, 1f) *
+                    Dsp.fin(duckEnv[offsetSamples + i], 0f).coerceIn(0f, 1f)
             val idx = (offsetSamples + i) * 2
             val l = s * gainL
             val r = s * gainR

@@ -53,15 +53,20 @@ data class HeldToneSpec @JvmOverloads constructor(
     /** Pitch smoothing seconds: bends glide instead of jumping (0..4). */
     val glideSec: Double = 0.0
 ) {
-    fun clamped(): HeldToneSpec = copy(
-        startSemitones = startSemitones.coerceIn(-24.0, 24.0),
-        endSemitones = endSemitones.coerceIn(-24.0, 24.0),
-        amountSemitones = amountSemitones.coerceIn(-24.0, 24.0),
-        attackSec = attackSec.coerceIn(0.001, 8.0),
-        releaseSec = releaseSec.coerceIn(0.01, 8.0),
-        sustainLevel = sustainLevel.coerceIn(0.0f, 1.0f),
-        glideSec = glideSec.coerceIn(0.0, 4.0)
-    )
+    fun clamped(): HeldToneSpec {
+        fun d(v: Double, lo: Double, hi: Double, def: Double) =
+            (if (v.isFinite()) v else def).coerceIn(lo, hi)
+        return copy(
+            startSemitones = d(startSemitones, -24.0, 24.0, 0.0),
+            endSemitones = d(endSemitones, -24.0, 24.0, 0.0),
+            amountSemitones = d(amountSemitones, -24.0, 24.0, 0.0),
+            attackSec = d(attackSec, 0.001, 8.0, 0.05),
+            releaseSec = d(releaseSec, 0.01, 8.0, 0.4),
+            sustainLevel = (if (sustainLevel.isFinite()) sustainLevel else 0.9f)
+                .coerceIn(0.0f, 1.0f),
+            glideSec = d(glideSec, 0.0, 4.0, 0.0)
+        )
+    }
 }
 
 object HeldTone {
@@ -75,8 +80,9 @@ object HeldTone {
     )
 
     /** Pitch (semitones from the block note) at fraction [t] 0..1 of the hold. */
-    fun pitchAt(spec: HeldToneSpec, t: Double): Double {
-        val x = t.coerceIn(0.0, 1.0)
+    fun pitchAt(specIn: HeldToneSpec, t: Double): Double {
+        val spec = specIn.clamped()
+        val x = (if (t.isFinite()) t else 0.0).coerceIn(0.0, 1.0)
         val progress = when (spec.shape) {
             HeldBendShape.STRAIGHT -> x
             HeldBendShape.CURVE -> x * x

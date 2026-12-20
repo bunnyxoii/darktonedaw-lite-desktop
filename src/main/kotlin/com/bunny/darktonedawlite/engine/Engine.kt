@@ -495,6 +495,12 @@ class RenderSession(
     }
 
     /** Queue a rendered synth buffer to sound with everything else. */
+    private fun cleanBuffer(audio: FloatArray): FloatArray =
+        FloatArray(audio.size) {
+            val s = audio[it]
+            if (s.isFinite()) s.coerceIn(-1.5f, 1.5f) else 0f
+        }
+
     fun queueSynthBuffer(audio: FloatArray, loop: Boolean = false) {
         if (audio.isEmpty()) return
         // Resource guard: repeated preview/play clicks used to
@@ -503,7 +509,7 @@ class RenderSession(
         while (synthPlaybacks.size >= MAX_SYNTH_PLAYBACKS) {
             synthPlaybacks.removeAt(0)
         }
-        synthPlaybacks.add(SynthPlayback(audio, 0, loop))
+        synthPlaybacks.add(SynthPlayback(cleanBuffer(audio), 0, loop))
     }
 
     fun stopSynthPlaybacks() { synthPlaybacks.clear() }
@@ -520,20 +526,24 @@ class RenderSession(
     fun queueVocalPreview(audio: FloatArray, loop: Boolean = false) {
         if (audio.isNotEmpty()) {
             vocalPreviewPlaybacks.clear()
-            vocalPreviewPlaybacks.add(SynthPlayback(audio, 0, loop))
+            vocalPreviewPlaybacks.add(SynthPlayback(cleanBuffer(audio), 0, loop))
         }
     }
 
     fun stopVocalPreviews() { vocalPreviewPlaybacks.clear() }
     fun vocalPreviewPlaying(): Boolean = vocalPreviewPlaybacks.isNotEmpty()
 
-    fun samplesPerStep(): Double = SAMPLE_RATE * 60.0 / project.bpm.coerceIn(30.0, 300.0) / 4.0
+    fun samplesPerStep(): Double {
+        val bpm = if (project.bpm.isFinite()) project.bpm else 140.0
+        return SAMPLE_RATE * 60.0 / bpm.coerceIn(30.0, 300.0) / 4.0
+    }
 
     fun currentPattern(): Pattern? = project.patterns.getOrNull(patternIndex)
 
     fun seekStep(step: Double) {
         patternFinished = false
-        playheadStep = step.coerceAtLeast(0.0)
+        playheadStep = (if (step.isFinite()) step else 0.0)
+            .coerceIn(0.0, 65536.0)
         voices.clear()
         liveVoices.clear()
         vocalPlaybacks.clear()
@@ -622,6 +632,9 @@ class RenderSession(
         instrument: InstrumentId, midi: Int, velocity: Float = 0.9f,
         channelIndex: Int = -1
     ) {
+        val midi = midi.coerceIn(0, 127)
+        val velocity = (if (velocity.isFinite()) velocity else 0.9f)
+            .coerceIn(0.01f, 1f)
         val key = instrument.ordinal * 1000L + midi
         liveVoices.remove(key)?.noteOff()
         val indexOk = soloChannelIndex == null || channelIndex < 0 ||
@@ -973,7 +986,12 @@ class RenderSession(
      * exactly at the end number and wraps to the start number —
      * music and vocals together, as many times as needed.
      */
-    fun renderBlock(numSamples: Int): FloatArray {
+    fun renderBlock(numSamplesIn: Int): FloatArray {
+        // Cap at 60 s: a huge ask overflowed numSamples*2 and
+        // crashed (deep 3.28, CryptWave share). Real playback
+        // blocks are milliseconds.
+        val numSamples = numSamplesIn.coerceIn(0, SAMPLE_RATE * 60)
+        if (numSamples <= 0) return FloatArray(0)
         if (loopRegionActive()) {
             val start = project.loopStartStep.toDouble()
             val end = project.loopEndStep.toDouble()
@@ -1000,7 +1018,7 @@ class RenderSession(
     }
 
     private fun renderBlockInternal(numSamples: Int): FloatArray {
-        require(numSamples > 0) { "numSamples must be positive" }
+        if (numSamples <= 0) return FloatArray(0)
         val renderStartNs = if (livePlayback) System.nanoTime() else 0L
         ensureBuffers(numSamples)
         mixBuf.fill(0f, 0, numSamples * 2)
@@ -1357,17 +1375,22 @@ class RenderSession(
         // Send effects with persistent state.
         // Global send knobs read fresh every block (v2.4.3):
         // moving them is heard right away, no restart.
-        chorus.rateHz = project.chorusRateHz
-        chorus.depthMs = project.chorusDepthMs
-        chorus.baseMs = project.chorusBaseMs
-        chorus.processSend(chorusBus, mixBuf, 0, numSamples, project.chorusLevel)
-        delay.bpm = project.bpm
-        delay.beats = project.delayBeats
-        delay.feedback = project.delayFeedback
-        delay.processSend(delayBus, mixBuf, 0, numSamples, project.delayLevel)
-        reverb.roomSize = project.reverbRoom
-        reverb.damping = project.reverbDamping
-        reverb.processSend(reverbBus, mixBuf, 0, numSamples, project.reverbLevel)
+        fun finD(v: Double, d: Double) = if (v.isFinite()) v else d
+        fun finF(v: Float, d: Float) = if (v.isFinite()) v else d
+        chorus.rateHz = finD(project.chorusRateHz, 0.6).coerceIn(0.01, 8.0)
+        chorus.depthMs = finD(project.chorusDepthMs, 6.0).coerceIn(0.0, 25.0)
+        chorus.baseMs = finD(project.chorusBaseMs, 14.0).coerceIn(1.0, 40.0)
+        chorus.processSend(chorusBus, mixBuf, 0, numSamples,
+            finF(project.chorusLevel, 0.55f).coerceIn(0f, 1.5f))
+        delay.bpm = finD(project.bpm, 140.0).coerceIn(30.0, 300.0)
+        delay.beats = finD(project.delayBeats, 0.75).coerceIn(0.05, 2.0)
+        delay.feedback = finF(project.delayFeedback, 0.38f).coerceIn(0f, 0.95f)
+        delay.processSend(delayBus, mixBuf, 0, numSamples,
+            finF(project.delayLevel, 0.6f).coerceIn(0f, 1.5f))
+        reverb.roomSize = finF(project.reverbRoom, 0.85f).coerceIn(0f, 1f)
+        reverb.damping = finF(project.reverbDamping, 0.4f).coerceIn(0f, 1f)
+        reverb.processSend(reverbBus, mixBuf, 0, numSamples,
+            finF(project.reverbLevel, 0.9f).coerceIn(0f, 1.5f))
 
         // DC blocker before the master chain (see state above).
         for (i in 0 until numSamples) {
@@ -1383,10 +1406,24 @@ class RenderSession(
 
         // Master chain (stems bypass volume+comp so they sum honestly;
         // the limiter always stays as a safety ceiling).
-        val master = project.masterVolume.coerceIn(0f, 1.5f)
+        val master = (if (project.masterVolume.isFinite())
+            project.masterVolume else 0.9f).coerceIn(0f, 1.5f)
         for (i in 0 until numSamples * 2) mixBuf[i] *= master
         if (!bypassMaster) masterComp.process(mixBuf, 0, numSamples)
         limiter.process(mixBuf, 0, numSamples)
+        // Last line of defence: a corrupt value anywhere upstream
+        // must never export NaN/Infinity or poison the effect
+        // state for the rest of the song (deep 3.28).
+        var poisoned = false
+        for (i in 0 until numSamples * 2) {
+            if (!mixBuf[i].isFinite()) { mixBuf[i] = 0f; poisoned = true }
+        }
+        if (poisoned) {
+            delay.reset(); reverb.reset(); chorus.reset()
+            masterComp.reset(); limiter.reset()
+            dcInL = 0f; dcInR = 0f; dcOutL = 0f; dcOutR = 0f
+            delayBus.fill(0f); reverbBus.fill(0f); chorusBus.fill(0f)
+        }
 
         playheadStep = endStep
         if (loopRegionActive()) {
@@ -1631,7 +1668,11 @@ object Engine {
         session.patternIndex = patternIndex
         session.respectTrackMix = false
         session.seekStep(0.0)
-        val total = (bars * STEPS_PER_BAR * session.samplesPerStep()).roundToInt()
+        // Zero/negative/huge bars: empty or capped, never a
+        // negative-array crash or a giant allocation (deep 3.28).
+        val safeBars = bars.coerceIn(0, 1024)
+        val total = (safeBars.toLong() * STEPS_PER_BAR *
+            session.samplesPerStep()).roundToInt().coerceAtLeast(0)
         val out = renderSession(session, total)
         mixSynthSongs(project, out)
         return out
@@ -1654,7 +1695,10 @@ object Engine {
             }
         }
         var peak = 0f
-        for (s in out) peak = maxOf(peak, kotlin.math.abs(s))
+        for (i in out.indices) {
+            if (!out[i].isFinite()) out[i] = 0f
+            peak = maxOf(peak, kotlin.math.abs(out[i]))
+        }
         if (peak > 0.99f) {
             val g = 0.99f / peak
             for (i in out.indices) out[i] *= g
@@ -1673,11 +1717,12 @@ object Engine {
 
     private fun renderSession(session: RenderSession, totalSamples: Int): FloatArray {
         Voice.resetSeeds()
-        val out = FloatArray(totalSamples * 2)
+        val safeTotal = totalSamples.coerceIn(0, SAMPLE_RATE * 3600)
+        val out = FloatArray(safeTotal * 2)
         var done = 0
         val block = 4096
-        while (done < totalSamples) {
-            val n = minOf(block, totalSamples - done)
+        while (done < safeTotal) {
+            val n = minOf(block, safeTotal - done)
             val chunk = session.renderBlock(n)
             chunk.copyInto(out, done * 2)
             done += n

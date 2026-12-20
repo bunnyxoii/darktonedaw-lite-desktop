@@ -19,6 +19,12 @@ import kotlin.math.tanh
  */
 object DarkTools {
 
+    // Corrupt audio/knobs never poison a tool (deep 3.28).
+    private fun clean(input: FloatArray): FloatArray =
+        FloatArray(input.size) { Dsp.fin(input[it], 0f).coerceIn(-1.5f, 1.5f) }
+    private fun rate(sampleRate: Int) = sampleRate.coerceIn(4000, 384000)
+    private fun amt(v: Float, d: Float) = Dsp.fin(v, d).coerceIn(0f, 1f)
+
     // ---------- one-tap instrument macros ----------
 
     /** A named one-tap shaping macro for a channel (more adjustments, fast). */
@@ -87,11 +93,13 @@ object DarkTools {
     // ---------- voice / instrument DSP tools (mono in, mono out) ----------
 
     /** Ring modulation: multiply by a carrier — metallic robot clang. */
-    fun ringMod(input: FloatArray, sampleRate: Int, carrierHz: Double, mix: Float): FloatArray {
+    fun ringMod(inputIn: FloatArray, sampleRateIn: Int, carrierHz: Double, mix: Float): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
+        val hz = Dsp.fin(carrierHz, 90.0).coerceIn(1.0, 8000.0)
         val out = FloatArray(input.size)
-        val m = mix.coerceIn(0f, 1f)
+        val m = amt(mix, 0.5f)
         for (i in input.indices) {
-            val carrier = sin(2.0 * PI * carrierHz * i / sampleRate).toFloat()
+            val carrier = sin(2.0 * PI * hz * i / sampleRate).toFloat()
             out[i] = input[i] * (1f - m) + input[i] * carrier * m * 1.4f
         }
         return out
@@ -99,15 +107,17 @@ object DarkTools {
 
     /** Comb-filter resonance: metallic ringing tuned to a note. */
     fun combResonance(
-        input: FloatArray, sampleRate: Int, freqHz: Double,
+        inputIn: FloatArray, sampleRateIn: Int, freqHz: Double,
         feedback: Float, mix: Float
     ): FloatArray {
-        val delay = (sampleRate / freqHz.coerceIn(30.0, 4000.0)).toInt().coerceAtLeast(2)
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
+        val delay = (sampleRate / Dsp.fin(freqHz, 220.0)
+            .coerceIn(30.0, 4000.0)).toInt().coerceAtLeast(2)
         val buf = FloatArray(delay)
         var idx = 0
         // Map 0..1 onto a ringing range; a raw 0.85 dies in a few repeats.
-        val fb = (0.82f + feedback.coerceIn(0f, 1f) * 0.17f).coerceAtMost(0.99f)
-        val m = mix.coerceIn(0f, 1f)
+        val fb = (0.82f + amt(feedback, 0.5f) * 0.17f).coerceAtMost(0.99f)
+        val m = amt(mix, 0.5f)
         val out = FloatArray(input.size)
         for (i in input.indices) {
             val wet = buf[idx]
@@ -124,14 +134,16 @@ object DarkTools {
      * throat, positive = smaller/brighter. Honest approximation, ours.
      */
     fun formantShape(
-        input: FloatArray, sampleRate: Int, shiftSemitones: Double, mix: Float
+        inputIn: FloatArray, sampleRateIn: Int, shiftSemitones: Double, mix: Float
     ): FloatArray {
-        val ratio = Math.pow(2.0, shiftSemitones.coerceIn(-12.0, 12.0) / 12.0)
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
+        val ratio = Math.pow(2.0, Dsp.fin(shiftSemitones, 0.0)
+            .coerceIn(-12.0, 12.0) / 12.0)
         val centres = doubleArrayOf(500.0, 1000.0, 2500.0, 3500.0)
         val filters = centres.map { c ->
             Biquad(sampleRate).apply { setBandpass((c * ratio).coerceIn(80.0, 9000.0), 1.1) }
         }
-        val m = mix.coerceIn(0f, 1f)
+        val m = amt(mix, 0.5f)
         val out = FloatArray(input.size)
         for (i in input.indices) {
             var wet = 0f
@@ -143,9 +155,10 @@ object DarkTools {
     }
 
     /** De-esser: turns down harsh sibilance bursts above ~5 kHz. */
-    fun deEss(input: FloatArray, sampleRate: Int, amount: Float): FloatArray {
+    fun deEss(inputIn: FloatArray, sampleRateIn: Int, amount: Float): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
         val hp = Biquad(sampleRate).apply { setHighpass(5200.0, 0.707) }
-        val a = amount.coerceIn(0f, 1f)
+        val a = amt(amount, 0.5f)
         val out = FloatArray(input.size)
         var env = 0.0
         val attack = exp(-1.0 / (0.001 * sampleRate))
@@ -163,9 +176,12 @@ object DarkTools {
 
     /** Noise gate: quiet parts drop away, loud parts pass. */
     fun gate(
-        input: FloatArray, sampleRate: Int, thresholdDb: Double, floor: Float
+        inputIn: FloatArray, sampleRateIn: Int, thresholdDb: Double, floorIn: Float
     ): FloatArray {
-        val threshold = Math.pow(10.0, thresholdDb / 20.0)
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
+        val floor = amt(floorIn, 0.1f)
+        val threshold = Math.pow(10.0,
+            Dsp.fin(thresholdDb, -40.0).coerceIn(-80.0, 0.0) / 20.0)
         val out = FloatArray(input.size)
         var env = 0.0
         var gain = floor.toDouble()
@@ -184,37 +200,44 @@ object DarkTools {
 
     /** Stutter: repeats a short slice in time with the tempo. */
     fun stutter(
-        input: FloatArray, sampleRate: Int, bpm: Double,
+        inputIn: FloatArray, sampleRateIn: Int, bpm: Double,
         divisionsPerBeat: Int, amount: Float
     ): FloatArray {
-        val slice = (sampleRate * 60.0 / bpm.coerceIn(40.0, 300.0) /
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
+        if (input.isEmpty()) return input
+        val slice = (sampleRate * 60.0 /
+            Dsp.fin(bpm, 140.0).coerceIn(40.0, 300.0) /
             divisionsPerBeat.coerceIn(1, 16)).toInt().coerceAtLeast(64)
-        val a = amount.coerceIn(0f, 1f)
+        val a = amt(amount, 0.5f)
         val out = FloatArray(input.size)
         for (i in input.indices) {
-            val src = (i / slice) * slice + (i % slice)
-            val held = input[(i / slice) * slice + (i % (slice / 2).coerceAtLeast(1))]
-            out[i] = input[src] * (1f - a) + held * a
+            // Last partial slice: held index must stay inside.
+            val heldIdx = ((i / slice) * slice +
+                (i % (slice / 2).coerceAtLeast(1)))
+                .coerceAtMost(input.size - 1)
+            out[i] = input[i] * (1f - a) + input[heldIdx] * a
         }
         return out
     }
 
     /** Telephone / megaphone band-limit with a little grit. */
-    fun telephone(input: FloatArray, sampleRate: Int, grit: Float): FloatArray {
+    fun telephone(inputIn: FloatArray, sampleRateIn: Int, grit: Float): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
         val hp = Biquad(sampleRate).apply { setHighpass(420.0, 0.9) }
         val lp = Biquad(sampleRate).apply { setLowpass(3100.0, 0.9) }
-        val g = 1f + grit.coerceIn(0f, 1f) * 5f
+        val g = 1f + amt(grit, 0.5f) * 5f
         return FloatArray(input.size) { i ->
             tanh((lp.process(hp.process(input[i])) * g).toDouble()).toFloat() * 0.8f
         }
     }
 
     /** Multiband distortion: lows stay solid, mids tear, highs fizz. */
-    fun multibandDistortion(input: FloatArray, sampleRate: Int, amount: Float): FloatArray {
+    fun multibandDistortion(inputIn: FloatArray, sampleRateIn: Int, amount: Float): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
         val lpLow = Biquad(sampleRate).apply { setLowpass(220.0, 0.707) }
         val bpMid = Biquad(sampleRate).apply { setBandpass(1100.0, 0.6) }
         val hpHigh = Biquad(sampleRate).apply { setHighpass(4200.0, 0.707) }
-        val a = amount.coerceIn(0f, 1f)
+        val a = amt(amount, 0.5f)
         val out = FloatArray(input.size)
         for (i in input.indices) {
             val low = lpLow.process(input[i])
@@ -245,8 +268,9 @@ object DarkTools {
      * darkens over time. Deterministic (fixed seed) so renders repeat.
      * Generated in code only — no bundled WAV/IR files, keeping Lite tiny.
      */
-    fun impulseResponse(room: Room, sampleRate: Int): FloatArray {
-        val len = (room.seconds * sampleRate).toInt().coerceAtLeast(256)
+    fun impulseResponse(room: Room, sampleRateIn: Int): FloatArray {
+        val sampleRate = rate(sampleRateIn)
+        val len = (room.seconds * sampleRate).toInt().coerceIn(256, sampleRate * 6)
         val ir = FloatArray(len)
         var state = 0x2545F491 xor (room.ordinal * 0x9E3779B9.toInt())
         var lp = 0.0
@@ -271,8 +295,11 @@ object DarkTools {
     }
 
     /** FFT convolution (radix-2), mono. Output is input length + tail. */
-    fun convolve(input: FloatArray, ir: FloatArray): FloatArray {
-        if (input.isEmpty() || ir.isEmpty()) return FloatArray(0)
+    fun convolve(inputIn: FloatArray, irIn: FloatArray): FloatArray {
+        if (inputIn.isEmpty() || irIn.isEmpty()) return FloatArray(0)
+        // Corrupt/huge buffers: cap the work, clean the samples.
+        val input = clean(inputIn.copyOf(minOf(inputIn.size, SAMPLE_RATE * 60)))
+        val ir = clean(irIn.copyOf(minOf(irIn.size, SAMPLE_RATE * 8)))
         var size = 1
         while (size < input.size + ir.size - 1) size = size shl 1
         val reA = DoubleArray(size); val imA = DoubleArray(size)
@@ -287,15 +314,16 @@ object DarkTools {
         }
         fft(reA, imA, true)
         val outLen = input.size + ir.size - 1
-        return FloatArray(outLen) { reA[it].toFloat() }
+        return FloatArray(outLen) { Dsp.fin(reA[it].toFloat(), 0f) }
     }
 
     /** Dry + convolution room, trimmed back to the input length. */
     fun convolutionReverb(
-        input: FloatArray, sampleRate: Int, room: Room, mix: Float
+        inputIn: FloatArray, sampleRateIn: Int, room: Room, mix: Float
     ): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
         val wet = convolve(input, impulseResponse(room, sampleRate))
-        val m = mix.coerceIn(0f, 1f)
+        val m = amt(mix, 0.5f)
         return FloatArray(input.size) { i ->
             input[i] * (1f - m * 0.6f) + wet[i] * m
         }

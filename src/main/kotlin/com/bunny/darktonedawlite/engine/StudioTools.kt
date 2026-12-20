@@ -18,10 +18,17 @@ import kotlin.math.tanh
  */
 object StudioTools {
 
+    // Corrupt audio/knobs never poison a tool (deep 3.28).
+    private fun clean(input: FloatArray): FloatArray =
+        FloatArray(input.size) { Dsp.fin(input[it], 0f).coerceIn(-1.5f, 1.5f) }
+    private fun rate(sampleRate: Int) = sampleRate.coerceIn(4000, 384000)
+    private fun amt(v: Float, d: Float) = Dsp.fin(v, d).coerceIn(0f, 1f)
+
     // ---------- Pitch detection + correction ----------
 
     /** Autocorrelation pitch estimate in Hz, or 0 if unvoiced. */
-    fun estimatePitchHz(frame: FloatArray, sampleRate: Int): Double {
+    fun estimatePitchHz(frameIn: FloatArray, sampleRateIn: Int): Double {
+        val frame = clean(frameIn); val sampleRate = rate(sampleRateIn)
         val minLag = sampleRate / 600
         val maxLag = minOf(frame.size - 1, sampleRate / 60)
         if (maxLag <= minLag) return 0.0
@@ -64,10 +71,12 @@ object StudioTools {
         val c = corrAt(minOf(maxLag, bestLag + 1))
         val denom = a - 2 * b + c
         val shift = if (abs(denom) > 1e-9) 0.5 * (a - c) / denom else 0.0
-        return sampleRate / (bestLag + shift.coerceIn(-1.0, 1.0))
+        val hz = sampleRate / (bestLag + Dsp.fin(shift, 0.0).coerceIn(-1.0, 1.0))
+        return if (hz.isFinite()) hz.coerceIn(30.0, 2000.0) else 0.0
     }
 
-    fun hzToMidi(hz: Double): Double = 69.0 + 12.0 * (ln(hz / 440.0) / ln(2.0))
+    fun hzToMidi(hz: Double): Double =
+        69.0 + 12.0 * (ln(Dsp.fin(hz, 440.0).coerceIn(10.0, 20000.0) / 440.0) / ln(2.0))
 
     /** Scales pitch correction can snap to (generic names). */
     val CORRECTION_SCALES: List<String> = listOf(
@@ -94,12 +103,13 @@ object StudioTools {
         midi: Double, rootPc: Int, minor: Boolean, scaleName: String = ""
     ): Double {
         val scale = scaleIntervals(scaleName, minor)
-        var best = midi.roundToInt().toDouble()
+        val safeMidi = Dsp.fin(midi, 69.0).coerceIn(0.0, 127.0)
+        var best = safeMidi.roundToInt().toDouble()
         var bestDist = Double.MAX_VALUE
-        for (candidate in (midi.roundToInt() - 6)..(midi.roundToInt() + 6)) {
+        for (candidate in (safeMidi.roundToInt() - 6)..(safeMidi.roundToInt() + 6)) {
             val pc = ((candidate - rootPc) % 12 + 12) % 12
             if (pc in scale) {
-                val dist = abs(candidate - midi)
+                val dist = abs(candidate - safeMidi)
                 if (dist < bestDist) { bestDist = dist; best = candidate.toDouble() }
             }
         }
@@ -115,16 +125,18 @@ object StudioTools {
      */
     @JvmOverloads
     fun pitchCorrect(
-        input: FloatArray, sampleRate: Int, rootPc: Int, minor: Boolean,
+        inputIn: FloatArray, sampleRateIn: Int, rootPc: Int, minor: Boolean,
         strength: Float, speed: Float, scaleName: String = ""
     ): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
+        val strength = amt(strength, 0f); val speed = amt(speed, 0.5f)
         if (strength <= 0.001f || input.isEmpty()) return input.copyOf()
         val frameSize = 2048
         val hop = 512
         val out = FloatArray(input.size)
         val windowSum = FloatArray(input.size)
         var smoothedShift = 0.0
-        val smoothCoeff = 1.0 - speed.coerceIn(0f, 1f) * 0.92
+        val smoothCoeff = 1.0 - speed * 0.92
         var start = 0
         while (start < input.size) {
             val frame = FloatArray(frameSize)
@@ -135,7 +147,7 @@ object StudioTools {
             if (hz > 0) {
                 val midi = hzToMidi(hz)
                 val target = nearestScaleMidi(midi, rootPc, minor, scaleName)
-                shiftSemis = (target - midi) * strength
+                shiftSemis = ((target - midi) * strength).coerceIn(-24.0, 24.0)
             }
             smoothedShift += (shiftSemis - smoothedShift) * smoothCoeff
             val shifter = PitchShifter(smoothedShift, sampleRate)
@@ -150,6 +162,7 @@ object StudioTools {
         }
         for (i in out.indices) {
             if (windowSum[i] > 0.001f) out[i] /= windowSum[i]
+            out[i] = Dsp.fin(out[i], 0f)
         }
         return out
     }
@@ -162,10 +175,14 @@ object StudioTools {
      * Amounts 0..1; 0 = stage off.
      */
     fun vocalCleanup(
-        input: FloatArray, sampleRate: Int,
+        inputIn: FloatArray, sampleRateIn: Int,
         gate: Float, deEss: Float, breath: Float, hum: Float, click: Float
     ): FloatArray {
-        var x = input.copyOf()
+        val sampleRate = rate(sampleRateIn)
+        val gate = amt(gate, 0f); val deEss = amt(deEss, 0f)
+        val breath = amt(breath, 0f); val hum = amt(hum, 0f)
+        val click = amt(click, 0f)
+        var x = clean(inputIn)
         if (hum > 0.001f) {
             for (freq in doubleArrayOf(50.0, 60.0, 100.0, 120.0)) {
                 val notch = Biquad(sampleRate).apply { setNotch(freq, 22.0) }
@@ -219,14 +236,15 @@ object StudioTools {
         }
         // Gentle ceiling so cleanup never clips.
         for (i in x.indices) {
-            val v = x[i]
+            val v = Dsp.fin(x[i], 0f)
             x[i] = if (abs(v) > 0.95f) (0.95f * kotlin.math.tanh(v / 0.95f)).toFloat() else v
         }
         return x
     }
 
     /** EQ preset curves for vocals. Returns processed mono. */
-    fun vocalEqPreset(input: FloatArray, sampleRate: Int, preset: String): FloatArray {
+    fun vocalEqPreset(inputIn: FloatArray, sampleRateIn: Int, preset: String): FloatArray {
+        val input = clean(inputIn); val sampleRate = rate(sampleRateIn)
         val stages: List<Biquad> = when (preset) {
             "Bright Pop" -> listOf(
                 Biquad(sampleRate).apply { setHighpass(90.0) },
@@ -255,11 +273,13 @@ object StudioTools {
         return out
     }
 
-    fun normalize(input: FloatArray, ceiling: Float = 0.95f): FloatArray {
+    fun normalize(inputIn: FloatArray, ceilingIn: Float = 0.95f): FloatArray {
+        val input = clean(inputIn)
+        val ceiling = Dsp.fin(ceilingIn, 0.95f).coerceIn(0.01f, 1f)
         val peak = input.maxOfOrNull { abs(it) } ?: 0f
         if (peak <= 0.0001f) return input.copyOf()
         val gain = ceiling / peak
-        return FloatArray(input.size) { input[it] * gain }
+        return FloatArray(input.size) { Dsp.fin(input[it] * gain, 0f) }
     }
 
     // ---------- Vocoder (true filterbank) ----------
@@ -269,8 +289,10 @@ object StudioTools {
      * carrier at [carrierHz]. Sibilance path keeps consonants.
      */
     fun vocoder(
-        voice: FloatArray, sampleRate: Int, carrierHz: Double = 110.0
+        voiceIn: FloatArray, sampleRateIn: Int, carrierHzIn: Double = 110.0
     ): FloatArray {
+        val voice = clean(voiceIn); val sampleRate = rate(sampleRateIn)
+        val carrierHz = Dsp.fin(carrierHzIn, 110.0).coerceIn(30.0, 1000.0)
         val bands = 16
         val out = FloatArray(voice.size)
         var phase = 0.0
@@ -301,6 +323,7 @@ object StudioTools {
         // Sibilance bypass: high-passed voice at low level.
         val hp = Biquad(sampleRate).apply { setHighpass(6500.0) }
         for (i in voice.indices) out[i] += hp.process(voice[i]) * 0.35f
+        for (i in out.indices) out[i] = Dsp.fin(out[i], 0f)
         val peak = out.maxOfOrNull { abs(it) } ?: 1f
         if (peak > 0.95f) for (i in out.indices) out[i] *= 0.95f / peak
         return out
@@ -309,7 +332,9 @@ object StudioTools {
     // ---------- Time-stretch keeping pitch (granular OLA) ----------
 
     /** Stretch mono audio by [ratio] (2 = twice as long), pitch kept. */
-    fun timeStretch(input: FloatArray, ratio: Double): FloatArray {
+    fun timeStretch(inputIn: FloatArray, ratioIn: Double): FloatArray {
+        val input = clean(inputIn)
+        val ratio = Dsp.fin(ratioIn, 1.0).coerceIn(0.25, 4.0)
         if (input.isEmpty() || abs(ratio - 1.0) < 0.01) return input.copyOf()
         val grain = 2048
         val hopOut = 512
@@ -335,15 +360,18 @@ object StudioTools {
         }
         val result = FloatArray(minOf(outLen, (input.size * ratio).toInt() + hopOut))
         for (i in result.indices) {
-            result[i] = if (windowSum[i] > 0.001f) out[i] / windowSum[i] else 0f
+            result[i] = Dsp.fin(
+                if (windowSum[i] > 0.001f) out[i] / windowSum[i] else 0f, 0f)
         }
         return result
     }
 
     /** Slice points by detected hits (transients), in samples. */
-    fun sliceByHits(mono: FloatArray, sampleRate: Int, maxSlices: Int = 16): List<Int> {
+    fun sliceByHits(monoIn: FloatArray, sampleRateIn: Int, maxSlicesIn: Int = 16): List<Int> {
+        val mono = clean(monoIn); val sampleRate = rate(sampleRateIn)
+        val maxSlices = maxSlicesIn.coerceIn(1, 256)
         val points = mutableListOf(0)
-        val hop = sampleRate / 100
+        val hop = maxOf(1, sampleRate / 100)
         var prevEnergy = 0.0
         var lastPoint = -sampleRate / 8
         var i = 0
@@ -370,10 +398,11 @@ object StudioTools {
      * limiter + optional normalize/fade-out. Plain loudness readout.
      */
     fun master(
-        stereo: FloatArray, sampleRate: Int, preset: String,
+        stereo: FloatArray, sampleRateIn: Int, preset: String,
         normalize: Boolean, fadeOut: Boolean
     ): MasterResult {
-        val out = stereo.copyOf()
+        val sampleRate = rate(sampleRateIn)
+        val out = clean(stereo)
         val (compRatio, threshold, makeup, ceiling) = when (preset) {
             "Club Loud" -> listOf(3.0, -14.0, 4.0, 0.97)
             "Raw Demo" -> listOf(2.0, -12.0, 0.0, 0.95)
@@ -407,11 +436,13 @@ object StudioTools {
                 out[idx] *= (j.toFloat() / fade)
             }
         }
+        for (i in out.indices) out[i] = Dsp.fin(out[i], 0f)
         val peak = out.maxOfOrNull { abs(it) } ?: 0f
         var sum = 0.0
         for (v in out) sum += v * v
         val rms = sqrt(sum / maxOf(1, out.size))
-        fun db(x: Double) = if (x > 0) 20.0 * (ln(x) / ln(10.0)) else -90.0
+        fun db(x: Double) = if (x > 0 && x.isFinite())
+            (20.0 * (ln(x) / ln(10.0))).coerceIn(-90.0, 12.0) else -90.0
         return MasterResult(out, db(peak.toDouble()), db(rms))
     }
 
@@ -422,7 +453,9 @@ object StudioTools {
      * seed so exports match). Swing delays odd 16ths; humanize adds small
      * timing/velocity variation. Returns notes moved.
      */
-    fun applyGroove(pattern: Pattern, swing: Float, humanize: Float, seed: Int = 42): Int {
+    fun applyGroove(pattern: Pattern, swingIn: Float, humanizeIn: Float, seed: Int = 42): Int {
+        val swing = Dsp.fin(swingIn, 0f).coerceIn(0f, 0.6f)
+        val humanize = amt(humanizeIn, 0f)
         var state = seed * 2654435761L
         fun rnd(): Double {
             state = state * 6364136223846793005L + 1442695040888963407L
@@ -431,9 +464,11 @@ object StudioTools {
         var moved = 0
         for (channel in pattern.channels) {
             for (note in channel.notes) {
+                if (!note.startStep.isFinite()) note.startStep = 0.0
+                if (!note.velocity.isFinite()) note.velocity = 0.9f
                 val whole = floor(note.startStep).toInt()
                 var start = note.startStep
-                if (whole % 2 == 1) start += swing.coerceIn(0f, 0.6f)
+                if (whole % 2 == 1) start += swing
                 if (humanize > 0.001f) {
                     start += (rnd() - 0.5) * 0.24 * humanize
                     note.velocity = (note.velocity *
@@ -441,7 +476,8 @@ object StudioTools {
                         .coerceIn(0.05f, 1.5f)
                 }
                 if (start != note.startStep) moved++
-                note.startStep = start.coerceAtLeast(0.0)
+                note.startStep = Dsp.fin(start, 0.0)
+                    .coerceIn(0.0, GridLength.MAX_STEPS.toDouble())
             }
         }
         return moved
@@ -450,10 +486,11 @@ object StudioTools {
     /** Add a drum fill: fast hits on a channel over the last bar. */
     fun addFill(pattern: Pattern, channelIndex: Int, density: Int = 2): Int {
         val channel = pattern.channels.getOrNull(channelIndex) ?: return 0
-        val startStep = maxOf(0, pattern.lengthSteps - 16)
+        val length = pattern.lengthSteps.coerceIn(1, GridLength.MAX_STEPS)
+        val startStep = maxOf(0, length - 16)
         var added = 0
         var step = startStep.toDouble()
-        while (step < pattern.lengthSteps) {
+        while (step < length) {
             channel.notes.removeAll { floor(it.startStep).toInt() == floor(step).toInt() &&
                 it.midi == channel.instrument.defaultMidi }
             channel.notes.add(
@@ -468,6 +505,7 @@ object StudioTools {
 
     /** Turn one block into a roll of [hits] fast repeats. */
     fun makeRoll(pattern: Pattern, channelIndex: Int, step: Int, hits: Int): Int {
+        if (step !in 0 until GridLength.MAX_STEPS) return 0
         val channel = pattern.channels.getOrNull(channelIndex) ?: return 0
         val original = channel.notes.firstOrNull {
             floor(it.startStep).toInt() == step
@@ -478,7 +516,8 @@ object StudioTools {
             val copy = original.copy()
             copy.startStep = step + i.toDouble() / n
             copy.lengthSteps = 1.0 / n
-            copy.velocity = original.velocity * (0.7f + 0.3f * i / n)
+            copy.velocity = Dsp.fin(original.velocity, 0.9f)
+                .coerceIn(0f, 1.5f) * (0.7f + 0.3f * i / n)
             channel.notes.add(copy)
         }
         return n
@@ -489,16 +528,17 @@ object StudioTools {
         pattern: Pattern, channelIndex: Int, step: Int, rootMidi: Int,
         intervals: List<Int>, velocity: Float = 0.85f
     ): Int {
+        if (step !in 0 until GridLength.MAX_STEPS) return 0
         val channel = pattern.channels.getOrNull(channelIndex) ?: return 0
         var written = 0
-        for (interval in intervals) {
-            val midi = (rootMidi + interval).coerceIn(0, 127)
+        for (interval in intervals.take(64)) {
+            val midi = (rootMidi.toLong() + interval).coerceIn(0L, 127L).toInt()
             channel.notes.removeAll {
                 it.midi == midi && floor(it.startStep).toInt() == step
             }
             channel.notes.add(
                 NoteEvent(step.toDouble(), channel.instrument.defaultLengthSteps,
-                    midi, velocity)
+                    midi, Dsp.fin(velocity, 0.85f).coerceIn(0.05f, 1.5f))
             )
             written++
         }
@@ -522,9 +562,12 @@ object StudioTools {
     ): Int {
         val channel = pattern.channels.getOrNull(channelIndex) ?: return 0
         if (chordMidis.isEmpty()) return 0
+        val rate = Dsp.fin(rateSteps, 1.0).coerceIn(0.25, 16.0)
+        val length = pattern.lengthSteps.coerceIn(1, GridLength.MAX_STEPS)
         val notes = mutableListOf<Int>()
         for (oct in 0 until octaves.coerceIn(1, 3)) {
-            for (midi in chordMidis.sorted()) notes.add(midi + oct * 12)
+            for (midi in chordMidis.take(64).sorted())
+                notes.add((midi.toLong() + oct * 12L).coerceIn(0L, 127L).toInt())
         }
         val sequence = when (mode) {
             "Down" -> notes.reversed()
@@ -535,11 +578,11 @@ object StudioTools {
         var written = 0
         var step = 0.0
         var index = 0
-        while (step < pattern.lengthSteps) {
+        while (step < length && written < 8192) {
             val midi = sequence[index % sequence.size].coerceIn(0, 127)
-            channel.notes.add(NoteEvent(step, rateSteps, midi, 0.85f))
+            channel.notes.add(NoteEvent(step, rate, midi, 0.85f))
             written++
-            step += rateSteps
+            step += rate
             index++
         }
         return written
@@ -551,14 +594,19 @@ object StudioTools {
         fromVel: Float, toVel: Float
     ): Int {
         val channel = pattern.channels.getOrNull(channelIndex) ?: return 0
+        val from = fromStep.coerceIn(0, GridLength.MAX_STEPS)
+        val to = toStep.coerceIn(0, GridLength.MAX_STEPS)
+        val fv = Dsp.fin(fromVel, 0.9f).coerceIn(0.05f, 1.5f)
+        val tv = Dsp.fin(toVel, 0.9f).coerceIn(0.05f, 1.5f)
         var painted = 0
         for (note in channel.notes) {
+            if (!note.startStep.isFinite()) continue
             val step = floor(note.startStep).toInt()
-            if (step in fromStep..toStep) {
-                val t = if (toStep > fromStep) {
-                    (step - fromStep).toDouble() / (toStep - fromStep)
+            if (step in from..to) {
+                val t = if (to > from) {
+                    (step - from).toDouble() / (to - from)
                 } else 0.0
-                note.velocity = (fromVel + (toVel - fromVel) * t).toFloat()
+                note.velocity = (fv + (tv - fv) * t).toFloat()
                     .coerceIn(0.05f, 1.5f)
                 painted++
             }

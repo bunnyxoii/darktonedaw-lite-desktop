@@ -27,7 +27,10 @@ object GridLength {
     val CHOICES: List<Int> = listOf(16, 32, 64)
 
     /** Bars of 4/4 in [steps] (16 steps = 1 bar). */
-    fun bars(steps: Int): Int = maxOf(1, (steps + STEPS_PER_BAR - 1) / STEPS_PER_BAR)
+    fun bars(steps: Int): Int {
+        val s = steps.coerceIn(1, MAX_STEPS)
+        return maxOf(1, (s + STEPS_PER_BAR - 1) / STEPS_PER_BAR)
+    }
 
     /** Plain label, e.g. "32 steps (2 bars)" / Full whole song. */
     fun label(steps: Int): String {
@@ -49,7 +52,8 @@ object GridLength {
     /** Steps in 5 minutes of 16ths at [bpm] (120=2400, 140=2800,
      *  200=4000, 300=6000), rounded up to whole bars. */
     fun fiveMinuteSteps(bpm: Double): Int {
-        val steps = ceil(300.0 * bpm.coerceIn(30.0, 300.0) / 60.0 * 4.0).toInt()
+        val steps = ceil(300.0 * Dsp.fin(bpm, 140.0)
+            .coerceIn(30.0, 300.0) / 60.0 * 4.0).toInt()
         return ((steps + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
     }
 
@@ -62,7 +66,10 @@ object GridLength {
     fun wholeSongSteps(
         songSteps: Int, furthestNoteStep: Int, bpm: Double = 120.0
     ): Int {
-        val need = maxOf(128, fiveMinuteSteps(bpm), songSteps, furthestNoteStep + 17)
+        val need = maxOf(128, fiveMinuteSteps(bpm),
+            songSteps.coerceIn(0, MAX_STEPS),
+            (furthestNoteStep.toLong() + 17L)
+                .coerceIn(0L, MAX_STEPS.toLong()).toInt())
         val rounded = ((need + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
         return rounded.coerceAtMost(MAX_STEPS)
     }
@@ -80,7 +87,8 @@ object GridLength {
         // Full whole-song lengths are preserved (rounded to bars).
         else -> minOf(
             MAX_STEPS,
-            ((steps + STEPS_PER_BAR - 1) / STEPS_PER_BAR) * STEPS_PER_BAR
+            (((steps.toLong() + STEPS_PER_BAR - 1) / STEPS_PER_BAR) *
+                STEPS_PER_BAR).coerceAtMost(MAX_STEPS.toLong()).toInt()
         )
     }
 
@@ -112,12 +120,17 @@ object GridLength {
 
     /** On-screen grid width at a fixed [cellWidth] per step. */
     fun widthUnits(steps: Int, cellWidth: Int): Int =
-        columnsShown(steps) * cellWidth
+        (columnsShown(steps).toLong() *
+            cellWidth.coerceIn(1, 512).toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     fun vocalLoopSteps(patternSteps: Int, vocalExtentSteps: Double): Int {
         val grid = normalize(patternSteps)
         if (isFull(patternSteps)) return grid // whole song, no loop
-        if (vocalExtentSteps <= grid) return grid
-        return (ceil(vocalExtentSteps / grid) * grid).toInt()
+        val extent = Dsp.fin(vocalExtentSteps, 0.0)
+            .coerceIn(0.0, MAX_STEPS.toDouble())
+        if (extent <= grid) return grid
+        return (ceil(extent / grid) * grid).toInt()
+            .coerceAtMost(MAX_STEPS)
     }
 }

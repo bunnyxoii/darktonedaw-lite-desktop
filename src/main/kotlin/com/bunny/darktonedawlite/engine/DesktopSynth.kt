@@ -122,39 +122,39 @@ class SynthPatch(
 
     fun clampAll(): SynthPatch {
         osc2Semitones = osc2Semitones.coerceIn(-24, 24)
-        osc2DetuneCents = osc2DetuneCents.coerceIn(-100.0, 100.0)
-        oscMix = oscMix.coerceIn(0f, 1f)
-        pulseWidth = pulseWidth.coerceIn(0.05f, 0.95f)
-        subLevel = subLevel.coerceIn(0f, 1f)
-        noiseLevel = noiseLevel.coerceIn(0f, 1f)
-        fmAmount = fmAmount.coerceIn(0f, 1f)
+        osc2DetuneCents = (if (osc2DetuneCents.isFinite()) osc2DetuneCents else 0.0).coerceIn(-100.0, 100.0)
+        oscMix = (if (oscMix.isFinite()) oscMix else 0.35f).coerceIn(0f, 1f)
+        pulseWidth = (if (pulseWidth.isFinite()) pulseWidth else 0.5f).coerceIn(0.05f, 0.95f)
+        subLevel = (if (subLevel.isFinite()) subLevel else 0.25f).coerceIn(0f, 1f)
+        noiseLevel = (if (noiseLevel.isFinite()) noiseLevel else 0f).coerceIn(0f, 1f)
+        fmAmount = (if (fmAmount.isFinite()) fmAmount else 0.4f).coerceIn(0f, 1f)
         unisonVoices = unisonVoices.coerceIn(1, 7)
-        unisonDetune = unisonDetune.coerceIn(0f, 1f)
+        unisonDetune = (if (unisonDetune.isFinite()) unisonDetune else 0.35f).coerceIn(0f, 1f)
         octave = octave.coerceIn(-2, 2)
-        glide = glide.coerceIn(0f, 1f)
-        cutoff = cutoff.coerceIn(0f, 1f)
-        resonance = resonance.coerceIn(0f, 0.98f)
-        filterEnvAmount = filterEnvAmount.coerceIn(-1f, 1f)
-        keyTrack = keyTrack.coerceIn(0f, 1f)
-        attack = attack.coerceIn(0.001f, 2f)
-        decay = decay.coerceIn(0.01f, 3f)
-        sustain = sustain.coerceIn(0f, 1f)
-        release = release.coerceIn(0.01f, 4f)
-        filterAttack = filterAttack.coerceIn(0.001f, 2f)
-        filterDecay = filterDecay.coerceIn(0.01f, 3f)
-        filterSustain = filterSustain.coerceIn(0f, 1f)
-        filterRelease = filterRelease.coerceIn(0.01f, 4f)
-        lfoRate = lfoRate.coerceIn(0f, 1f)
-        lfoDepth = lfoDepth.coerceIn(0f, 1f)
-        distortion = distortion.coerceIn(0f, 1f)
-        chorus = chorus.coerceIn(0f, 1f)
-        delay = delay.coerceIn(0f, 1f)
-        reverb = reverb.coerceIn(0f, 1f)
-        volume = volume.coerceIn(0f, 1.2f)
-        pan = pan.coerceIn(-1f, 1f)
-        arpRateSteps = arpRateSteps.coerceIn(0.25, 4.0)
+        glide = (if (glide.isFinite()) glide else 0f).coerceIn(0f, 1f)
+        cutoff = (if (cutoff.isFinite()) cutoff else 0.72f).coerceIn(0f, 1f)
+        resonance = (if (resonance.isFinite()) resonance else 0.3f).coerceIn(0f, 0.98f)
+        filterEnvAmount = (if (filterEnvAmount.isFinite()) filterEnvAmount else 0.35f).coerceIn(-1f, 1f)
+        keyTrack = (if (keyTrack.isFinite()) keyTrack else 0.5f).coerceIn(0f, 1f)
+        attack = (if (attack.isFinite()) attack else 0.01f).coerceIn(0.001f, 2f)
+        decay = (if (decay.isFinite()) decay else 0.25f).coerceIn(0.01f, 3f)
+        sustain = (if (sustain.isFinite()) sustain else 0.7f).coerceIn(0f, 1f)
+        release = (if (release.isFinite()) release else 0.3f).coerceIn(0.01f, 4f)
+        filterAttack = (if (filterAttack.isFinite()) filterAttack else 0.01f).coerceIn(0.001f, 2f)
+        filterDecay = (if (filterDecay.isFinite()) filterDecay else 0.3f).coerceIn(0.01f, 3f)
+        filterSustain = (if (filterSustain.isFinite()) filterSustain else 0.4f).coerceIn(0f, 1f)
+        filterRelease = (if (filterRelease.isFinite()) filterRelease else 0.3f).coerceIn(0.01f, 4f)
+        lfoRate = (if (lfoRate.isFinite()) lfoRate else 0.35f).coerceIn(0f, 1f)
+        lfoDepth = (if (lfoDepth.isFinite()) lfoDepth else 0f).coerceIn(0f, 1f)
+        distortion = (if (distortion.isFinite()) distortion else 0f).coerceIn(0f, 1f)
+        chorus = (if (chorus.isFinite()) chorus else 0.15f).coerceIn(0f, 1f)
+        delay = (if (delay.isFinite()) delay else 0.12f).coerceIn(0f, 1f)
+        reverb = (if (reverb.isFinite()) reverb else 0.2f).coerceIn(0f, 1f)
+        volume = (if (volume.isFinite()) volume else 0.8f).coerceIn(0f, 1.2f)
+        pan = (if (pan.isFinite()) pan else 0f).coerceIn(-1f, 1f)
+        arpRateSteps = (if (arpRateSteps.isFinite()) arpRateSteps else 0.5).coerceIn(0.25, 4.0)
         transpose = transpose.coerceIn(-12, 12)
-        touchSensitivity = touchSensitivity.coerceIn(0f, 1f)
+        touchSensitivity = (if (touchSensitivity.isFinite()) touchSensitivity else 0.7f).coerceIn(0f, 1f)
         return this
     }
 }
@@ -3249,8 +3249,8 @@ class SynthLayer(
         SynthLayer(patch.copy(), enabled, volume, pan, octave, zoneLow, zoneHigh)
 
     fun clampAll(): SynthLayer {
-        volume = volume.coerceIn(0f, 1.2f)
-        pan = pan.coerceIn(-1f, 1f)
+        volume = (if (volume.isFinite()) volume else 0.8f).coerceIn(0f, 1.2f)
+        pan = (if (pan.isFinite()) pan else 0f).coerceIn(-1f, 1f)
         octave = octave.coerceIn(-3, 3)
         zoneLow = zoneLow.coerceIn(0, 127)
         zoneHigh = zoneHigh.coerceIn(0, 127)
@@ -3305,14 +3305,37 @@ class SynthSong(
  */
 object SynthIO {
     private fun esc(s: String): String =
-        s.replace("\\", "\\\\").replace("\n", "\\n").replace("=", "\\e")
+        s.replace("\\", "\\\\").replace("\n", "\\n")
+            .replace("\r", "\\r").replace("=", "\\e")
             .replace(";", "\\s")
 
-    private fun unesc(s: String): String =
-        s.replace("\\s", ";").replace("\\e", "=").replace("\\n", "\n")
-            .replace("\\\\", "\\")
+    // Single pass: chained replaces corrupted names that
+    // literally contain \s, \e or \n (deep 3.28). Old files
+    // still read the same: their backslashes were doubled.
+    private fun unesc(s: String): String {
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                when (s[i + 1]) {
+                    's' -> { sb.append(';'); i += 2 }
+                    'e' -> { sb.append('='); i += 2 }
+                    'n' -> { sb.append('\n'); i += 2 }
+                    'r' -> { sb.append('\r'); i += 2 }
+                    '\\' -> { sb.append('\\'); i += 2 }
+                    else -> { sb.append(c); i++ }
+                }
+            } else {
+                sb.append(c); i++
+            }
+        }
+        return sb.toString()
+    }
 
-    fun encodePatch(p: SynthPatch): String {
+    fun encodePatch(pIn: SynthPatch): String {
+        val p = pIn.copy().clampAll()
+        p.name = pIn.name; p.category = pIn.category
         val f = linkedMapOf<String, String>(
             "name" to esc(p.name), "category" to esc(p.category),
             "wave1" to p.wave1.name, "wave2" to p.wave2.name,
@@ -3405,24 +3428,30 @@ object SynthIO {
         for (song in songs) {
             sb.appendLine("SYNTHSONG1")
             sb.appendLine("name=${esc(song.name)}")
-            sb.appendLine("bpm=${song.bpm}")
-            sb.appendLine("lengthSteps=${song.lengthSteps}")
-            sb.appendLine("volume=${song.volume}")
+            sb.appendLine("bpm=${if (song.bpm.isFinite()) song.bpm else 140.0}")
+            sb.appendLine("lengthSteps=${song.lengthSteps.coerceIn(16, 8192)}")
+            sb.appendLine("volume=${if (song.volume.isFinite()) song.volume else 0.85f}")
             sb.appendLine("loop=${song.loop}")
             sb.appendLine("together=${song.together}")
             sb.appendLine("patch=${encodePatch(song.patch)}")
             song.layered?.let { setup ->
                 sb.appendLine("layeredname=${esc(setup.name)}")
                 for (layer in setup.layers.take(LayeredSynth.MAX_LAYERS)) {
+                    val safeLayer = layer.copy().clampAll()
                     sb.appendLine(
-                        "layer=${layer.enabled},${layer.volume},${layer.pan}," +
-                            "${layer.octave},${layer.zoneLow},${layer.zoneHigh}"
+                        "layer=${safeLayer.enabled},${safeLayer.volume},${safeLayer.pan}," +
+                            "${safeLayer.octave},${safeLayer.zoneLow},${safeLayer.zoneHigh}"
                     )
                     sb.appendLine("layerpatch=${encodePatch(layer.patch)}")
                 }
             }
             for (n in song.notes) {
-                sb.appendLine("note=${n.midi},${n.startStep},${n.lengthSteps},${n.velocity}")
+                fun fin(v: Double, d: Double) = if (v.isFinite()) v else d
+                sb.appendLine(
+                    "note=${n.midi.coerceIn(0, 127)}," +
+                        "${fin(n.startStep, 0.0).coerceIn(0.0, 8192.0)}," +
+                        "${fin(n.lengthSteps, 1.0).coerceIn(0.05, 8192.0)}," +
+                        "${if (n.velocity.isFinite()) n.velocity.coerceIn(0.05f, 1f) else 0.9f}")
             }
             sb.appendLine("END")
         }
@@ -3440,11 +3469,13 @@ object SynthIO {
                 cur != null && line.startsWith("name=") ->
                     cur!!.name = unesc(line.substring(5))
                 cur != null && line.startsWith("bpm=") ->
-                    cur!!.bpm = line.substring(4).toDoubleOrNull() ?: 140.0
+                    cur!!.bpm = (line.substring(4).toDoubleOrNull()
+                        ?.takeIf { it.isFinite() } ?: 140.0).coerceIn(30.0, 300.0)
                 cur != null && line.startsWith("lengthSteps=") ->
                     cur!!.lengthSteps = (line.substring(12).toIntOrNull() ?: 32).coerceIn(16, 8192)
                 cur != null && line.startsWith("volume=") ->
-                    cur!!.volume = (line.substring(7).toFloatOrNull() ?: 0.85f).coerceIn(0f, 1.2f)
+                    cur!!.volume = (line.substring(7).toFloatOrNull()
+                        ?.takeIf { it.isFinite() } ?: 0.85f).coerceIn(0f, 1.2f)
                 cur != null && line.startsWith("loop=") ->
                     cur!!.loop = line.substring(5).toBoolean()
                 cur != null && line.startsWith("together=") ->
@@ -3482,11 +3513,12 @@ object SynthIO {
                         val start = parts[1].toDoubleOrNull()
                         val len = parts[2].toDoubleOrNull()
                         val vel = parts[3].toFloatOrNull()
-                        if (midi != null && start != null && len != null && vel != null) {
+                        if (midi != null && start != null && len != null && vel != null &&
+                            start.isFinite() && len.isFinite() && vel.isFinite()) {
                             cur!!.notes.add(
                                 SynthNote(
                                     midi.coerceIn(0, 127),
-                                    start.coerceAtLeast(0.0),
+                                    start.coerceIn(0.0, 8192.0),
                                     len.coerceIn(0.05, 8192.0),
                                     vel.coerceIn(0.05f, 1f)
                                 )
@@ -3587,11 +3619,14 @@ object DesktopSynth {
     ) {
         val patch = patchIn.copy().clampAll()
         val held = heldSpec?.clamped()
-        val totalSec = gateSec + (held?.releaseSec ?: patch.release.toDouble()) + 0.05
+        val safeGate = (if (gateSec.isFinite()) gateSec else 0.25)
+            .coerceIn(0.01, 120.0)
+        val totalSec = safeGate + (held?.releaseSec ?: patch.release.toDouble()) + 0.05
         val frames = (totalSec * SR).toInt()
+        val safeVel = if (velocity.isFinite()) velocity else 0.9f
         val velGain = (1.0 - patch.touchSensitivity) * 0.9 +
-            patch.touchSensitivity * velocity.coerceIn(0.05f, 1f)
-        val baseMidi = midi + patch.octave * 12 + patch.transpose
+            patch.touchSensitivity * safeVel.coerceIn(0.05f, 1f)
+        val baseMidi = midi.coerceIn(0, 127) + patch.octave * 12 + patch.transpose
         val rng = Random(seed + midi * 7919L)
         val noiseBuf = DoubleArray(frames) { rng.nextDouble() * 2 - 1 }
         // state-variable filter state
@@ -3603,7 +3638,8 @@ object DesktopSynth {
         var subPhase = 0.0
         val glideSec = patch.glide * 0.35
         // simple stereo FX state: chorus/delay/reverb combs
-        val delaySamples = max(1, (SR * 60.0 / bpm.coerceIn(30.0, 300.0) * 0.75).toInt())
+        val safeBpm = (if (bpm.isFinite()) bpm else 140.0).coerceIn(30.0, 300.0)
+        val delaySamples = max(1, (SR * 60.0 / safeBpm * 0.75).toInt())
         val delayBuf = DoubleArray(delaySamples)
         var delayPos = 0
         val combLens = intArrayOf(1557, 1617, 1491, 1422, 1277, 1356)
@@ -3622,13 +3658,13 @@ object DesktopSynth {
                 when {
                     t < held.attackSec ->
                         held.sustainLevel * (t / held.attackSec)
-                    t < gateSec -> held.sustainLevel.toDouble()
+                    t < safeGate -> held.sustainLevel.toDouble()
                     else -> held.sustainLevel *
-                        exp(-3.0 * (t - gateSec) / held.releaseSec)
+                        exp(-3.0 * (t - safeGate) / held.releaseSec)
                 }
-            } else adsr(t, gateSec, patch.attack, patch.decay, patch.sustain, patch.release)
-            if (env <= 0.0001 && t > gateSec) continue
-            val fEnv = adsr(t, gateSec, patch.filterAttack, patch.filterDecay,
+            } else adsr(t, safeGate, patch.attack, patch.decay, patch.sustain, patch.release)
+            if (env <= 0.0001 && t > safeGate) continue
+            val fEnv = adsr(t, safeGate, patch.filterAttack, patch.filterDecay,
                 patch.filterSustain, patch.filterRelease)
             val lfo = sin(2 * PI * lfoHz * t)
             var midiNow = baseMidi.toDouble()
@@ -3640,7 +3676,7 @@ object DesktopSynth {
                 midiNow += lfo * patch.lfoDepth * 0.6
             }
             if (held != null) {
-                val target = HeldTone.pitchAt(held, t / gateSec)
+                val target = HeldTone.pitchAt(held, t / safeGate)
                 heldBend = HeldTone.smoothPitch(heldBend, target, held.glideSec, SR)
                 midiNow += heldBend
             }
@@ -3735,7 +3771,14 @@ object DesktopSynth {
     }
 
     /** Expand chord/arp for one played/recorded note into plain notes. */
-    fun expandNote(patch: SynthPatch, note: SynthNote, seed: Long = 99L): List<SynthNote> {
+    fun expandNote(patchIn: SynthPatch, noteIn: SynthNote, seed: Long = 99L): List<SynthNote> {
+        val patch = patchIn.copy().clampAll()
+        fun fin(v: Double, d: Double) = if (v.isFinite()) v else d
+        val note = SynthNote(
+            noteIn.midi.coerceIn(0, 127),
+            fin(noteIn.startStep, 0.0).coerceIn(0.0, 8192.0),
+            fin(noteIn.lengthSteps, 1.0).coerceIn(0.05, 8192.0),
+            if (noteIn.velocity.isFinite()) noteIn.velocity.coerceIn(0.05f, 1f) else 0.9f)
         val chordNotes = patch.chord.intervals.map { note.midi + it }
         if (patch.arpMode == SynthArpMode.OFF) {
             return chordNotes.map {
@@ -3770,9 +3813,10 @@ object DesktopSynth {
 
     /** Render a whole synth song (layers included) to stereo. */
     fun renderSong(song: SynthSong, bpmOverride: Double? = null): FloatArray {
-        val bpm = (bpmOverride ?: song.bpm).coerceIn(30.0, 300.0)
+        val rawBpm = bpmOverride ?: song.bpm
+        val bpm = (if (rawBpm.isFinite()) rawBpm else 140.0).coerceIn(30.0, 300.0)
         val secPerStep = 60.0 / bpm / 4.0
-        val lengthSec = song.lengthSteps * secPerStep + 2.0
+        val lengthSec = song.lengthSteps.coerceIn(1, 8192) * secPerStep + 2.0
         val out = FloatArray((lengthSec * SR).toInt() * 2)
         renderSongInto(out, 0, song, bpm)
         // DC blocker (~8 Hz one-pole): some patches (drones,
@@ -3798,20 +3842,23 @@ object DesktopSynth {
     }
 
     fun renderSongInto(out: FloatArray, startSample: Int, song: SynthSong, bpm: Double) {
-        val secPerStep = 60.0 / bpm.coerceIn(30.0, 300.0) / 4.0
+        val safeBpm = (if (bpm.isFinite()) bpm else 140.0).coerceIn(30.0, 300.0)
+        val secPerStep = 60.0 / safeBpm / 4.0
         val layers = song.layered?.layers?.filter { it.enabled }
             ?.take(LayeredSynth.MAX_LAYERS)
         var lastMidi: Int? = null
         for (note in song.notes.sortedBy { it.startStep }) {
             if (layers.isNullOrEmpty()) {
                 for (n in expandNote(song.patch, note)) {
-                    val p = song.patch.copy()
-                    p.volume = (p.volume * song.volume).coerceIn(0f, 1.2f)
+                    val p = song.patch.copy().clampAll()
+                    val songVol = if (song.volume.isFinite()) song.volume else 0.85f
+                    p.volume = (p.volume * songVol).coerceIn(0f, 1.2f)
                     renderNoteInto(
                         out,
                         startSample + (n.startStep * secPerStep * SR).toInt(),
                         p, n.midi, n.velocity,
-                        max(0.05, n.lengthSteps * secPerStep), bpm,
+                        max(0.05, (if (n.lengthSteps.isFinite()) n.lengthSteps else 1.0)
+                            .coerceIn(0.05, 8192.0) * secPerStep), safeBpm,
                         glideFromMidi = lastMidi
                     )
                 }
@@ -3820,15 +3867,18 @@ object DesktopSynth {
                     val gain = layer.gainFor(note.midi)
                     if (gain <= 0.001f) continue
                     for (n in expandNote(layer.patch, note)) {
-                        val p = layer.patch.copy()
-                        p.volume = (p.volume * song.volume * layer.volume * gain)
+                        val safeLayer = layer.copy().clampAll()
+                        val p = safeLayer.patch.copy().clampAll()
+                        val songVol = if (song.volume.isFinite()) song.volume else 0.85f
+                        p.volume = (p.volume * songVol * safeLayer.volume * gain)
                             .coerceIn(0f, 1.2f)
-                        p.pan = (p.pan + layer.pan).coerceIn(-1f, 1f)
+                        p.pan = (p.pan + safeLayer.pan).coerceIn(-1f, 1f)
                         renderNoteInto(
                             out,
                             startSample + (n.startStep * secPerStep * SR).toInt(),
                             p, n.midi + layer.octave * 12, n.velocity,
-                            max(0.05, n.lengthSteps * secPerStep), bpm,
+                            max(0.05, (if (n.lengthSteps.isFinite()) n.lengthSteps else 1.0)
+                            .coerceIn(0.05, 8192.0) * secPerStep), safeBpm,
                             glideFromMidi = lastMidi
                         )
                     }
