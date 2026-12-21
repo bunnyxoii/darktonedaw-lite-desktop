@@ -26,6 +26,8 @@ object ProjectIO {
         if (s.isBlank()) "" else SynthIO.encodeSongs(SynthIO.decodeSongs(s))
     private fun cleanSynthUserData(s: String): String =
         if (s.isBlank()) "" else SynthIO.encodePatches(SynthIO.decodePatches(s))
+    private fun cleanSynthPatch(s: String): String =
+        if (s.isBlank()) "" else SynthIO.encodePatch(SynthIO.decodePatch(s))
 
     fun save(project: Project): String {
         // A saved song always carries its named vocal track(s), so
@@ -114,7 +116,14 @@ object ProjectIO {
                     .append(", \"eqHigh\": ").append(num(ch.eqHigh))
                     .append(", \"compAmount\": ").append(num(ch.compAmount))
                     .append(", \"bus\": ").append(jsonString(ch.bus))
-                    .append(", \"shape\": ").append(shapeJson(ch.shape))
+                // Synth grid row patch: only written when present,
+                // so ordinary songs save exactly as before. Cleaned
+                // through the synth reader/writer like synthData.
+                if (ch.synthPatchData.isNotBlank()) {
+                    sb.append(", \"synthPatch\": ")
+                        .append(jsonString(cleanSynthPatch(ch.synthPatchData)))
+                }
+                sb.append(", \"shape\": ").append(shapeJson(ch.shape))
                     .append(", \"notes\": [")
                 for ((ni, n) in ch.notes.withIndex()) {
                     if (ni > 0) sb.append(", ")
@@ -571,7 +580,9 @@ object ProjectIO {
                     eqMid = c.dbl("eqMid", 0.0).toFloat().coerceIn(-1f, 1f),
                     eqHigh = c.dbl("eqHigh", 0.0).toFloat().coerceIn(-1f, 1f),
                     compAmount = c.dbl("compAmount", 0.0).toFloat().coerceIn(0f, 1f),
-                    bus = c.str("bus", "")
+                    bus = c.str("bus", ""),
+                    // Absent in old songs: ordinary row, unchanged.
+                    synthPatchData = cleanSynthPatch(c.str("synthPatch", ""))
                 )
                 for (nAny in c.list("notes").take(100000)) {
                     val n = nAny as? Map<*, *> ?: continue

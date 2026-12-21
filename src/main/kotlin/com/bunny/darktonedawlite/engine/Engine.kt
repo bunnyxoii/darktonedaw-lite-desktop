@@ -110,6 +110,19 @@ private class HeldPlayback(
 }
 
 /**
+ * A grid block on a dedicated synth row (Record Keys to Grid):
+ * pre-rendered through the row's exact encoded patch, mixed
+ * with the row's volume/pan/sends. Ordinary rows never make
+ * one of these, so old songs render exactly as before.
+ */
+private class SynthRowPlayback(
+    val channel: Channel,
+    val note: NoteEvent,
+    val audio: FloatArray,
+    var posSamples: Int
+)
+
+/**
  * Stateful renderer: persistent voices, delay/reverb/chorus tails and
  * sidechain envelope across blocks. The realtime player calls renderBlock()
  * from its audio thread; offline export uses the same code path, so what
@@ -232,6 +245,16 @@ class RenderSession(
      */
     fun prewarm() {
         synchronized(sessionLock) {
+            // Dedicated synth rows: render each block's patch
+            // buffer now (UI thread), not inside an audio block.
+            for (pattern in project.patterns.toList()) {
+                for (channel in pattern.channels.toList()) {
+                    if (channel.synthPatchData.isBlank()) continue
+                    for (note in channel.notes.toList()) {
+                        synthRowBuffer(channel, note)
+                    }
+                }
+            }
             for (clip in project.audioClips.toList()) processedClip(clip)
             for (clip in project.vocalClips.toList()) {
                 val track = TrackMix.trackFor(project, clip)
@@ -521,6 +544,52 @@ class RenderSession(
     /** Sounding synth-sound Held Tones + row-sound held voices by row. */
     private val heldPlaybacks = ArrayList<HeldPlayback>()
     private val heldVoices = HashMap<Int, Voice>()
+    /** Sounding dedicated-synth-row blocks + their buffer cache. */
+    private val synthRowPlaybacks = ArrayList<SynthRowPlayback>()
+    private val synthRowCache = HashMap<String, FloatArray>()
+    private val synthPatchCache = HashMap<String, SynthPatch>()
+
+    /**
+     * Buffer for one synth-row block through the row's exact
+     * patch (chord/arp expansion included, like a synth song
+     * note). Cached by patch+note+gate+tempo so loops and
+     * exports do not re-render; long gates render uncached.
+     */
+    private fun synthRowBuffer(channel: Channel, note: NoteEvent): FloatArray {
+        val bpm = (if (project.bpm.isFinite()) project.bpm else 140.0)
+            .coerceIn(30.0, 300.0)
+        val secPerStep = 60.0 / bpm / 4.0
+        val gateSteps = (note.lengthSteps *
+            note.blockLength.coerceIn(0.05, 8.0)).coerceIn(0.05, 8192.0)
+        val gateSec = (gateSteps * secPerStep).coerceIn(0.02, 60.0)
+        val midi = (note.midi + kotlin.math.round(note.blockPitch).toInt())
+            .coerceIn(0, 127)
+        val vel = (if (note.velocity.isFinite()) note.velocity else 0.9f)
+            .coerceIn(0.05f, 1.5f)
+        val key = channel.synthPatchData.hashCode().toString() + "|" + midi +
+            "|" + kotlin.math.round(vel * 20) + "|" +
+            kotlin.math.round(gateSteps * 20) + "|" + kotlin.math.round(bpm * 2)
+        if (gateSec <= 8.0) synthRowCache[key]?.let { return it }
+        val patch = synthPatchCache.getOrPut(channel.synthPatchData) {
+            SynthIO.decodePatch(channel.synthPatchData)
+        }
+        val frames = ((gateSec + patch.release.coerceIn(0f, 4f) + 0.5) *
+            SAMPLE_RATE).toInt().coerceAtLeast(1)
+        val out = FloatArray(frames * 2)
+        val synthNote = SynthNote(midi, 0.0, gateSteps, vel)
+        for (n in DesktopSynth.expandNote(patch, synthNote)) {
+            DesktopSynth.renderNoteInto(
+                out, (n.startStep * secPerStep * SAMPLE_RATE).toInt(),
+                patch, n.midi, n.velocity,
+                (n.lengthSteps * secPerStep).coerceAtLeast(0.02), bpm
+            )
+        }
+        if (gateSec <= 8.0) {
+            if (synthRowCache.size >= 256) synthRowCache.clear()
+            synthRowCache[key] = out
+        }
+        return out
+    }
 
     // Resource guard: sounding vocal/clip playbacks are capped;
     // the oldest falls out instead of piling up over a long
@@ -611,6 +680,7 @@ class RenderSession(
         clipPlaybacks.clear()
         synthPlaybacks.clear()
         heldPlaybacks.clear()
+        synthRowPlaybacks.clear()
         heldVoices.clear()
         duckEnv = 0f
         // If seeking into the middle of a vocal clip, start it mid-clip.
@@ -687,6 +757,7 @@ class RenderSession(
         clipPlaybacks.clear()
         synthPlaybacks.clear()
         heldPlaybacks.clear()
+        synthRowPlaybacks.clear()
         heldVoices.clear()
     }
 
@@ -1199,6 +1270,20 @@ class RenderSession(
                     continue
                 }
             }
+            if (s.channel.synthPatchData.isNotBlank() && heldSpec == null) {
+                // Dedicated synth row: exact patch, not the row
+                // instrument. Row volume/pan/sends (automation
+                // included) apply in the mix below.
+                val ch = automatedChannel(
+                    s.channel, s.channelIndex,
+                    startStep + s.offsetSamples / sps)
+                synthRowPlaybacks.add(SynthRowPlayback(
+                    ch, s.note, synthRowBuffer(s.channel, s.note),
+                    -s.offsetSamples.coerceIn(0, numSamples - 1)))
+                lastPitch[glideKey(s.channelIndex, s.channel.instrument)] =
+                    s.note.midi.toDouble()
+                continue
+            }
             val glideKey = glideKey(s.channelIndex, s.channel.instrument)
             val voice = Voice.fromChannel(
                 automatedChannel(s.channel, s.channelIndex, startStep + s.offsetSamples / sps),
@@ -1447,6 +1532,44 @@ class RenderSession(
                 if (hp.posSamples >= total || hp.fadeRemaining == 0) {
                     hIter.remove()
                 }
+            }
+        }
+
+        // Dedicated synth-row blocks: exact patch buffers with
+        // the row's volume/pan/sends, like synth Held Tones.
+        if (synthRowPlaybacks.isNotEmpty()) {
+            val rIter = synthRowPlaybacks.iterator()
+            while (rIter.hasNext()) {
+                val rp = rIter.next()
+                val total = rp.audio.size / 2
+                val panTmp = FloatArray(2)
+                Dsp.panGains((rp.channel.pan + rp.note.blockPan)
+                    .coerceIn(-1f, 1f), panTmp)
+                val gainL = rp.channel.volume * panTmp[0] * 1.4142f
+                val gainR = rp.channel.volume * panTmp[1] * 1.4142f
+                for (i in 0 until numSamples) {
+                    val pos = rp.posSamples + i
+                    if (pos in 0 until total) {
+                        val l = rp.audio[pos * 2] * gainL
+                        val r = rp.audio[pos * 2 + 1] * gainR
+                        mixBuf[i * 2] += l
+                        mixBuf[i * 2 + 1] += r
+                        if (rp.channel.delaySend > 0f) {
+                            delayBus[i * 2] += l * rp.channel.delaySend
+                            delayBus[i * 2 + 1] += r * rp.channel.delaySend
+                        }
+                        if (rp.channel.reverbSend > 0f) {
+                            reverbBus[i * 2] += l * rp.channel.reverbSend
+                            reverbBus[i * 2 + 1] += r * rp.channel.reverbSend
+                        }
+                        if (rp.channel.chorusSend > 0f) {
+                            chorusBus[i * 2] += l * rp.channel.chorusSend
+                            chorusBus[i * 2 + 1] += r * rp.channel.chorusSend
+                        }
+                    }
+                }
+                rp.posSamples += numSamples
+                if (rp.posSamples >= total) rIter.remove()
             }
         }
 

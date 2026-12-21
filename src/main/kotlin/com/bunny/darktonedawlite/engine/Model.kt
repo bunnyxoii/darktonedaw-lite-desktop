@@ -481,7 +481,16 @@ class Channel(
     /** Compressor amount 0..1 (0 = off). */
     var compAmount: Float = 0f,
     /** Mixer bus/group name ("Drums", "Bass", "Music", "Vocals", ""). */
-    var bus: String = ""
+    var bus: String = "",
+    /**
+     * Exact synth patch for a dedicated synth grid row (Record
+     * Keys to Grid, Dec 20 2026), encoded with SynthIO. When set,
+     * this row's blocks render through that patch — tweaks and
+     * all — in playback, mix export and stems. "" = ordinary row
+     * (every old song loads and sounds exactly as before, and
+     * saves without this field at all).
+     */
+    var synthPatchData: String = ""
 ) {
     fun displayName(): String =
         if (name.isNotBlank()) name else instrument.displayName
@@ -490,7 +499,7 @@ class Channel(
         val c = Channel(instrument, mutableListOf(), volume, pan, mute, solo,
             drive, cutoff, delaySend, reverbSend, chorusSend,
             sampleFileName, sampleDisplayName, sampleRootMidi, name, shape.copy(),
-            eqLow, eqMid, eqHigh, compAmount, bus)
+            eqLow, eqMid, eqHigh, compAmount, bus, synthPatchData)
         for (n in notes) c.notes.add(n.copy())
         return c
     }

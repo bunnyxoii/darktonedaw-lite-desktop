@@ -87,6 +87,10 @@ public class Main {
     String synthBrowserCategory = "All", synthBrowserQuery = "";
     int synthBrowserScroll = 0;
     boolean synthRecording = false, synthRecordOverGrid = false;
+    // Record Keys to Grid (Dec 20 2026): take + exact patch it
+    // was played with, captured when Record was pressed.
+    SimpleRecordSession gridSession = null;
+    SynthPatch gridPatch = null;
     long synthRecordStartMs = 0;
     final List<SynthNote> synthRecorded = new ArrayList<>();
     final Map<Integer,long[]> synthHeld = new HashMap<>(); // midi -> {startMs, velBits}
@@ -672,6 +676,17 @@ public class Main {
                 &&tabs.getSelectedIndex()==TAB_PATTERN
                 &&patternGridPanel!=null) patternGridPanel.repaint();
         }).start();
+        // Resizing the window re-fits the keyboard (Synth/Keys
+        // tabs) so the keys are never cropped at a smaller
+        // window size; debounced so dragging does not flicker.
+        javax.swing.Timer resizeTimer=new javax.swing.Timer(300,e->{
+            if(tabs!=null&&(tabs.getSelectedIndex()==TAB_SYNTH
+                ||tabs.getSelectedIndex()==TAB_KEYS)) refreshAll();
+        });
+        resizeTimer.setRepeats(false);
+        frame.addComponentListener(new ComponentAdapter(){
+            public void componentResized(ComponentEvent e){ resizeTimer.restart(); }
+        });
         refreshAll();
         frame.setVisible(true);
     }
@@ -1016,7 +1031,7 @@ public class Main {
         p.add(btn("▶ Play Song",e->playSong()));
         p.add(btn("▶ Play Everything Together",e->playEverythingTogether()));
         p.add(btn("■ Stop All",e->stopAll()));
-        p.add(btn(synthRecording?"■ Done — Save Synth Song":"● Record Synth",
+        p.add(btn(synthRecording?"■ Stop — Save Synth Song":"● Record Synth",
             e->{ if(synthRecording) finishSynthRecord(); else startSynthRecord(false); }));
         p.add(btn("▶ Play Synth Songs",e->playSynthSongs()));
         p.add(btn("■ Stop Synth Songs",e->{session.stopSynthPlaybacks(); status("Synth songs stopped — grid and vocals keep playing.");}));
@@ -1103,10 +1118,15 @@ public class Main {
         refreshAll();
     }
     void finishSimpleRecord(){
-        if(simpleSession==null) return; pushUndo();
+        if(simpleSession==null) return;
         List<PlayedKey> played=simpleSession.finish(System.currentTimeMillis());
-        lastTake=SimpleRecord.INSTANCE.applyTake(project,selPattern,played,simpleSession.getStartOffsetSteps(),takeMode,quantize,project.getBpm(),"Keys take");
-        simpleSession=null; changed(); status("Chart filled with "+lastTake.getNotesWritten()+" notes. Press Play to hear it.");
+        double bpm=simpleSession.getBpm(), offset=simpleSession.getStartOffsetSteps();
+        simpleSession=null;
+        if(played.isEmpty()){ status("No keys played — nothing changed."); refreshAll(); return; }
+        pushUndo();
+        lastTake=SimpleRecord.INSTANCE.applyTake(project,selPattern,played,bpm,takeMode,quantize,offset,"Keys take");
+        changed(); status(lastTake==null?"Nothing was written — nothing changed."
+            :"Chart filled with "+lastTake.getNotesWritten()+" notes. Press Play to hear it.");
     }
     JPanel patternTab(){
         VocalGridRows.INSTANCE.ensure(project);
@@ -2171,7 +2191,8 @@ public class Main {
     // ---------- Keys / Piano Roll / Playlist ----------
     JPanel keysPanel(int height){
         JPanel keys=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintKeys(g,getWidth(),getHeight());} };
-        keys.setPreferredSize(new Dimension(1380,height)); keys.setBackground(Color.BLACK);
+        keys.setPreferredSize(new Dimension(keysWidth(),height)); keys.setBackground(Color.BLACK);
+        keys.setMaximumSize(new Dimension(keysWidth(),height));
         keys.addMouseListener(new MouseAdapter(){
             public void mousePressed(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight()); if(m>=0) noteOn(m,0.55f+0.45f*e.getY()/Math.max(1,keys.getHeight())); }
             public void mouseReleased(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight()); if(m>=0) noteOff(m); }
@@ -2188,17 +2209,58 @@ public class Main {
     }
     void paintKeys(Graphics g,int w,int h){
         int kw=Math.max(20,w/visibleWhites); int[] offs={0,2,4,5,7,9,11};
+        // Note names are the big readable label (Bunny, Dec 20
+        // 2026): white keys C D E F G A B with the octave number
+        // on every C (C4), black keys their sharp (C# D# F# G#
+        // A#) small in white. The computer-keyboard letter stays
+        // as a smaller label above the note name. Labels are
+        // centred and sized to the key, so none is cropped.
+        int whiteFont=Math.max(12,Math.min(19,kw/4));
+        int blackFont=Math.max(10,Math.min(14,kw/5));
         for(int i=0;i<visibleWhites;i++){ g.setColor(Color.WHITE); g.fillRect(i*kw,0,kw-2,h);
             g.setColor(Color.BLACK); g.drawRect(i*kw,0,kw-2,h-1);
-            if(showLabels){ g.setFont(new Font("SansSerif",Font.BOLD,17));
-                if(i<WHITE.length()) g.drawString(String.valueOf(Character.toUpperCase(WHITE.charAt(i))),i*kw+kw/2-6,h-16);
-                g.setFont(new Font("SansSerif",Font.PLAIN,12)); g.drawString(noteName(baseMidi()+offs[i%7]+12*(i/7)),i*kw+5,h-40); } }
+            if(showLabels){
+                int midi=baseMidi()+offs[i%7]+12*(i/7);
+                String name=whiteKeyLabel(midi);
+                g.setFont(new Font("SansSerif",Font.BOLD,whiteFont));
+                int tw=g.getFontMetrics().stringWidth(name);
+                g.drawString(name,i*kw+(kw-2-tw)/2,h-10);
+                if(i<WHITE.length()){
+                    String letter=String.valueOf(Character.toUpperCase(WHITE.charAt(i)));
+                    g.setColor(new Color(110,110,120));
+                    g.setFont(new Font("SansSerif",Font.BOLD,12));
+                    int lw=g.getFontMetrics().stringWidth(letter);
+                    g.drawString(letter,i*kw+(kw-2-lw)/2,h-10-whiteFont-4);
+                    g.setColor(Color.BLACK);
+                }
+            } }
+        int bh=(int)(h*0.55);
         for(int i=0;i<BLACK.length()&&i<visibleWhites;i++){ if(BLACK_OFF[i]<0)continue; int bx=(i+1)*kw-kw/3;
-            g.setColor(Color.BLACK); g.fillRect(bx,0,kw*2/3,(int)(h*0.55)); g.setColor(Color.WHITE);
-            if(showLabels){ g.setFont(new Font("SansSerif",Font.BOLD,15));
-                g.drawString(String.valueOf(Character.toUpperCase(BLACK.charAt(i))),bx+kw/3-5,(int)(h*0.55)-12); } }
+            int bw=kw*2/3;
+            g.setColor(Color.BLACK); g.fillRect(bx,0,bw,bh); g.setColor(Color.WHITE);
+            if(showLabels){
+                String name=blackKeyLabel(baseMidi()+BLACK_OFF[i]);
+                g.setFont(new Font("SansSerif",Font.BOLD,blackFont));
+                int tw=g.getFontMetrics().stringWidth(name);
+                g.drawString(name,bx+(bw-tw)/2,bh-8);
+                String letter=String.valueOf(Character.toUpperCase(BLACK.charAt(i)));
+                g.setColor(new Color(170,170,180));
+                g.setFont(new Font("SansSerif",Font.BOLD,11));
+                int lw=g.getFontMetrics().stringWidth(letter);
+                g.drawString(letter,bx+(bw-lw)/2,bh-8-blackFont-3);
+            } }
     }
-    String noteName(int m){ String[] n={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"}; return n[Math.floorMod(m,12)]+(m/12-1); }
+    /** Full note name for a MIDI note: 60 -> "C4", 61 -> "C#4". */
+    public static String noteName(int m){ String[] n={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"}; return n[Math.floorMod(m,12)]+(Math.floorDiv(m,12)-1); }
+    /** White-key label: the letter, with the octave on C only. */
+    public static String whiteKeyLabel(int m){
+        String n=noteName(m);
+        return n.startsWith("C")&&!n.startsWith("C#") ? n : n.replaceAll("[0-9-]*$","");
+    }
+    /** Black-key label: the sharp, small, no octave number. */
+    public static String blackKeyLabel(int m){
+        return noteName(m).replaceAll("[0-9-]*$","");
+    }
     JPanel keysSynthSwitch(){
         JPanel p=flow(lab("Computer keyboard plays:"),
             tog("Keys",!synthTarget,on->{synthTarget=!on; refreshAll();
@@ -4959,12 +5021,15 @@ public class Main {
         float[] audio=DesktopSynth.INSTANCE.renderLiveNote(synthPatch,
             synthLayersOn?synthLayered:null,midi,vel,project.getBpm(),1.8);
         session.queueSynthBuffer(audio,false); startAudio();
+        long now=System.currentTimeMillis();
         if(synthRecording){
-            synthHeld.put(midi,new long[]{System.currentTimeMillis()});
+            synthHeld.put(midi,new long[]{now});
             synthHeldVel.put(midi,vel);
         }
+        if(gridSession!=null) gridSession.noteOn(midi,vel,0,now);
     }
     void synthNoteOff(int midi){
+        if(gridSession!=null) gridSession.noteOff(midi,System.currentTimeMillis());
         if(synthRecording && synthHeld.containsKey(midi)){
             long startMs=synthHeld.remove(midi)[0];
             float vel=synthHeldVel.remove(midi);
@@ -4975,22 +5040,86 @@ public class Main {
         }
     }
     void startSynthRecord(boolean overGrid){
+        if(gridSession!=null){ status("Already recording keys to the grid — tap ■ Stop — Put In Grid first, then Record Synth. Nothing was changed."); return; }
+        if(simpleSession!=null){ status("Already recording keys into the chart — tap Done there first. Nothing was changed."); return; }
         synthTarget=true; synthRecording=true; synthRecordOverGrid=overGrid;
         synthRecorded.clear(); synthHeld.clear(); synthHeldVel.clear();
         synthRecordStartMs=System.currentTimeMillis();
         if(overGrid) playEverythingTogether();
-        status(overGrid?"● Recording synth over grid + vocals — play the keys (computer keyboard or mouse). Tap Done in the Record & Play deck."
-            :"● Recording synth — play the keys. Tap Done in the Record & Play deck.");
+        status(overGrid?"● Recording synth over grid + vocals — play the keys (computer keyboard or mouse). Tap ■ Stop — Save Synth Song when done."
+            :"● Recording synth — play the keys. Tap ■ Stop — Save Synth Song when done; it plays with the grid.");
         refreshAll();
+    }
+    /** Record Keys to Grid: synth keys -> editable blocks on a
+     *  dedicated row carrying this exact sound. Timing runs
+     *  from the playhead at the project BPM; if nothing is
+     *  playing the grid starts from step 1 so notes line up. */
+    void startGridRecord(){
+        if(synthRecording){ status("Already recording a synth song — tap ■ Stop — Save Synth Song first, then Record Keys to Grid. Nothing was changed."); return; }
+        if(simpleSession!=null){ status("Already recording keys into the chart — tap Done there first. Nothing was changed."); return; }
+        synthTarget=true;
+        gridPatch=synthPatch.copy();
+        long now=System.currentTimeMillis();
+        gridSession=new SimpleRecordSession(project.getBpm(),selPattern,0,now,0);
+        int len=Math.max(1,pattern().getLengthSteps());
+        if(transportPlaying){
+            double ph=session.getPlayheadStep();
+            gridSession.setStartOffsetSteps(((ph%len)+len)%len);
+        }else{
+            gridSession.setStartOffsetSteps(0);
+            playPattern(true);
+        }
+        status("● Recording keys to the grid — play! Blocks land on their own row (Synth: "
+            +gridPatch.getName()+") with this exact sound. Timing: "
+            +new String[]{"off, exactly as played","light, halfway to the grid","full, snap to blocks"}[quantize.ordinal()]
+            +" at "+Math.round(project.getBpm())+" BPM. Tap ■ Stop — Put In Grid when done.");
+        refreshAll();
+    }
+    /** Next "Synth Recording N" across both save places
+     *  (synth songs + grid takes), never reusing a number. */
+    String nextSynthRecordingName(){
+        List<String> names=new ArrayList<>();
+        for(SynthSong song:synthSongs()) names.add(song.getName());
+        for(BeatboxLayer layer:project.getBeatboxLayers()) names.add(layer.getName());
+        return SynthGridRow.INSTANCE.nextRecordingName(names);
+    }
+    void finishGridRecord(){
+        if(gridSession==null) return;
+        List<PlayedKey> played=gridSession.finish(System.currentTimeMillis());
+        double bpm=gridSession.getBpm();
+        double offset=gridSession.getStartOffsetSteps();
+        int patIdx=gridSession.getPatternIndex();
+        SynthPatch patch=gridPatch;
+        gridSession=null; gridPatch=null;
+        if(played.isEmpty()||patch==null){
+            status("No keys played — nothing changed and no grid row was added.");
+            refreshAll(); return;
+        }
+        pushUndo();
+        String takeName=nextSynthRecordingName();
+        SynthGridTakeResult r=SynthGridRow.INSTANCE.applyGridTake(
+            project,patIdx,played,bpm,quantize,offset,patch,takeName);
+        if(r.getTake()!=null) lastTake=r.getTake();
+        if(r.getRowIndex()>=0 && patIdx==selPattern) selRow=r.getRowIndex();
+        changed();
+        status(takeName+" saved: put "+r.getNotesWritten()+" notes in the grid row \""+r.getRowName()+"\""
+            +(r.getCreatedRow()?" (new row)":" (same row as before, blocks added on top)")
+            +" — the exact sound is saved in the project, so playback and exports sound like "
+            +patch.getName()+". Edit the blocks any time on the Pattern tab."
+            +(synthLayersOn&&synthLayered!=null
+                ? " Layers stay with Record Synth songs; the grid row keeps the main sound exactly." : ""));
     }
     void finishSynthRecord(){
         synthRecording=false;
-        if(synthRecorded.isEmpty()){ status("No synth notes recorded — nothing saved."); refreshAll(); return; }
+        if(synthRecorded.isEmpty()){ status("No synth notes recorded — nothing saved, nothing changed."); refreshAll(); return; }
         pushUndo();
         double end=0; for(SynthNote n:synthRecorded) end=Math.max(end,n.getStartStep()+n.getLengthSteps());
         int len=(int)Math.max(32,Math.ceil(end/16.0)*16);
-        String name=ask("Name this synth song:","Synth Song "+(synthSongs().size()+1));
-        if(name==null) name="Synth Song "+(synthSongs().size()+1);
+        // Stop saves straight away in the same place as every
+        // synth recording, auto-named Synth Recording 1, 2, 3…
+        // — no naming prompt, never overwriting an old take
+        // (rename it later in Your synth songs if wanted).
+        String name=nextSynthRecordingName();
         SynthSong song=new SynthSong(name,synthPatch.copy(),
             new ArrayList<>(synthRecorded),project.getBpm(),len,0.85f,true,
             synthLayersOn&&synthLayered!=null?synthLayered.copy():null,true);
@@ -5015,10 +5144,49 @@ public class Main {
     /** Big, easy-to-hit button for the Synth tab's main choices. */
     JButton synthPickBtn(String t, ActionListener a){
         JButton b=btn(t,a);
-        b.setFont(new Font("SansSerif",Font.BOLD,16));
-        b.setMargin(new Insets(10,18,10,18));
-        b.setPreferredSize(new Dimension(Math.max(160,b.getPreferredSize().width),54));
+        b.setFont(new Font("SansSerif",Font.BOLD,15));
+        b.setMargin(new Insets(8,12,8,12));
+        // Measured from the real text so no label (Random Sound
+        // included) is ever truncated with "...".
+        int textW=b.getFontMetrics(b.getFont()).stringWidth(t)+40;
+        b.setPreferredSize(new Dimension(
+            Math.max(132,Math.max(textW,b.getPreferredSize().width)),48));
         return b;
+    }
+    /** Record-bar button: tall enough to hit, red for record so it
+     *  stands out instead of blending into the row (Bunny could
+     *  not find the record buttons, Dec 20 2026). */
+    JButton recordBtn(String t, boolean isRecord, ActionListener a){
+        return recordBtn(t,isRecord,false,a);
+    }
+    JButton recordBtn(String t, boolean isRecord, boolean big, ActionListener a){
+        JButton b=btn(t,a);
+        b.setFont(new Font("SansSerif",Font.BOLD,big?17:14));
+        b.setMargin(new Insets(8,10,8,10));
+        int textW=b.getFontMetrics(b.getFont()).stringWidth(t)+36;
+        b.setPreferredSize(new Dimension(
+            Math.max(textW,b.getPreferredSize().width),big?54:46));
+        if(isRecord){ b.setBackground(accent); b.setForeground(Color.WHITE); }
+        return b;
+    }
+    /** Keys fit the window they are in: never wider than the frame
+     *  (the old fixed 1380 width ran off the right edge at
+     *  1280x720 and 1024x600), never taller than the first screen
+     *  leaves room for on the Synth tab. */
+    int keysWidth(){
+        // Tab area width when laid out (frame size can lag a
+        // resize); either way the keyboard never runs off the
+        // right edge of the window it is in.
+        int w=(tabs!=null&&tabs.getWidth()>0)?tabs.getWidth()-90
+            :(frame==null?1380:frame.getWidth()-90);
+        return Math.max(640,Math.min(1380,w));
+    }
+    int synthKeysHeight(){
+        int h=(tabs!=null&&tabs.getHeight()>0)?tabs.getHeight()
+            :(frame==null?748:frame.getHeight()-152);
+        if(h<=500) return 100;
+        if(h<=620) return 175;
+        return keyHeight;
     }
     /** Grouped Synth section with a big plain heading. */
     JPanel synthSection(String title){
@@ -5028,29 +5196,31 @@ public class Main {
         // wide): sections never stretch past the window into a
         // sideways scroll.
         p.setMaximumSize(new Dimension(1440,Integer.MAX_VALUE));
-        ((TitledBorder)p.getBorder()).setTitleFont(new Font("SansSerif",Font.BOLD,18));
+        ((TitledBorder)p.getBorder()).setTitleFont(new Font("SansSerif",Font.BOLD,16));
         return p;
     }
     JPanel synthTab(){
         JPanel root=vbox();
-        root.add(head("Synth — pick a sound, play the keys, record"));
-        // 1. Pick a sound FIRST: the big choice is at the very top,
-        //    before keys, sliders or recording, so nobody has to
-        //    hunt for where the 260+ sounds live.
-        JPanel pick=synthSection("1. Pick a sound — 260+ free sounds");
-        JLabel now=lab("Now playing: "+synthPatch.getName());
-        now.setFont(new Font("SansSerif",Font.BOLD,24));
-        pick.add(now);
-        pick.add(lab("Kind of sound: "+synthPatch.getCategory()
+        // First screen, no hunting (Bunny, Dec 20 2026: record
+        // buttons hard to see, keys off the bottom): picker,
+        // both big red record toggles and the whole keyboard
+        // fit one screen even at 1024x600. Layers, Morph,
+        // sliders and songs scroll below. Nothing was removed:
+        // Play Pattern / Play Song / Stop All / Stop Vocals stay
+        // in the transport at the top of the window, as before.
+        // 1. Pick a sound FIRST. Compact header: the sound
+        //    playing now is in the heading, one button row.
+        JPanel pick=synthSection("1. Pick a sound — Now playing: "
+            +synthPatch.getName()+" ("+synthPatch.getCategory()+")"
             +(synthLayersOn&&synthLayered!=null
-                ? "   ·   Layers ON: "+synthLayered.getName() : "")));
+                ? " · Layers ON: "+synthLayered.getName() : ""));
         JButton browse=bigBtn("🎹 Browse All 260+ Sounds",
             e->synthBrowserDialog(picked->{synthPatch=picked.copy(); synthTarget=true; changed();
                 status("Synth sound: "+synthPatch.getName()+". Play the keys.");}));
         browse.setBackground(accent); browse.setForeground(Color.WHITE);
-        browse.setPreferredSize(new Dimension(560,68));
-        pick.add(flow(browse));
-        pick.add(flow(
+        browse.setFont(new Font("SansSerif",Font.BOLD,18));
+        browse.setPreferredSize(new Dimension(330,50));
+        pick.add(flow(browse,
             synthPickBtn("◀ Prev Sound",e->stepSynthSound(-1)),
             synthPickBtn("Next Sound ▶",e->stepSynthSound(1)),
             synthPickBtn("🎲 Random Sound",e->{synthPatch=DesktopSynth.INSTANCE.randomPatch();
@@ -5066,32 +5236,57 @@ public class Main {
                     mine.removeIf(x->x.getName().equals(n)); mine.add(s);
                     project.setSynthUserData(SynthIO.INSTANCE.encodePatches(mine));
                     synthPatch=s.copy(); changed(); status("Saved in My Sounds: "+n); }})));
-        pick.add(lab("Hint: Browse All opens every sound — tap one to hear it, then ✓ Use This Sound."));
-        pick.add(lab("Prev / Next step one sound at a time, Random surprises you, and Save My Sound keeps "
-            +"your tweaks under My Sounds ("+synthAllSounds().size()+" sounds in all)."));
         root.add(pick);
-        // 2. Play the keys, right under the sound picker.
-        JPanel play=synthSection("2. Play the keys");
-        play.add(keysSynthSwitch());
+        // 2. Record & play: fixed right under the picker, above
+        //    the keys — always on the first screen. Two big red
+        //    toggles first: Record Synth saves a synth song that
+        //    plays with the grid; Record Keys to Grid writes
+        //    editable blocks on a dedicated row carrying this
+        //    exact sound. Stop is the same button again.
+        JPanel record=synthSection("2. Record & play — right here, above the keys");
+        record.add(flow(
+            recordBtn(synthRecording?"■ Stop — Save Synth Song":"● Record Synth",true,true,
+                e->{ if(synthRecording) finishSynthRecord(); else startSynthRecord(false); }),
+            recordBtn(gridSession!=null?"■ Stop — Put In Grid":"● Record Keys to Grid",true,true,
+                e->{ if(gridSession!=null) finishGridRecord(); else startGridRecord(); }),
+            recordBtn("▶ Play Synth Songs",false,e->playSynthSongs()),
+            recordBtn("■ Stop Synth",false,
+                e->{session.stopSynthPlaybacks(); status("Synth songs stopped — grid and vocals keep playing.");})));
+        JButton recOverGrid=recordBtn("● Record Over Grid",true,e->startSynthRecord(true));
+        recOverGrid.setToolTipText("Record a synth song over the grid + vocals");
+        record.add(flow(recOverGrid,
+            capturingMix
+                ? recordBtn("■ Stop — Save Whole Mix",true,e->stopWholeMix())
+                : recordBtn("● Record Everything Together",true,e->startWholeMix()),
+            recordBtn("▶ Play Everything Together",false,e->playEverythingTogether()),
+            lab("Timing:"),
+            combo(new String[]{"Off (exactly as played)","Light (halfway to the grid)","Full (snap to blocks)"},
+                quantize.ordinal(),i->{quantize=QuantizeStrength.values()[i];
+                    status("Timing for Record Keys to Grid: "
+                        +new String[]{"off — exactly as played","light — halfway to the grid","full — snap to blocks"}[i]+".");})));
+        root.add(record);
+        // 3. Play the keys: switch and octave on one line, then
+        //    the whole keyboard, note names on the keys.
+        JPanel play=synthSection("3. Play the keys");
         JLabel octaveLab=lab("Octave "+octave);
         octaveLab.setFont(new Font("SansSerif",Font.BOLD,16));
-        play.add(flow(
+        play.add(flow(lab("Computer keyboard plays:"),
+            tog("Keys",!synthTarget,on->{synthTarget=!on; refreshAll();
+                status(on?"Keys: computer keyboard plays the chosen row.":"Synth: computer keyboard plays the synth.");}),
+            tog("Synth",synthTarget,on->{synthTarget=on; refreshAll();
+                status(on?"Synth: computer keyboard plays "+synthPatch.getName()+".":"Keys: computer keyboard plays the chosen row.");}),
             synthPickBtn("Octave − (Z)",e->{octave=Math.max(1,octave-1); refreshAll();}),
             octaveLab,
             synthPickBtn("Octave + (X)",e->{octave=Math.min(7,octave+1); refreshAll();})));
-        play.add(keysPanel(keyHeight));
-        play.add(lab("Computer keyboard: A S D F G H J K L ; ' white keys, Q W E R T Y U I O P black keys, Z/X octave. The Keys | Synth switch above chooses what they play — only the chosen side sounds."));
+        play.add(keysPanel(synthKeysHeight()));
+        play.add(lab("Computer keyboard: A S D F G H J K L ; ' white keys, Q W E R T Y U I O P black keys, Z/X octave."));
+        play.add(lab("The Keys | Synth switch above chooses what they play — only the chosen side sounds."));
+        play.add(lab("Hint: Browse All opens every sound — tap one to hear it, then ✓ Use This Sound. Prev / Next step one sound"));
+        play.add(lab("at a time, Random surprises you, Save My Sound keeps your tweaks under My Sounds ("+synthAllSounds().size()+" sounds in all)."));
+        play.add(lab("● Record Synth (step 2), play the keys, then ■ Stop — Save Synth Song: it saves inside this project"));
+        play.add(lab("(Your synth songs at the bottom) and plays together with the grid + vocals. ● Record Keys to Grid instead"));
+        play.add(lab("writes editable blocks on their own grid row with this exact sound saved in the project."));
         root.add(play);
-        // 3. Record & play, grouped under its own plain heading.
-        JPanel record=synthSection("3. Record & play — save your synth song");
-        record.add(lab("● Record Synth, play the keys, then ■ Done — Save Synth Song. "
-            +"Your song saves inside this project (see Your synth songs at the bottom) "
-            +"and plays together with the grid + vocals."));
-        JPanel deck=recordPlayDeck();
-        deck.setPreferredSize(new Dimension(1400,118));
-        deck.setMaximumSize(new Dimension(1400,160));
-        record.add(deck);
-        root.add(record);
         // Layers / split
         JPanel layers=synthSection("Layers / split — up to 4 sounds on one key (optional)");
         layers.add(lab("Stack sounds together, or put one sound on the low keys and another on the high keys. Off = just the one sound from step 1."));
@@ -5212,7 +5407,7 @@ public class Main {
         // Synth songs
         JPanel songsBox=synthSection("Your synth songs — saved inside this project");
         List<SynthSong> songs=synthSongs();
-        if(songs.isEmpty()) songsBox.add(lab("No synth songs yet. ● Record Synth (step 3), play, Done — it saves here and plays with the grid + vocals."));
+        if(songs.isEmpty()) songsBox.add(lab("No synth songs yet. ● Record Synth (step 2, above the keys), play, ■ Stop — it saves here and plays with the grid + vocals."));
         for(int i=0;i<songs.size();i++){
             SynthSong song=songs.get(i); final int idx=i;
             songsBox.add(flow(lab(song.getName()+" — "+song.getPatch().getName()

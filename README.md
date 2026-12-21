@@ -107,10 +107,20 @@ load audio/MIDI/samples, export WAV/stems/MIDI.
   like a vocal row — move, trim, volume and effects on its
   row, Undo removes it, your pattern never changes by itself.
 - **Synth stays free on PC/Linux** (260 sounds), same as before —
-  and the Synth tab is laid out plain and friendly: **1. Pick a
-  sound** first (one big **Browse All 260+ Sounds** button, the
-  sound playing now, Prev / Next / Random / Save My Sound), then
-  **2. Play the keys**, then **3. Record & play**, with layers,
+  and the Synth tab is laid out plain and friendly, with the
+  picker, the record buttons and the whole keyboard on the first
+  screen: **1. Pick a sound** first (one big **Browse All 260+
+  Sounds** button, the sound playing now, Prev / Next / Random /
+  Save My Sound), then **2. Record & play** — two big red
+  toggles right above the keys, no hunting: **● Record Synth**
+  (■ Stop saves a synth song that plays with the grid) and
+  **● Record Keys to Grid** (■ Stop writes editable blocks on
+  their own grid row, with the exact sound you played saved in
+  the project so playback and exports keep that sound), plus
+  Record Over Grid / Record Everything Together, Play Synth
+  Songs and Play Everything Together — then **3. Play the
+  keys** (note names on the keys: C D E F G A B, the octave
+  number on C, sharps on the black keys), with layers,
   Morph + Mutate, every shaping knob grouped in plain words, and
   your synth songs below. The Browse pop-up always opens on all
   sounds with a clear search, big **Show All Sounds** / **Clear

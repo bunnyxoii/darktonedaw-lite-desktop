@@ -297,3 +297,121 @@ object SimpleRecord {
         return removed
     }
 }
+
+/** What a Record Keys to Grid take did (or plainly did not do). */
+class SynthGridTakeResult(
+    /** Blocks written (0 = empty take, nothing changed). */
+    val notesWritten: Int,
+    /** Dedicated synth row the blocks landed on (-1 = empty). */
+    val rowIndex: Int,
+    /** True when this take created the dedicated row. */
+    val createdRow: Boolean,
+    /** Row name for plain-words status ("Synth: Cathedral…"). */
+    val rowName: String,
+    /** Underlying take, so Undo Last Take removes its blocks. */
+    val take: TakeResult?
+)
+
+/**
+ * Record Keys to Grid (Dec 20 2026): synth keys become editable
+ * grid blocks on a dedicated row that carries the EXACT patch
+ * (encoded on the channel, saved in the project file), so the
+ * blocks sound like the synth sound that was played — in
+ * playback, mix export and stems — not like a nearest instrument.
+ *
+ * Plain conflict rules, nothing silent:
+ * - Same exact patch again: the same dedicated row is reused and
+ *   the take adds on top; blocks already there stay.
+ * - A different patch (even a tweaked copy with the same name):
+ *   a new dedicated row is made. Existing blocks never change
+ *   sound because a later take used another sound.
+ * - Empty take: no row is created and nothing changes at all.
+ * Timing/quantize are SimpleRecord's: playhead offset + project
+ * BPM captured at Record, [QuantizeStrength] as chosen.
+ */
+object SynthGridRow {
+
+    /**
+     * Next auto-name for a synth recording: "Synth Recording 1",
+     * "Synth Recording 2", … — always one past the highest
+     * number already used, so a new take never overwrites or
+     * reuses an old take's name, and nobody is asked to type a
+     * name before their recording is saved (Bunny, Dec 20 2026).
+     * Both save places share the numbering: synth songs and
+     * grid takes pass all their existing names in together.
+     */
+    fun nextRecordingName(existing: Collection<String>): String {
+        var max = 0
+        for (name in existing) {
+            val m = Regex("^Synth Recording (\\d+)$").matchEntire(name.trim())
+            if (m != null) max = maxOf(max, m.groupValues[1].toIntOrNull() ?: 0)
+        }
+        return "Synth Recording ${max + 1}"
+    }
+
+    /** Row name for a patch's dedicated grid row. */
+    fun rowNameFor(patch: SynthPatch): String = "Synth: " + patch.name
+
+    /** Index of the row carrying exactly this encoded patch, or -1. */
+    fun rowIndexFor(pattern: Pattern, patchData: String): Int =
+        pattern.channels.indexOfFirst {
+            it.synthPatchData.isNotBlank() && it.synthPatchData == patchData
+        }
+
+    /**
+     * Write a finished take into the pattern's dedicated synth
+     * row for [patch], creating that row only when there is a
+     * note to write. [played] channel indexes are ignored: every
+     * note lands on the dedicated row.
+     */
+    @JvmOverloads
+    fun applyGridTake(
+        project: Project,
+        patternIndex: Int,
+        played: List<PlayedKey>,
+        bpm: Double,
+        strength: QuantizeStrength,
+        startOffsetSteps: Double,
+        patch: SynthPatch,
+        takeName: String = "Synth keys to grid"
+    ): SynthGridTakeResult {
+        val pattern = project.patterns.getOrNull(patternIndex)
+        if (pattern == null || played.isEmpty()) {
+            return SynthGridTakeResult(0, -1, false, rowNameFor(patch), null)
+        }
+        val patchData = SynthIO.encodePatch(patch.copy().clampAll())
+        var rowIndex = rowIndexFor(pattern, patchData)
+        var created = false
+        if (rowIndex < 0) {
+            var name = rowNameFor(patch)
+            if (pattern.channels.any { it.displayName() == name }) {
+                var n = 2
+                while (pattern.channels.any {
+                        it.displayName() == "$name ($n)"
+                    }) n++
+                name = "$name ($n)"
+            }
+            val row = Channel(InstrumentId.LEAD).apply {
+                this.name = name
+                volume = 0.85f
+                synthPatchData = patchData
+            }
+            pattern.channels.add(row)
+            rowIndex = pattern.channels.size - 1
+            created = true
+        }
+        val remapped = played.map { it.copy(channelIndex = rowIndex) }
+        val take = SimpleRecord.applyTake(
+            project, patternIndex, remapped, bpm,
+            TakeMode.LAYER, strength, startOffsetSteps,
+            takeName
+        )
+        return SynthGridTakeResult(
+            notesWritten = take?.notesWritten ?: 0,
+            rowIndex = rowIndex,
+            createdRow = created,
+            rowName = pattern.channels[rowIndex].displayName(),
+            take = take
+        )
+    }
+}
