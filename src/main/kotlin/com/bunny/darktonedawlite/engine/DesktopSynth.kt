@@ -3548,6 +3548,8 @@ object SynthIO {
  */
 object DesktopSynth {
     const val SR = 48000
+    private val EMPTY_NOISE = DoubleArray(0)
+    private val EMPTY_COMBS = emptyArray<DoubleArray>()
 
     fun midiFreq(midi: Double): Double = 440.0 * 2.0.pow((midi - 69.0) / 12.0)
 
@@ -3557,20 +3559,22 @@ object DesktopSynth {
             SynthWave.SAW -> 2.0 * ph - 1.0
             SynthWave.SQUARE -> if (ph < 0.5) 0.85 else -0.85
             SynthWave.PULSE -> if (ph < pw) 0.85 else -0.85
-            SynthWave.SINE -> sin(2 * PI * ph)
+            SynthWave.SINE -> Dsp.sinPhase(ph).toDouble()
             SynthWave.TRIANGLE -> if (ph < 0.5) 4.0 * ph - 1.0 else 3.0 - 4.0 * ph
             SynthWave.SUPERSAW -> {
                 var s = 0.0
-                for (k in -2..2) {
-                    val p2 = phase * (1.0 + k * 0.0018) + k * 0.13
+                for (k in -1..1) {
+                    val p2 = phase * (1.0 + k * 0.0027) + k * 0.19
                     s += 2.0 * (p2 - floor(p2)) - 1.0
                 }
-                s / 5.0
+                s / 3.0
             }
-            SynthWave.FM -> sin(2 * PI * ph + fm * 3.5 * sin(2 * PI * ph * 2.0))
+            SynthWave.FM -> Dsp.sinPhase(
+                ph + fm * 3.5 * Dsp.sinPhase(ph * 2.0) / (2.0 * PI)).toDouble()
             SynthWave.HARMONIC ->
-                (sin(2 * PI * ph) + 0.5 * sin(4 * PI * ph) +
-                    0.33 * sin(6 * PI * ph) + 0.2 * sin(8 * PI * ph)) / 1.6
+                (Dsp.sinPhase(ph) + 0.5 * Dsp.sinPhase(ph * 2.0) +
+                    0.33 * Dsp.sinPhase(ph * 3.0) +
+                    0.2 * Dsp.sinPhase(ph * 4.0)) / 1.6
             SynthWave.NOISE -> 0.0 // noise added separately, unpitched
         }
     }
@@ -3592,15 +3596,15 @@ object DesktopSynth {
         if (amount <= 0.001f) return x
         val drive = 1.0 + amount * 9.0
         return when (type) {
-            DistortionType.GRIT -> tanh(x * drive) * 0.9
-            DistortionType.CRUNCH -> tanh(x * drive * 1.6) * 0.85
-            DistortionType.FUZZ -> tanh(x * drive * 3.0) * 0.8
+            DistortionType.GRIT -> Dsp.fastTanh((x * drive).toFloat()).toDouble() * 0.9
+            DistortionType.CRUNCH -> Dsp.fastTanh((x * drive * 1.6).toFloat()).toDouble() * 0.85
+            DistortionType.FUZZ -> Dsp.fastTanh((x * drive * 3.0).toFloat()).toDouble() * 0.8
             DistortionType.BITCRUSH -> {
                 val steps = max(4.0, 64.0 * (1.0 - amount))
                 floor(x * steps) / steps
             }
-            DistortionType.WAVEFOLD -> sin(x * drive * 1.4)
-            DistortionType.TUBE -> tanh(x * drive * 0.7 + 0.12 * x * x) * 0.95
+            DistortionType.WAVEFOLD -> Dsp.sinPhase(x * drive * 1.4 / (2.0 * PI)).toDouble()
+            DistortionType.TUBE -> Dsp.fastTanh((x * drive * 0.7 + 0.12 * x * x).toFloat()).toDouble() * 0.95
             DistortionType.HARSH_CLIP -> (x * drive).coerceIn(-0.92, 0.92)
         }
     }
@@ -3615,7 +3619,10 @@ object DesktopSynth {
         midi: Int, velocity: Float, gateSec: Double, bpm: Double,
         glideFromMidi: Int? = null, seed: Long = 12345L,
         /** Held Tone (v2.4.4): constant sustain + pitch bend shape. */
-        heldSpec: HeldToneSpec? = null
+        heldSpec: HeldToneSpec? = null,
+        // 3.32 graceful degrade: extreme layer+chord stacks cap
+        // unison / lighten reverb instead of taking seconds.
+        unisonCap: Int = 7, fxLight: Boolean = false
     ) {
         val patch = patchIn.copy().clampAll()
         val held = heldSpec?.clamped()
@@ -3627,32 +3634,66 @@ object DesktopSynth {
         val velGain = (1.0 - patch.touchSensitivity) * 0.9 +
             patch.touchSensitivity * safeVel.coerceIn(0.05f, 1f)
         val baseMidi = midi.coerceIn(0, 127) + patch.octave * 12 + patch.transpose
-        val rng = Random(seed + midi * 7919L)
-        val noiseBuf = DoubleArray(frames) { rng.nextDouble() * 2 - 1 }
+        // Noise buffer only when the patch can use it (3.32):
+        // every key used to allocate + fill a whole note of
+        // random doubles even for a pure sine patch.
+        val needsNoise = patch.noiseLevel > 0f ||
+            patch.wave1 == SynthWave.NOISE || patch.wave2 == SynthWave.NOISE
+        val noiseBuf = if (needsNoise) {
+            val rng = Random(seed + midi * 7919L)
+            DoubleArray(frames) { rng.nextDouble() * 2 - 1 }
+        } else EMPTY_NOISE
         // state-variable filter state
         var low = 0.0; var band = 0.0
         val lfoHz = 0.05 + patch.lfoRate * patch.lfoRate * 14.0
-        val voices = max(1, patch.unisonVoices)
+        val voices = max(1, min(patch.unisonVoices, unisonCap))
         val phases1 = DoubleArray(voices) { it * 0.17 }
         val phases2 = DoubleArray(voices) { it * 0.23 + 0.1 }
         var subPhase = 0.0
         val glideSec = patch.glide * 0.35
         // simple stereo FX state: chorus/delay/reverb combs
         val safeBpm = (if (bpm.isFinite()) bpm else 140.0).coerceIn(30.0, 300.0)
+        // FX buffers only when that effect is on (3.32).
         val delaySamples = max(1, (SR * 60.0 / safeBpm * 0.75).toInt())
-        val delayBuf = DoubleArray(delaySamples)
+        val delayBuf = if (patch.delay > 0.001f) DoubleArray(delaySamples)
+            else EMPTY_NOISE
         var delayPos = 0
-        val combLens = intArrayOf(1557, 1617, 1491, 1422, 1277, 1356)
-        val combs = Array(combLens.size) { DoubleArray(combLens[it]) }
+        val combLens = if (fxLight) intArrayOf(1557, 1491, 1277)
+            else intArrayOf(1557, 1617, 1491, 1422, 1277, 1356)
+        val combs = if (patch.reverb > 0.001f)
+            Array(combLens.size) { DoubleArray(combLens[it]) }
+            else EMPTY_COMBS
         val combPos = IntArray(combLens.size)
-        val chorusBuf = DoubleArray(2048)
+        val chorusBuf = if (patch.chorus > 0.001f) DoubleArray(2048)
+            else EMPTY_NOISE
         var chorusPos = 0
+        // Unison detune factors hoisted (3.32): the old loop ran
+        // two Math.pow calls per voice per sample — tens of
+        // millions per layered key, seconds on a weak CPU.
+        val detuneFactors = DoubleArray(voices) { v ->
+            val detune = if (voices == 1) 0.0 else
+                (v - (voices - 1) / 2.0) * patch.unisonDetune * 18.0
+            2.0.pow(detune / 1200.0)
+        }
+        val osc2Factor = 2.0.pow(
+            (patch.osc2Semitones * 100.0 + patch.osc2DetuneCents) / 1200.0)
         val panL = cos((patch.pan + 1.0) * PI / 4.0)
         val panR = sin((patch.pan + 1.0) * PI / 4.0)
         var heldBend = held?.startSemitones ?: 0.0
+        // Control-rate (3.32): envelope/LFO/pitch/filter coeffs
+        // update every 16 samples (0.33 ms) instead of running
+        // two pow() + adsr + trig per sample per note. Held
+        // values at 3 kHz are inaudible as steps; the audio
+        // path itself stays per-sample.
+        var env = 0.0; var fEnv = 0.0; var lfo = 0.0
+        var freq = midiFreq(baseMidi.toDouble())
+        var pw = patch.pulseWidth
+        var filtF = 0.1; var filtQ = 1.0 - patch.resonance * 0.92
+        var midiNow = baseMidi.toDouble()
         for (i in 0 until frames) {
             val t = i.toDouble() / SR
-            val env = if (held != null) {
+            if (i % 16 == 0) {
+            env = if (held != null) {
                 // Held Tone: fade in, hold flat at the held level for
                 // the whole gate, fade out over the release. Constant.
                 when {
@@ -3663,11 +3704,10 @@ object DesktopSynth {
                         exp(-3.0 * (t - safeGate) / held.releaseSec)
                 }
             } else adsr(t, safeGate, patch.attack, patch.decay, patch.sustain, patch.release)
-            if (env <= 0.0001 && t > safeGate) continue
-            val fEnv = adsr(t, safeGate, patch.filterAttack, patch.filterDecay,
+            fEnv = adsr(t, safeGate, patch.filterAttack, patch.filterDecay,
                 patch.filterSustain, patch.filterRelease)
-            val lfo = sin(2 * PI * lfoHz * t)
-            var midiNow = baseMidi.toDouble()
+            lfo = Dsp.sinPhase(lfoHz * t).toDouble()
+            midiNow = baseMidi.toDouble()
             if (glideFromMidi != null && glideSec > 0.001 && t < glideSec) {
                 val from = glideFromMidi + patch.octave * 12 + patch.transpose
                 midiNow = from + (baseMidi - from) * (t / glideSec)
@@ -3680,35 +3720,10 @@ object DesktopSynth {
                 heldBend = HeldTone.smoothPitch(heldBend, target, held.glideSec, SR)
                 midiNow += heldBend
             }
-            val freq = midiFreq(midiNow)
-            val pw = if (patch.lfoTarget == SynthLfoTarget.PULSE) {
+            freq = midiFreq(midiNow)
+            pw = if (patch.lfoTarget == SynthLfoTarget.PULSE) {
                 (patch.pulseWidth + lfo * patch.lfoDepth * 0.3).toFloat().coerceIn(0.05f, 0.95f)
             } else patch.pulseWidth
-            var sample = 0.0
-            for (v in 0 until voices) {
-                val detune = if (voices == 1) 0.0 else
-                    (v - (voices - 1) / 2.0) * patch.unisonDetune * 18.0
-                val f1 = freq * 2.0.pow(detune / 1200.0)
-                val f2 = freq * 2.0.pow(
-                    (patch.osc2Semitones * 100.0 + patch.osc2DetuneCents + detune) / 1200.0
-                )
-                phases1[v] += f1 / SR
-                phases2[v] += f2 / SR
-                val o1 = waveSample(patch.wave1, phases1[v], pw, patch.fmAmount)
-                val o2 = waveSample(patch.wave2, phases2[v], pw, patch.fmAmount)
-                sample += o1 * (1.0 - patch.oscMix) + o2 * patch.oscMix
-            }
-            sample /= voices
-            subPhase += (freq / 2.0) / SR
-            sample += sin(2 * PI * subPhase) * patch.subLevel * 0.7
-            if (patch.noiseLevel > 0f || patch.wave1 == SynthWave.NOISE ||
-                patch.wave2 == SynthWave.NOISE
-            ) {
-                val nLevel = max(patch.noiseLevel.toDouble(),
-                    if (patch.wave1 == SynthWave.NOISE) 0.6 else 0.0)
-                sample += noiseBuf[i] * nLevel * 0.7
-            }
-            // filter
             var cutoffNorm = patch.cutoff +
                 patch.filterEnvAmount * fEnv.toFloat() * 0.45f +
                 (patch.keyTrack * (midiNow - 60.0) / 96.0).toFloat()
@@ -3717,11 +3732,35 @@ object DesktopSynth {
             }
             cutoffNorm = cutoffNorm.coerceIn(0.02f, 0.99f)
             val cutoffHz = 60.0 * 2.0.pow(cutoffNorm * 7.5)
-            val f = min(0.95, 2.0 * sin(PI * min(cutoffHz, SR * 0.45) / SR))
-            val q = 1.0 - patch.resonance * 0.92
-            val high = sample - low - q * band
-            band += f * high
-            low += f * band
+            filtF = min(0.95, 2.0 * Dsp.sinPhase(
+                min(cutoffHz, SR * 0.45) / (2.0 * SR)))
+            filtQ = 1.0 - patch.resonance * 0.92
+            }
+            if (env <= 0.0001 && t > safeGate) continue
+            var sample = 0.0
+            for (v in 0 until voices) {
+                val f1 = freq * detuneFactors[v]
+                val f2 = f1 * osc2Factor
+                phases1[v] += f1 / SR
+                phases2[v] += f2 / SR
+                val o1 = waveSample(patch.wave1, phases1[v], pw, patch.fmAmount)
+                val o2 = waveSample(patch.wave2, phases2[v], pw, patch.fmAmount)
+                sample += o1 * (1.0 - patch.oscMix) + o2 * patch.oscMix
+            }
+            sample /= voices
+            subPhase += (freq / 2.0) / SR
+            sample += Dsp.sinPhase(subPhase) * patch.subLevel * 0.7
+            if (patch.noiseLevel > 0f || patch.wave1 == SynthWave.NOISE ||
+                patch.wave2 == SynthWave.NOISE
+            ) {
+                val nLevel = max(patch.noiseLevel.toDouble(),
+                    if (patch.wave1 == SynthWave.NOISE) 0.6 else 0.0)
+                sample += noiseBuf[i] * nLevel * 0.7
+            }
+            // filter (coeffs at control rate above)
+            val high = sample - low - filtQ * band
+            band += filtF * high
+            low += filtF * band
             var filtered = when (patch.filterType) {
                 SynthFilterType.LOWPASS -> low
                 SynthFilterType.BANDPASS -> band
@@ -3736,7 +3775,7 @@ object DesktopSynth {
             // chorus
             if (patch.chorus > 0.001f) {
                 val readPos = (chorusPos - 700 -
-                    (sin(2 * PI * 0.6 * t) * 220).toInt() + 4096) % 2048
+                    (Dsp.sinPhase(0.6 * t) * 220).toInt() + 4096) % 2048
                 mono += chorusBuf[readPos] * patch.chorus * 0.35
                 chorusBuf[chorusPos % 2048] = mono
                 chorusPos++
@@ -3812,28 +3851,34 @@ object DesktopSynth {
     }
 
     /** Render a whole synth song (layers included) to stereo. */
-    fun renderSong(song: SynthSong, bpmOverride: Double? = null): FloatArray {
+    @JvmOverloads
+    fun renderSong(
+        song: SynthSong, bpmOverride: Double? = null, tailSec: Double = 2.0
+    ): FloatArray {
         val rawBpm = bpmOverride ?: song.bpm
         val bpm = (if (rawBpm.isFinite()) rawBpm else 140.0).coerceIn(30.0, 300.0)
         val secPerStep = 60.0 / bpm / 4.0
-        val lengthSec = song.lengthSteps.coerceIn(1, 8192) * secPerStep + 2.0
+        val lengthSec = song.lengthSteps.coerceIn(1, 8192) * secPerStep +
+            (if (tailSec.isFinite()) tailSec else 2.0).coerceIn(0.0, 10.0)
         val out = FloatArray((lengthSec * SR).toInt() * 2)
         renderSongInto(out, 0, song, bpm)
         // DC blocker (~8 Hz one-pole): some patches (drones,
         // asymmetric drive) sit off-centre; centre them so
         // synth songs/live notes don't thump or eat headroom.
         var inL = 0f; var outL = 0f; var inR = 0f; var outR = 0f
+        var peak = 0f
         var i = 0
         while (i + 1 < out.size) {
             val l = out[i]; val r = out[i + 1]
             outL = l - inL + 0.999f * outL; inL = l
             outR = r - inR + 0.999f * outR; inR = r
             out[i] = outL; out[i + 1] = outR
+            // Peak in the same pass (3.32): one less whole-buffer
+            // scan per key/song.
+            peak = max(peak, max(abs(outL), abs(outR)))
             i += 2
         }
         // gentle ceiling so stacked layers never clip harshly
-        var peak = 0f
-        for (s in out) peak = max(peak, abs(s))
         if (peak > 0.98f) {
             val g = 0.98f / peak
             for (i in out.indices) out[i] *= g
@@ -3848,6 +3893,16 @@ object DesktopSynth {
             ?.take(LayeredSynth.MAX_LAYERS)
         var lastMidi: Int? = null
         for (note in song.notes.sortedBy { it.startStep }) {
+            // Oscillator budget per key (3.32): layers x chord
+            // notes x unison was unbounded — a 4-layer chord
+            // stack rendered 16 notes x 7 unison x 2 supersaws
+            // per key. Normal sounds stay under the budget and
+            // are unchanged; extreme stacks shed unison first.
+            val totalNotes = if (layers.isNullOrEmpty()) {
+                expandNote(song.patch, note).size
+            } else layers.sumOf { expandNote(it.patch, note).size }
+            val unisonCap = max(1, 28 / max(1, totalNotes))
+            val fxLight = totalNotes >= 8
             if (layers.isNullOrEmpty()) {
                 for (n in expandNote(song.patch, note)) {
                     val p = song.patch.copy().clampAll()
@@ -3859,7 +3914,8 @@ object DesktopSynth {
                         p, n.midi, n.velocity,
                         max(0.05, (if (n.lengthSteps.isFinite()) n.lengthSteps else 1.0)
                             .coerceIn(0.05, 8192.0) * secPerStep), safeBpm,
-                        glideFromMidi = lastMidi
+                        glideFromMidi = lastMidi,
+                        unisonCap = unisonCap, fxLight = fxLight
                     )
                 }
             } else {
@@ -3879,7 +3935,8 @@ object DesktopSynth {
                             p, n.midi + layer.octave * 12, n.velocity,
                             max(0.05, (if (n.lengthSteps.isFinite()) n.lengthSteps else 1.0)
                             .coerceIn(0.05, 8192.0) * secPerStep), safeBpm,
-                            glideFromMidi = lastMidi
+                            glideFromMidi = lastMidi,
+                            unisonCap = unisonCap, fxLight = fxLight
                         )
                     }
                 }
@@ -3888,17 +3945,94 @@ object DesktopSynth {
         }
     }
 
+    // Live-key buffer cache (3.32 stress fix): playing lots of
+    // keys fast used to re-render every key from scratch on the
+    // UI thread — a layered sound took seconds per key on a
+    // weak PC, freezing the app and stacking late buffers into
+    // distortion. Same sound + same key + same tempo now comes
+    // straight from cache. Bounded by entries and total floats;
+    // returned buffers must not be mutated by callers.
+    private val liveCache = LinkedHashMap<String, FloatArray>()
+    private var liveCacheFloats = 0L
+    private const val LIVE_CACHE_MAX_ENTRIES = 48
+    private const val LIVE_CACHE_MAX_FLOATS = 8_000_000L
+
+    private fun liveCacheKey(
+        patch: SynthPatch, layered: LayeredSynth?, midi: Int,
+        velocity: Float, bpm: Double, holdSec: Double
+    ): String {
+        val sb = StringBuilder()
+        sb.append(SynthIO.encodePatch(patch))
+        if (layered != null) for (layer in layered.layers) {
+            sb.append('|').append(SynthIO.encodePatch(layer.patch))
+                .append(',').append(layer.enabled)
+                .append(',').append(layer.volume)
+                .append(',').append(layer.pan)
+                .append(',').append(layer.octave)
+                .append(',').append(layer.zoneLow)
+                .append(',').append(layer.zoneHigh)
+        }
+        sb.append('#').append(midi)
+            .append(',').append(kotlin.math.round(velocity * 20))
+            .append(',').append(kotlin.math.round(bpm * 2))
+            .append(',').append(kotlin.math.round(holdSec * 20))
+        return sb.toString()
+    }
+
     /** One live key hit (with layers/chord/arp) as a stereo buffer. */
     fun renderLiveNote(
         patch: SynthPatch, layered: LayeredSynth?,
         midi: Int, velocity: Float, bpm: Double, holdSec: Double = 1.6
     ): FloatArray {
+        val safeBpm = (if (bpm.isFinite()) bpm else 140.0).coerceIn(30.0, 300.0)
+        val safeHold = (if (holdSec.isFinite()) holdSec else 1.6).coerceIn(0.05, 30.0)
+        val key = liveCacheKey(patch, layered, midi, velocity, safeBpm, safeHold)
+        synchronized(liveCache) { liveCache[key]?.let { return it } }
+        // Buffer only as long as the note can sound (3.32): the
+        // old fixed 64-step song + 2 s tail made every key a
+        // ~7 s buffer to allocate, copy, scan and mix as zeros.
+        var maxRelease = patch.release.coerceIn(0f, 4f).toDouble()
+        if (layered != null) for (layer in layered.layers) {
+            if (layer.enabled) maxRelease = max(
+                maxRelease, layer.patch.release.coerceIn(0f, 4f).toDouble())
+        }
+        val secPerStep = 60.0 / safeBpm / 4.0
+        val steps = max(4, kotlin.math.ceil(
+            (safeHold + maxRelease) / secPerStep).toInt())
         val song = SynthSong(
             patch = patch.copy(),
-            notes = mutableListOf(SynthNote(midi, 0.0, holdSec * bpm / 15.0, velocity)),
-            bpm = bpm, lengthSteps = 64, layered = layered?.copy()
+            notes = mutableListOf(
+                SynthNote(midi, 0.0, safeHold / secPerStep, velocity)),
+            bpm = safeBpm, lengthSteps = steps, layered = layered?.copy()
         )
-        return renderSong(song, bpm)
+        val full = renderSong(song, safeBpm, tailSec = 0.25)
+        // Trim trailing silence (3.32): release tails differ per
+        // layer, so the buffer ends when the sound does.
+        var lastAudible = full.size - 1
+        while (lastAudible > 0 && abs(full[lastAudible]) < 0.0005f) {
+            lastAudible--
+        }
+        val keepFrames = minOf(full.size / 2,
+            lastAudible / 2 + SR / 10)
+        val rendered = if (keepFrames < full.size / 2) {
+            full.copyOf(keepFrames * 2)
+        } else full
+        synchronized(liveCache) {
+            liveCache[key]?.let { return it }
+            liveCache[key] = rendered
+            liveCacheFloats += rendered.size
+            val iter = liveCache.entries.iterator()
+            while (iter.hasNext() &&
+                (liveCache.size > LIVE_CACHE_MAX_ENTRIES ||
+                    liveCacheFloats > LIVE_CACHE_MAX_FLOATS)
+            ) {
+                val e = iter.next()
+                if (e.key == key) break
+                liveCacheFloats -= e.value.size
+                iter.remove()
+            }
+        }
+        return rendered
     }
 
     /** Random sound: a library sound reshaped, never a refusal. */

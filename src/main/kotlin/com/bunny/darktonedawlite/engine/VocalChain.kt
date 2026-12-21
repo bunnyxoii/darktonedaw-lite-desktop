@@ -652,7 +652,7 @@ object VocalChain {
             for (i in stereo.indices) {
                 val x = stereo[i]
                 val wet = when (params.distortionType) {
-                    DistortionType.FUZZ -> kotlin.math.tanh((x * (1f + a * 24f)).toDouble()).toFloat()
+                    DistortionType.FUZZ -> Dsp.fastTanh(x * (1f + a * 24f))
                     DistortionType.HARSH_CLIP -> (x * (1f + a * 14f)).coerceIn(-1f, 1f)
                     DistortionType.BITCRUSH -> {
                         val levels = 64f - a * 56f

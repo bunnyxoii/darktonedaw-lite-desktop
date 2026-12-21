@@ -430,7 +430,7 @@ class LiveVocalProcessor(
                 x -= sibilant * reduction * 3.2f
                 x *= 1f - sDeEss * (deEssEnv * 6f).coerceIn(0f, 0.45f)
             }
-            if (abs(x) > 0.95f) x = (0.95f * tanh(x / 0.95f)).toFloat()
+            if (abs(x) > 0.95f) x = 0.95f * Dsp.fastTanh(x / 0.95f)
 
             // ---- pitch correction (estimate from recent audio, shift live) ----
             if (params.correctionStrength > 0.001f) {
@@ -573,9 +573,8 @@ class LiveVocalProcessor(
 
         if (sScream > 0.001f) {
             for (i in 0 until count) {
-                val driven = tanh(
-                    (screamHp.process(monoDry[i]) * (1f + sScream * 20f))
-                        .toDouble()).toFloat()
+                val driven = Dsp.fastTanh(
+                    screamHp.process(monoDry[i]) * (1f + sScream * 20f))
                 mixMonoAt(i, driven * sScream * 0.65f, 1f, 0f)
             }
         }
@@ -610,7 +609,7 @@ class LiveVocalProcessor(
                 val idx = outOffset * 2 + i
                 val x = out[idx]
                 val wet = when (params.distortionType) {
-                    DistortionType.FUZZ -> tanh((x * (1f + a * 24f)).toDouble()).toFloat()
+                    DistortionType.FUZZ -> Dsp.fastTanh(x * (1f + a * 24f))
                     DistortionType.HARSH_CLIP -> (x * (1f + a * 14f)).coerceIn(-1f, 1f)
                     DistortionType.BITCRUSH -> {
                         val levels = 64f - a * 56f
@@ -620,7 +619,7 @@ class LiveVocalProcessor(
                         val y = x * (1f + a * 4f)
                         1f - abs(((y + 1f) % 4f + 4f) % 4f - 2f)
                     }
-                    DistortionType.TUBE -> tanh((x * (1f + a * 3f)).toDouble()).toFloat()
+                    DistortionType.TUBE -> Dsp.fastTanh(x * (1f + a * 3f))
                     else -> Dsp.drive(x, a * 0.85f)
                 }
                 out[idx] = x * (1f - a * 0.7f) + wet * a * 0.7f

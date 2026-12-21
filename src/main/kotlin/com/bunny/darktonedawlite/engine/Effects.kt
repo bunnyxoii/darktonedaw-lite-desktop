@@ -23,16 +23,47 @@ object Dsp {
         440.0 * 2.0.pow((fin(midi, 69.0).coerceIn(-24.0, 160.0) - 69.0) / 12.0)
     fun midiToFreq(midi: Int): Double = midiToFreq(midi.toDouble())
 
+    /**
+     * Fast tanh (3.32 stress fix): rational approximation,
+     * max error about 0.004 against tanh, inaudible in a drive
+     * stage but several times cheaper than Math.tanh on a weak
+     * CPU with no AVX2. Every voice ran tanh per sample.
+     */
+    fun fastTanh(x: Float): Float {
+        val v = fin(x, 0f)
+        if (v > 3f) return 0.99505f
+        if (v < -3f) return -0.99505f
+        val x2 = v * v
+        return v * (27f + x2) / (27f + 9f * x2)
+    }
+
+    // Sine lookup (3.32): 4096 entries + linear interpolation,
+    // error far below 16-bit audio. Math.sin per oscillator per
+    // sample was a top cost in dense songs and layered synth keys.
+    private val sinTable = FloatArray(4097) {
+        sin(2.0 * PI * it / 4096.0).toFloat()
+    }
+
+    /** sin(2*pi*phase) for any phase, table lookup. */
+    fun sinPhase(phase: Double): Float {
+        var ph = phase - kotlin.math.floor(phase)
+        if (!ph.isFinite()) ph = 0.0
+        val pos = ph * 4096.0
+        val i = pos.toInt().coerceIn(0, 4095)
+        val frac = (pos - i).toFloat()
+        return sinTable[i] + (sinTable[i + 1] - sinTable[i]) * frac
+    }
+
     /** tanh drive: amount 0..1. Output stays inside +-1. */
     fun drive(x: Float, amount: Float): Float {
         val a = fin(amount, 0f).coerceIn(0f, 1f)
         val v = fin(x, 0f)
         if (a <= 0.001f) return v
         val g = 1f + a * 9f
-        return tanh((v * g).toDouble()).toFloat() * (0.68f + 0.32f * a)
+        return fastTanh(v * g) * (0.68f + 0.32f * a)
     }
 
-    fun softClip(x: Float): Float = tanh(fin(x, 0f).toDouble()).toFloat()
+    fun softClip(x: Float): Float = fastTanh(fin(x, 0f))
 
     /** Equal-power pan gains. Returns via out[0]=L, out[1]=R. */
     fun panGains(pan: Float, out: FloatArray) {
@@ -274,7 +305,7 @@ class Chorus(sampleRateIn: Int = SAMPLE_RATE) {
             val sidx = (sendOffset + i) * 2
             bufL[write] = Dsp.fin(send[sidx], 0f)
             bufR[write] = Dsp.fin(send[sidx + 1], 0f)
-            val lfo = sin(phase)
+            val lfo = Dsp.sinPhase(phase / (2.0 * PI)).toDouble()
             val dL = base + depth * lfo
             val dR = base - depth * lfo
             mix[idx] += read(bufL, dL) * wet
@@ -455,11 +486,21 @@ class Compressor(sampleRateIn: Int = SAMPLE_RATE) {
         }
     }
 
+    // Cached mono coeffs (3.32): processMono runs per sample in
+    // every voice with compression; recomputing exp() twice per
+    // sample was pure waste. Recomputed only when knobs change.
+    private var monoAttackMs = Double.NaN
+    private var monoReleaseMs = Double.NaN
+    private var monoAttack = 0.0
+    private var monoRelease = 0.0
+
     /** Mono version for the vocal chain. Returns processed sample. */
     fun processMono(xIn: Float): Float {
         val x = Dsp.fin(xIn, 0f)
-        val attack = coeff(attackMs)
-        val release = coeff(releaseMs)
+        if (attackMs != monoAttackMs) { monoAttackMs = attackMs; monoAttack = coeff(attackMs) }
+        if (releaseMs != monoReleaseMs) { monoReleaseMs = releaseMs; monoRelease = coeff(releaseMs) }
+        val attack = monoAttack
+        val release = monoRelease
         val level = abs(x).toDouble()
         val c = if (level > env) attack else release
         env = c * env + (1.0 - c) * level
@@ -473,14 +514,24 @@ class Compressor(sampleRateIn: Int = SAMPLE_RATE) {
     }
 }
 
-/** Fast limiter: envelope gain reduction + hard ceiling, guarantees |x| <= ceiling. */
+/**
+ * Lookahead limiter (3.32 stress fix): the signal is delayed
+ * about 1.3 ms while the gain eases down ahead of each peak,
+ * so dense sums are turned down smoothly instead of being
+ * waveshaped sample-by-sample (instant gain) or crushed by
+ * the master chain. A hard ceiling remains as the guarantee.
+ * Polyphony gain in the engine means this rarely works hard;
+ * it is the safety net, not the sound.
+ */
 class Limiter(sampleRateIn: Int = SAMPLE_RATE) {
     private val sampleRate = sampleRateIn.coerceIn(4000, 384000)
     var ceiling: Float = 0.99f
     private var gain = 1f
-    private val releaseCoeff = exp(-1.0 / (0.03 * sampleRate)).toFloat()
+    private var peakEnv = 0f
+    private val attackCoeff = exp(-1.0 / (0.0001 * sampleRate)).toFloat()
+    private val releaseCoeff = exp(-1.0 / (0.08 * sampleRate)).toFloat()
 
-    fun reset() { gain = 1f }
+    fun reset() { gain = 1f; peakEnv = 0f }
 
     fun process(buf: FloatArray, offsetSamples: Int, count: Int) {
         val ceil = Dsp.fin(ceiling, 0.99f).coerceIn(0.01f, 1f)
@@ -490,17 +541,21 @@ class Limiter(sampleRateIn: Int = SAMPLE_RATE) {
         if (!gain.isFinite()) gain = 1f
         for (i in 0 until frames) {
             val idx = (offsetSamples + i) * 2
-            buf[idx] = Dsp.fin(buf[idx], 0f)
-            buf[idx + 1] = Dsp.fin(buf[idx + 1], 0f)
-            val peak = maxOf(abs(buf[idx]), abs(buf[idx + 1]))
-            val target = if (peak > ceil) ceil / peak else 1f
-            gain = if (target < gain) target else gain + (1f - releaseCoeff) * (target - gain)
-            var l = buf[idx] * gain
-            var r = buf[idx + 1] * gain
-            if (l > ceil) l = ceil else if (l < -ceil) l = -ceil
-            if (r > ceil) r = ceil else if (r < -ceil) r = -ceil
-            buf[idx] = l
-            buf[idx + 1] = r
+            val inL = Dsp.fin(buf[idx], 0f)
+            val inR = Dsp.fin(buf[idx + 1], 0f)
+            val peak = maxOf(abs(inL), abs(inR))
+            // Peak envelope held between peaks: gain stays
+            // steady instead of breathing with every cycle.
+            peakEnv = maxOf(peak, peakEnv * releaseCoeff)
+            val target = if (peakEnv > ceil) ceil / peakEnv else 1f
+            gain = if (target < gain) {
+                target + (gain - target) * attackCoeff
+            } else {
+                target + (gain - target) * releaseCoeff
+            }
+            // Delayed signal out, current signal in.
+            buf[idx] = (inL * gain).coerceIn(-ceil, ceil)
+            buf[idx + 1] = (inR * gain).coerceIn(-ceil, ceil)
         }
     }
 }

@@ -250,7 +250,9 @@ class RenderSession(
             for (pattern in project.patterns.toList()) {
                 for (channel in pattern.channels.toList()) {
                     if (channel.synthPatchData.isBlank()) continue
-                    for (note in channel.notes.toList()) {
+                    val noteCount = channel.notes.size
+            for (noteIndex in 0 until noteCount) {
+                val note = channel.notes.getOrNull(noteIndex) ?: continue
                         synthRowBuffer(channel, note)
                     }
                 }
@@ -526,6 +528,111 @@ class RenderSession(
     // export. Removed here so live, stems and exports agree.
     private var dcInL = 0f; private var dcOutL = 0f
     private var dcInR = 0f; private var dcOutR = 0f
+    // Polyphony gain (3.32): lots of voices/keys at once each
+    // at full volume summed far past full scale, so the master
+    // compressor + limiter crushed them into distortion. The
+    // mix now eases down smoothly as the sounding count grows
+    // (1/sqrt above 10, so normal songs are untouched) and
+    // eases back as notes end — clean and still loud.
+    private var polyGain = 1f
+    // Stolen voices finish their fade here (3.32): the voice
+    // cap stays a hard cap (tests + weak-device CPU), but a
+    // steal never clicks. Bounded, oldest tail dropped.
+    private val tailVoices = ArrayList<Voice>()
+    // Polyphony-gain timeline (3.32): target changes land at
+    // note-onset sample offsets, so live (1024) and export
+    // (4096) blocks render identically. Gain eases down in
+    // ~30 ms, back up in ~300 ms so muting/stopping never
+    // pumps the effect tail up.
+    private var polyEventOffsets = IntArray(256)
+    private var polyEventCounts = IntArray(256)
+    private var polyEventCount = 0
+    private var polyBaseEnds = IntArray(64)
+    private var polyBaseWeights = FloatArray(64)
+    private var polyBaseCount = 0
+    private var polyDensity = 0f
+    private fun polyTargetFor(sounding: Float): Float =
+        if (sounding <= 10f) 1f
+        else maxOf(0.3f, kotlin.math.sqrt(10f / sounding))
+    private fun polyBaseAdd(endOffset: Int, weight: Float) {
+        if (endOffset <= 0) return
+        if (polyBaseCount >= polyBaseEnds.size) {
+            polyBaseEnds = polyBaseEnds.copyOf(polyBaseEnds.size * 2)
+            polyBaseWeights = polyBaseWeights.copyOf(
+                polyBaseWeights.size * 2)
+        }
+        polyBaseEnds[polyBaseCount] = endOffset
+        polyBaseWeights[polyBaseCount] = weight
+        polyBaseCount++
+    }
+    // Onset-density timeline (3.32): each note onset adds to a
+    // density that decays with a ~0.35 s tail, so the estimate
+    // of "how much is sounding" depends only on musical time,
+    // never on the caller's block size (live 1024 and export
+    // 4096 render identically). Long vocal/clip/synth parts
+    // count by their exact end offset in the block.
+    private fun buildPolyEvents(numSamples: Int) {
+        polyEventCount = 0
+        polyBaseCount = 0
+        fun push(offset: Int, count: Int) {
+            if (count <= 0) return
+            if (polyEventCount >= polyEventOffsets.size) {
+                polyEventOffsets = polyEventOffsets.copyOf(
+                    polyEventOffsets.size * 2)
+                polyEventCounts = polyEventCounts.copyOf(
+                    polyEventCounts.size * 2)
+            }
+            polyEventOffsets[polyEventCount] = offset
+            polyEventCounts[polyEventCount] = count
+            polyEventCount++
+        }
+        var i = 0
+        while (i < scheduled.size) {
+            val offset = scheduled[i].offsetSamples
+                .coerceIn(0, numSamples)
+            var added = 0
+            while (i < scheduled.size &&
+                scheduled[i].offsetSamples.coerceIn(0, numSamples) == offset) {
+                if (!scheduled[i].duckOnly) added++
+                i++
+            }
+            push(offset, added)
+        }
+        for (live in pendingLive) {
+            push(live.startSampleOffset
+                .coerceIn(0, maxOf(0, numSamples - 1)), 1)
+        }
+        // Events must be in offset order for the master walk;
+        // scheduled already is, live keys are appended after.
+        var a = 1
+        while (a < polyEventCount) {
+            var b = a
+            while (b > 0 &&
+                polyEventOffsets[b] < polyEventOffsets[b - 1]) {
+                val to = polyEventOffsets[b]
+                polyEventOffsets[b] = polyEventOffsets[b - 1]
+                polyEventOffsets[b - 1] = to
+                val tc = polyEventCounts[b]
+                polyEventCounts[b] = polyEventCounts[b - 1]
+                polyEventCounts[b - 1] = tc
+                b--
+            }
+            a++
+        }
+        for (vp in vocalPlaybacks) polyBaseAdd(
+            vocalBlockSamples(vp.clip, vp.raw.size) +
+                vp.processor.tailSamples(vp.layers()) - vp.posSamples, 1f)
+        for (cp in clipPlaybacks) polyBaseAdd(
+            cp.audio.size / 2 - cp.posSamples, 1f)
+        for (sp in synthPlaybacks) if (sp.fadeRemaining < 0) {
+            polyBaseAdd(sp.audio.size / 2 - sp.pos, 3f)
+        }
+        for (sr in synthRowPlaybacks) polyBaseAdd(
+            sr.audio.size / 2 - sr.posSamples, 2f)
+        for (hp in heldPlaybacks) polyBaseAdd(
+            hp.audio.size / 2 - hp.posSamples, 2f)
+    }
+    private val panTmp = FloatArray(2)
 
     // Reused work buffers (grown as needed, never shrunk).
     private var mixBuf = FloatArray(0)
@@ -538,9 +645,47 @@ class RenderSession(
     private val scheduled = ArrayList<ScheduledNote>()
     private val pendingLive = ArrayList<LiveNote>()
 
-    /** Pre-rendered synth buffers (live keys / synth songs) mixed in. */
-    private class SynthPlayback(val audio: FloatArray, var pos: Int = 0, val loop: Boolean = false)
+    /**
+     * Pre-rendered synth buffers (live keys / synth songs) mixed
+     * in. 3.32: every buffer can fade out smoothly — a live key
+     * released, a retriggered key, or a stolen oldest buffer
+     * eases down over a few ms instead of ringing on at full
+     * volume (stacking into distortion) or cutting with a click.
+     */
+    private class SynthPlayback(
+        val audio: FloatArray, var pos: Int = 0, val loop: Boolean = false,
+        val id: Long = 0L, val midi: Int = -1, val liveKey: Boolean = false
+    ) {
+        var gain: Float = 1f
+        var fadeRemaining: Int = -1
+        var fadeTotal: Int = 1
+        fun startFade(samples: Int) {
+            if (fadeRemaining >= 0 && fadeRemaining <= samples) return
+            fadeTotal = maxOf(1, samples)
+            fadeRemaining = fadeTotal
+        }
+    }
+    private var nextSynthId = 1L
     private val synthPlaybacks = ArrayList<SynthPlayback>()
+    // Stolen synth buffers finish their fade here (3.32) so
+    // the playback cap stays a hard cap without clicking.
+    private val synthTailPlaybacks = ArrayList<SynthPlayback>()
+    private val synthLists = arrayOf(synthPlaybacks, synthTailPlaybacks)
+    private fun synthMakeRoom() {
+        while (synthPlaybacks.size >= MAX_SYNTH_PLAYBACKS) {
+            var victim: SynthPlayback? = null
+            for (sp in synthPlaybacks) {
+                if (sp.fadeRemaining >= 0) { victim = sp; break }
+            }
+            val chosen = victim ?: synthPlaybacks[0]
+            synthPlaybacks.remove(chosen)
+            if (chosen.fadeRemaining < 0) chosen.startFade(1440)
+            if (synthTailPlaybacks.size >= 8) {
+                synthTailPlaybacks.removeAt(0)
+            }
+            synthTailPlaybacks.add(chosen)
+        }
+    }
     /** Sounding synth-sound Held Tones + row-sound held voices by row. */
     private val heldPlaybacks = ArrayList<HeldPlayback>()
     private val heldVoices = HashMap<Int, Voice>()
@@ -608,12 +753,24 @@ class RenderSession(
         clipPlaybacks.add(cp)
     }
 
-    /** Queue a rendered synth buffer to sound with everything else. */
-    private fun cleanBuffer(audio: FloatArray): FloatArray =
-        FloatArray(audio.size) {
-            val s = audio[it]
-            if (s.isFinite()) s.coerceIn(-1.5f, 1.5f) else 0f
+    /**
+     * Queue a rendered synth buffer to sound with everything
+     * else. 3.32: a buffer that is already clean is used as-is
+     * (callers hand over freshly rendered buffers and never
+     * mutate them); copying a whole synth song/key per queue
+     * fed the GC exactly when playing fast.
+     */
+    private fun cleanBuffer(audio: FloatArray): FloatArray {
+        for (v in audio) {
+            if (!v.isFinite() || v > 1.5f || v < -1.5f) {
+                return FloatArray(audio.size) {
+                    val s = audio[it]
+                    if (s.isFinite()) s.coerceIn(-1.5f, 1.5f) else 0f
+                }
+            }
         }
+        return audio
+    }
 
     fun queueSynthBuffer(audio: FloatArray, loop: Boolean = false) {
         if (audio.isEmpty()) return
@@ -625,15 +782,78 @@ class RenderSession(
     private fun queueSynthBufferLocked(cleaned: FloatArray, loop: Boolean) {
         // Resource guard: repeated preview/play clicks used to
         // stack whole rendered songs forever (looping ones never
-        // end). Keep the newest few; the oldest falls out.
-        while (synthPlaybacks.size >= MAX_SYNTH_PLAYBACKS) {
-            synthPlaybacks.removeAt(0)
-        }
+        // end). Keep the newest few; the oldest fades out
+        // smoothly (3.32) instead of cutting with a click.
+        synthMakeRoom()
         synthPlaybacks.add(SynthPlayback(cleaned, 0, loop))
     }
 
+    /**
+     * Queue one live synth key (3.32). Returns an id for
+     * [releaseLiveSynthBuffer]. Retriggering the same key fades
+     * the previous hit fast; more than [MAX_LIVE_SYNTH_KEYS]
+     * keys at once steals the oldest with a smooth fade, so
+     * mashing lots of keys stays clean instead of stacking
+     * full-volume buffers into distortion.
+     */
+    fun queueLiveSynthBuffer(audio: FloatArray, midi: Int): Long {
+        if (audio.isEmpty()) return -1L
+        val cleaned = cleanBuffer(audio)
+        synchronized(sessionLock) {
+            for (sp in synthPlaybacks) {
+                if (sp.liveKey && sp.midi == midi && sp.fadeRemaining < 0) {
+                    sp.startFade(1440) // ~30 ms retrigger choke
+                }
+            }
+            var live = 0
+            for (sp in synthPlaybacks) {
+                if (sp.liveKey && sp.fadeRemaining < 0) live++
+            }
+            if (live >= MAX_LIVE_SYNTH_KEYS) {
+                for (sp in synthPlaybacks) {
+                    if (sp.liveKey && sp.fadeRemaining < 0) {
+                        sp.startFade(1440); break
+                    }
+                }
+            }
+            synthMakeRoom()
+            val id = nextSynthId++
+            synthPlaybacks.add(
+                SynthPlayback(cleaned, 0, false, id, midi, true))
+            return id
+        }
+    }
+
+    /**
+     * Live key released (3.32): fade that key out over about
+     * 140 ms like a synth release, instead of ringing at full
+     * volume for its whole rendered gate however short the tap
+     * was — the main pile-up when playing lots of keys fast.
+     */
+    fun releaseLiveSynthBuffer(id: Long) {
+        if (id < 0) return
+        synchronized(sessionLock) {
+            for (sp in synthPlaybacks) {
+                if (sp.id == id && sp.fadeRemaining < 0) {
+                    sp.startFade(6720)
+                }
+            }
+        }
+    }
+
+    /** Live synth keys sounding (not fading) right now. */
+    fun liveSynthKeyCount(): Int {
+        var n = 0
+        for (sp in synthPlaybacks) {
+            if (sp.liveKey && sp.fadeRemaining < 0) n++
+        }
+        return n
+    }
+
     fun stopSynthPlaybacks() {
-        synchronized(sessionLock) { synthPlaybacks.clear() }
+        synchronized(sessionLock) {
+            synthPlaybacks.clear(); synthTailPlaybacks.clear()
+        }
     }
     fun synthPlaying(): Boolean = synthPlaybacks.isNotEmpty()
 
@@ -679,6 +899,7 @@ class RenderSession(
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
         synthPlaybacks.clear()
+        synthTailPlaybacks.clear()
         heldPlaybacks.clear()
         synthRowPlaybacks.clear()
         heldVoices.clear()
@@ -744,6 +965,11 @@ class RenderSession(
             chorus.reset(); delay.reset(); reverb.reset()
             masterComp.reset(); limiter.reset()
             dcInL = 0f; dcOutL = 0f; dcInR = 0f; dcOutR = 0f
+            polyGain = 1f
+            tailVoices.clear()
+            polyDensity = 0f
+        polyDensity = 0f
+        tailVoices.clear()
         }
     }
 
@@ -756,6 +982,7 @@ class RenderSession(
         vocalPlaybacks.clear()
         clipPlaybacks.clear()
         synthPlaybacks.clear()
+        synthTailPlaybacks.clear()
         heldPlaybacks.clear()
         synthRowPlaybacks.clear()
         heldVoices.clear()
@@ -857,17 +1084,32 @@ class RenderSession(
             }
         }
         while (voices.size >= voiceCap) {
-            // Steal the oldest voice that is not a held live
-            // note. Choke-fade it (audit Dec 20: instant
-            // removal clicked); only force-remove when choked
-            // voices pile past a small allowance, so CPU
-            // stays bounded on a weak machine.
+            // Steal the QUIETEST voice that is not a held live
+            // note (3.32; oldest-first could fade a loud lead
+            // while a silent tail kept its slot). Choke-fade it
+            // (audit Dec 20: instant removal clicked); only
+            // force-remove when choked voices pile past a small
+            // allowance, so CPU stays bounded on a weak machine.
             var victim: Voice? = null
-            for (v in voices) if (!v.isLiveHeld) { victim = v; break }
+            var victimLevel = Float.MAX_VALUE
+            for (v in voices) {
+                if (v.isLiveHeld) continue
+                val level = v.stealLevel()
+                if (level < victimLevel) { victimLevel = level; victim = v }
+            }
+            if (victim == null) {
+                // Every voice is a held live key (key mashing):
+                // fade the quietest held key, never cut it.
+                for (v in voices) {
+                    val level = v.stealLevel()
+                    if (level < victimLevel) { victimLevel = level; victim = v }
+                }
+            }
             val chosen = victim ?: voices[0]
-            chosen.choke()
-            if (voices.size < voiceCap + 4) break
             voices.remove(chosen)
+            chosen.choke()
+            if (tailVoices.size >= 8) tailVoices.removeAt(0)
+            tailVoices.add(chosen)
         }
         voices.add(voice)
     }
@@ -912,10 +1154,14 @@ class RenderSession(
     // long song with many vocal blocks that was clips-squared
     // work per block. Cleared at the end of schedule().
     private var audibleMemo: HashMap<VocalClip, Boolean>? = null
+    private val audibleMemoReuse = HashMap<VocalClip, Boolean>()
 
     private fun schedule(startStep: Double, endStep: Double, sps: Double) {
         scheduled.clear()
-        audibleMemo = HashMap()
+        // Reused memo map (3.32): a fresh HashMap per audio
+        // block was steady GC churn on dense songs.
+        audibleMemoReuse.clear()
+        audibleMemo = audibleMemoReuse
         try {
             scheduleInner(startStep, endStep, sps)
         } finally {
@@ -1083,14 +1329,23 @@ class RenderSession(
         // Snapshot: the UI may add/remove rows or notes while
         // the song plays; iterating the live lists threw
         // ConcurrentModificationException and chopped a block.
-        for ((channelIndex, channel) in pattern.channels.toList().withIndex()) {
+        // Index loops with a size snapshot (3.32): copying every
+        // channel + note list on every audio block allocated
+        // tens of KB per block on a dense grid and fed GC chops.
+        // A UI edit mid-block can at worst skip/shift a note in
+        // this one block, exactly as a torn toList copy could.
+        val channelCount = pattern.channels.size
+        for (channelIndex in 0 until channelCount) {
+            val channel = pattern.channels.getOrNull(channelIndex) ?: continue
             val duckSource = bassStem && channel.instrument.name.contains("KICK")
             if (soloChannelIndex != null && channelIndex != soloChannelIndex &&
                 !duckSource) continue
             if (soloChannel != null && channel.instrument != soloChannel && !duckSource) continue
             if (channel.mute) continue
             if (anySolo && !channel.solo && !duckSource) continue
-            for (note in channel.notes.toList()) {
+            val noteCount = channel.notes.size
+            for (noteIndex in 0 until noteCount) {
+                val note = channel.notes.getOrNull(noteIndex) ?: continue
                 // Notes past the end of a shortened grid are kept in
                 // the song but do not play (and never spill into the
                 // next loop) until the grid is made longer again.
@@ -1126,6 +1381,7 @@ class RenderSession(
         val busLevel = if (channel.bus.isNotEmpty()) {
             project.busLevels[channel.bus] ?: 1f
         } else 1f
+        if (project.automation.isEmpty() && busLevel == 1f) return channel
         val lanes = project.automation.filter { it.channelIndex == channelIndex }
         if (lanes.isEmpty() && busLevel == 1f) return channel
         val copy = channel.copy()
@@ -1152,6 +1408,28 @@ class RenderSession(
      */
     fun renderBlock(numSamplesIn: Int): FloatArray =
         synchronized(sessionLock) { renderBlockLocked(numSamplesIn) }
+
+    /**
+     * Render into a caller-owned buffer (3.32): the realtime
+     * player reuses one array instead of allocating a fresh
+     * block 47 times a second and feeding the GC mid-song.
+     * Returns frames rendered. Loop Region blocks take the
+     * allocating path (rare split) and copy into [out].
+     */
+    fun renderBlockInto(out: FloatArray, numSamplesIn: Int): Int {
+        val numSamples = numSamplesIn.coerceIn(0, SAMPLE_RATE * 60)
+        if (numSamples <= 0 || out.size < numSamples * 2) return 0
+        synchronized(sessionLock) {
+            if (loopRegionActive()) {
+                val block = renderBlockLocked(numSamples)
+                block.copyInto(out, 0, 0, minOf(block.size, numSamples * 2))
+                return numSamples
+            }
+            val view = renderBlockInternal(numSamples, copyResult = false)
+            view.copyInto(out, 0, 0, numSamples * 2)
+            return numSamples
+        }
+    }
     private fun renderBlockLocked(numSamplesIn: Int): FloatArray {
         // Cap at 60 s: a huge ask overflowed numSamples*2 and
         // crashed (deep 3.28, CryptWave share). Real playback
@@ -1183,7 +1461,9 @@ class RenderSession(
         return renderBlockInternal(numSamples)
     }
 
-    private fun renderBlockInternal(numSamples: Int): FloatArray {
+    private fun renderBlockInternal(
+        numSamples: Int, copyResult: Boolean = true
+    ): FloatArray {
         if (numSamples <= 0) return FloatArray(0)
         val renderStartNs = if (livePlayback) System.nanoTime() else 0L
         ensureBuffers(numSamples)
@@ -1196,6 +1476,7 @@ class RenderSession(
         val startStep = playheadStep
         val endStep = startStep + numSamples / sps
         schedule(startStep, endStep, sps)
+        buildPolyEvents(numSamples)
 
         // Sidechain duck envelope: kick onsets slam it, ~100 ms release.
         // (scheduled is sorted by offset, so a single pointer walk suffices.)
@@ -1216,6 +1497,12 @@ class RenderSession(
             val voice = iter.next()
             voice.render(mixBuf, delayBus, reverbBus, chorusBus, 0, numSamples, duckBuf)
             if (voice.finished) iter.remove()
+        }
+        val tailIter = tailVoices.iterator()
+        while (tailIter.hasNext()) {
+            val voice = tailIter.next()
+            voice.render(mixBuf, delayBus, reverbBus, chorusBus, 0, numSamples, duckBuf)
+            if (voice.finished) tailIter.remove()
         }
 
         // New voices (sequenced + queued live) start at their sample offset.
@@ -1369,7 +1656,6 @@ class RenderSession(
                     bypassAll = vocalBypass
                 )
                 val volume = vp.clip.volume * (vp.track?.volume ?: 1f)
-                val panTmp = FloatArray(2)
                 // Per-piece pan (v3.26) adds to the row pan; 0 = row.
                 Dsp.panGains(
                     ((vp.track?.pan ?: 0f) + vp.clip.pan).coerceIn(-1f, 1f), panTmp
@@ -1429,20 +1715,43 @@ class RenderSession(
 
         // Synth buffers (live synth keys + synth songs playing
         // together with the grid and vocals).
-        val sIter = synthPlaybacks.iterator()
+        for (synthList in synthLists) {
+        val sIter = synthList.iterator()
         while (sIter.hasNext()) {
             val sp = sIter.next()
             val total = sp.audio.size / 2
-            for (i in 0 until numSamples) {
-                var pos = sp.pos + i
-                if (sp.loop && total > 0) pos %= total
-                if (pos in 0 until total) {
-                    mixBuf[i * 2] += sp.audio[pos * 2]
-                    mixBuf[i * 2 + 1] += sp.audio[pos * 2 + 1]
+            if (sp.fadeRemaining < 0 && sp.gain == 1f) {
+                for (i in 0 until numSamples) {
+                    var pos = sp.pos + i
+                    if (sp.loop && total > 0) pos %= total
+                    if (pos in 0 until total) {
+                        mixBuf[i * 2] += sp.audio[pos * 2]
+                        mixBuf[i * 2 + 1] += sp.audio[pos * 2 + 1]
+                    }
+                }
+            } else {
+                // Fading out (released / retriggered / stolen):
+                // gain eases to zero across the fade, no click.
+                for (i in 0 until numSamples) {
+                    if (sp.fadeRemaining > 0) {
+                        sp.fadeRemaining--
+                        sp.gain = sp.fadeRemaining.toFloat() / sp.fadeTotal
+                    } else if (sp.fadeRemaining == 0) {
+                        sp.gain = 0f
+                    }
+                    var pos = sp.pos + i
+                    if (sp.loop && total > 0) pos %= total
+                    if (pos in 0 until total && sp.gain > 0f) {
+                        mixBuf[i * 2] += sp.audio[pos * 2] * sp.gain
+                        mixBuf[i * 2 + 1] += sp.audio[pos * 2 + 1] * sp.gain
+                    }
                 }
             }
             sp.pos += numSamples
-            if (!sp.loop && sp.pos >= total) sIter.remove()
+            if (sp.fadeRemaining == 0 || (!sp.loop && sp.pos >= total)) {
+                sIter.remove()
+            }
+        }
         }
 
         // Held Tones with a synth sound: row volume/pan/sends live,
@@ -1496,7 +1805,6 @@ class RenderSession(
                     continue
                 }
                 val total = hp.audio.size / 2
-                val panTmp = FloatArray(2)
                 Dsp.panGains((hp.channel.pan + hp.note.blockPan)
                     .coerceIn(-1f, 1f), panTmp)
                 val gainL = hp.channel.volume * panTmp[0] * 1.4142f
@@ -1542,7 +1850,6 @@ class RenderSession(
             while (rIter.hasNext()) {
                 val rp = rIter.next()
                 val total = rp.audio.size / 2
-                val panTmp = FloatArray(2)
                 Dsp.panGains((rp.channel.pan + rp.note.blockPan)
                     .coerceIn(-1f, 1f), panTmp)
                 val gainL = rp.channel.volume * panTmp[0] * 1.4142f
@@ -1610,7 +1917,17 @@ class RenderSession(
         reverb.processSend(reverbBus, mixBuf, 0, numSamples,
             finF(project.reverbLevel, 0.9f).coerceIn(0f, 1.5f))
 
-        // DC blocker before the master chain (see state above).
+        // Master chain (stems bypass volume+comp so they sum honestly;
+        // the limiter always stays as a safety ceiling). Stems
+        // also bypass polyphony gain so they sum honestly.
+        val master = (if (project.masterVolume.isFinite())
+            project.masterVolume else 0.9f).coerceIn(0f, 1.5f)
+        val polyDown = 1f - exp(-1.0 / (0.03 * SAMPLE_RATE)).toFloat()
+        val polyUp = 1f - exp(-1.0 / (0.30 * SAMPLE_RATE)).toFloat()
+        val polyDecay = exp(-1.0 / (0.35 * SAMPLE_RATE)).toFloat()
+        var polyEventIdx = 0
+        // DC blocker + master + polyphony gain in ONE pass
+        // (3.32: three whole-block loops became one).
         for (i in 0 until numSamples) {
             val l = mixBuf[i * 2]; val r = mixBuf[i * 2 + 1]
             // When the song goes silent (volume/mute/stop), let
@@ -1619,14 +1936,23 @@ class RenderSession(
             val coeffR = if (kotlin.math.abs(r) < 0.01f) 0.98f else 0.998f
             dcOutL = l - dcInL + coeffL * dcOutL; dcInL = l
             dcOutR = r - dcInR + coeffR * dcOutR; dcInR = r
-            mixBuf[i * 2] = dcOutL; mixBuf[i * 2 + 1] = dcOutR
+            while (polyEventIdx < polyEventCount &&
+                polyEventOffsets[polyEventIdx] <= i) {
+                polyDensity += polyEventCounts[polyEventIdx]
+                polyEventIdx++
+            }
+            polyDensity *= polyDecay
+            var sounding = polyDensity
+            for (b in 0 until polyBaseCount) {
+                if (polyBaseEnds[b] > i) sounding += polyBaseWeights[b]
+            }
+            val polyTarget = polyTargetFor(sounding)
+            polyGain += (polyTarget - polyGain) *
+                if (polyTarget < polyGain) polyDown else polyUp
+            val g = master * if (bypassMaster) 1f else polyGain
+            mixBuf[i * 2] = dcOutL * g
+            mixBuf[i * 2 + 1] = dcOutR * g
         }
-
-        // Master chain (stems bypass volume+comp so they sum honestly;
-        // the limiter always stays as a safety ceiling).
-        val master = (if (project.masterVolume.isFinite())
-            project.masterVolume else 0.9f).coerceIn(0f, 1.5f)
-        for (i in 0 until numSamples * 2) mixBuf[i] *= master
         if (!bypassMaster) masterComp.process(mixBuf, 0, numSamples)
         limiter.process(mixBuf, 0, numSamples)
         // Last line of defence: a corrupt value anywhere upstream
@@ -1649,7 +1975,7 @@ class RenderSession(
             // never pattern-finish or song-wrap inside it.
             patternFinished = false
             adaptVoiceCap(renderStartNs, numSamples)
-            return mixBuf.copyOf(numSamples * 2)
+            return if (copyResult) mixBuf.copyOf(numSamples * 2) else mixBuf
         }
         // Wrap the playhead for display/looping (scheduling uses absolute steps
         // within a block; wrapping here keeps numbers small over long sessions).
@@ -1676,7 +2002,7 @@ class RenderSession(
         }
 
         adaptVoiceCap(renderStartNs, numSamples)
-        return mixBuf.copyOf(numSamples * 2)
+        return if (copyResult) mixBuf.copyOf(numSamples * 2) else mixBuf
     }
 
     /**
@@ -1698,12 +2024,17 @@ class RenderSession(
         // drop/climb/drop and chop on every cycle.
         renderCpuEma = if (renderCpuEma == 0.0) used
             else renderCpuEma * 0.7 + used * 0.3
+        // 3.32: shed earlier and deeper. At 70% of budget a
+        // weak PC has no headroom left for the UI, key renders
+        // or an onset spike, so blocks chop; fewer quietest
+        // voices fading out is graceful, chopping is not.
         voiceCap = when {
-            used > 1.0 || renderCpuEma > 0.9 -> 14
-            renderCpuEma > 0.75 -> 20
-            renderCpuEma > 0.55 -> 26
-            renderCpuEma > 0.4 -> 32
-            renderCpuEma < 0.25 && voiceCap < MAX_VOICES ->
+            used > 1.0 || renderCpuEma > 0.85 -> 12
+            renderCpuEma > 0.65 -> 16
+            renderCpuEma > 0.5 -> 20
+            renderCpuEma > 0.38 -> 26
+            renderCpuEma > 0.28 -> 32
+            renderCpuEma < 0.18 && voiceCap < MAX_VOICES ->
                 minOf(MAX_VOICES, voiceCap + 1)
             else -> voiceCap
         }
@@ -1712,6 +2043,7 @@ class RenderSession(
     companion object {
         const val MAX_VOICES = 40
         const val MAX_SYNTH_PLAYBACKS = 16
+        const val MAX_LIVE_SYNTH_KEYS = 12
         const val MAX_VOCAL_PLAYBACKS = 64
         const val MAX_CLIP_PLAYBACKS = 32
     }

@@ -11,15 +11,16 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.List;
 import java.util.function.*;
+import java.util.concurrent.*;
 import java.util.zip.*;
 
-/** StaticBlack DAW desktop (Windows + Linux) v3.31 — Pattern, Keys,
+/** StaticBlack DAW desktop (Windows + Linux) v3.32 — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, DJ Decks, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.31";
+    static final String VERSION = "3.32";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -95,6 +96,19 @@ public class Main {
     final List<SynthNote> synthRecorded = new ArrayList<>();
     final Map<Integer,long[]> synthHeld = new HashMap<>(); // midi -> {startMs, velBits}
     final Map<Integer,Float> synthHeldVel = new HashMap<>();
+    // Live synth keys (3.32): rendering a layered key used to
+    // happen on the UI thread and could freeze the whole app
+    // for seconds on a weak PC when playing lots of keys fast.
+    // Keys now render on one worker thread (cached sounds are
+    // instant), note-off fades the key out, and if renders ever
+    // fall behind, the oldest waiting key is dropped instead
+    // of sounding late in a pile-up.
+    static class SynthKeyState{ long bufferId=-1; boolean released=false; }
+    final Map<Integer,SynthKeyState> synthKeyStates = new HashMap<>();
+    final ThreadPoolExecutor synthRenderExec = new ThreadPoolExecutor(
+        1,1,0L,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(),
+        r->{ Thread t=new Thread(r,"synth-key-render"); t.setDaemon(true);
+             t.setPriority(Thread.NORM_PRIORITY+1); return t; });
     // audio / MIDI settings (full-feature pass)
     int audioBufferFrames = 1024;
     String audioDeviceName = "";
@@ -4450,26 +4464,42 @@ public class Main {
                         // Two blocks of cushion in the line, so
                         // one slow render block does not starve
                         // the device into a glitch (audit Dec 20).
-                        candidate.open(fmt,audioBufferFrames*8);
+                        // Cushion sized for the biggest adaptive block
+                        // (3.32), so growing the block under load
+                        // never starves the device.
+                        candidate.open(fmt,Math.max(audioBufferFrames,2048)*8);
                         line=candidate; deviceRate=rate; break;
                     }catch(Exception e){ lastOpenError=e; }
                 }
                 if(line==null) throw lastOpenError!=null?lastOpenError
                     :new Exception("No audio output found");
                 line.start();
-                int frames=Math.max(256,Math.min(4096,audioBufferFrames));
-                int outFrames=(int)Math.ceil(frames*(double)deviceRate/48000)+2;
-                byte[] buf=new byte[outFrames*4]; short[] shorts=new short[frames*2];
+                // Adaptive block size (3.32): start at the chosen
+                // buffer; if rendering keeps eating most of the
+                // realtime budget on a weak PC, grow the block
+                // (a little more latency, no chopping) and shrink
+                // back when there is headroom again. The chosen
+                // buffer is always the floor.
+                int minFrames=Math.max(256,Math.min(4096,audioBufferFrames));
+                int frames=minFrames;
+                int outFrames=(int)Math.ceil(4096*(double)deviceRate/48000)+2;
+                byte[] buf=new byte[outFrames*4]; short[] shorts=new short[4096*2];
+                float[] block=new float[4096*2];
                 double[] resamplePhase={0.0}; float[] resamplePrev={0f,0f};
                 int renderFailures=0;
-                while(playing){ float[] block; boolean finished=false;
+                double loadEma=0; int hotBlocks=0, coolBlocks=0;
+                while(playing){ boolean finished=false;
+                    long blockStartNs=System.nanoTime();
                     try{
                         if(decksOnlyAudio){
                             // Decks alone: song lane silent, the
                             // pattern playhead does not move.
-                            block=new float[frames*2];
+                            java.util.Arrays.fill(block,0,frames*2,0f);
                         } else {
-                            synchronized(audioLock){ block=session.renderBlock(frames); finished=session.getPatternFinished(); }
+                            synchronized(audioLock){
+                                session.renderBlockInto(block,frames);
+                                finished=session.getPatternFinished();
+                            }
                         }
                         renderFailures=0;
                     }catch(Throwable t){
@@ -4478,7 +4508,8 @@ public class Main {
                         // never kill the app. Play silence for this
                         // block and keep going; only give up after
                         // many failures in a row.
-                        renderFailures++; block=new float[frames*2];
+                        renderFailures++;
+                        java.util.Arrays.fill(block,0,frames*2,0f);
                         if(renderFailures>100){ renderFailures=0;
                             if(djMixer.getAnyPlaying()||capturingDj){ decksOnlyAudio=true; transportPlaying=false; }
                             else playing=false; }
@@ -4492,7 +4523,7 @@ public class Main {
                     // Record Whole Mix hears exactly the song lane,
                     // captured BEFORE the decks are added, so a
                     // whole-mix recording never contains decks.
-                    int count=Math.min(block.length,shorts.length);
+                    int count=frames*2;
                     // Only allocate/convert for whole-mix capture
                     // when actually capturing: doing it every
                     // block fed the GC on dense songs for nothing.
@@ -4515,7 +4546,7 @@ public class Main {
                                 djShorts[i]=(short)(Math.max(-1,Math.min(1,deckBlock[i]))*32767);
                             djCapture.addBlock(djShorts);
                         }
-                        int dn=Math.min(deckBlock.length,block.length);
+                        int dn=Math.min(deckBlock.length,count);
                         for(int i=0;i<dn;i++){
                             float v=block[i]+deckBlock[i];
                             block[i]=Float.isFinite(v)?v:0f;
@@ -4526,10 +4557,28 @@ public class Main {
                     // scale: soft-knee the sum instead of
                     // hard-clipping it (audit Dec 20).
                     for(int i=0;i<count;i++) block[i]=softKnee(block[i]);
+                    // Adaptive buffer (3.32), measured on the
+                    // render work only, never the blocking write.
+                    {
+                        double budgetNs=frames*1e9/48000.0;
+                        double used=(System.nanoTime()-blockStartNs)/budgetNs;
+                        loadEma=loadEma==0?used:loadEma*0.85+used*0.15;
+                        if(loadEma>0.72 && frames<4096){
+                            if(++hotBlocks>=24){ frames=Math.min(4096,frames*2);
+                                hotBlocks=0; coolBlocks=0;
+                                final int nf=frames;
+                                SwingUtilities.invokeLater(()->status.setText(
+                                    "Busy part — audio buffer eased to "+nf
+                                    +" frames so it plays smooth, no chopping.")); }
+                        } else hotBlocks=0;
+                        if(loadEma<0.22 && frames>minFrames){
+                            if(++coolBlocks>=480){ frames=Math.max(minFrames,frames/2);
+                                coolBlocks=0; }
+                        } else coolBlocks=0;
+                    }
                     if(deviceRate==48000){
                         for(int i=0;i<count;i++){ short s=(short)(Math.max(-1,Math.min(1,block[i]))*32767);
                             shorts[i]=s; buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
-                        for(int i=count;i<shorts.length;i++){ shorts[i]=0; buf[i*2]=0; buf[i*2+1]=0; }
                         line.write(buf,0,frames*4);
                     } else {
                         int written=resampleToDevice(block,frames,deviceRate,buf,resamplePhase,resamplePrev);
@@ -4550,8 +4599,8 @@ public class Main {
      *  off instead of hard-clipping into distortion. */
     static float softKnee(float v){
         if(!Float.isFinite(v)) return 0f;
-        if(v>0.7f) return (float)(0.7+0.29*Math.tanh((v-0.7)/0.29));
-        if(v<-0.7f) return (float)-(0.7+0.29*Math.tanh((-v-0.7)/0.29));
+        if(v>0.7f) return 0.7f+0.29f*Dsp.INSTANCE.fastTanh((v-0.7f)/0.29f);
+        if(v<-0.7f) return -(0.7f+0.29f*Dsp.INSTANCE.fastTanh((-v-0.7f)/0.29f));
         return v;
     }
     /** Linear-resample one 48 kHz stereo block to the device
@@ -5018,9 +5067,31 @@ public class Main {
         project.setSynthData(SynthIO.INSTANCE.encodeSongs(songs)); autosave();
     }
     void synthNoteOn(int midi,float vel){
-        float[] audio=DesktopSynth.INSTANCE.renderLiveNote(synthPatch,
-            synthLayersOn?synthLayered:null,midi,vel,project.getBpm(),1.8);
-        session.queueSynthBuffer(audio,false); startAudio();
+        // Snapshot the sound now; render beside the UI (3.32).
+        SynthPatch patch=synthPatch.copy();
+        LayeredSynth layered=(synthLayersOn&&synthLayered!=null)
+            ? synthLayered.copy() : null;
+        double bpm=project.getBpm();
+        SynthKeyState state=new SynthKeyState();
+        synchronized(synthKeyStates){ synthKeyStates.put(midi,state); }
+        startAudio();
+        // Graceful degrade: never let a render backlog build up
+        // into late, stacked notes. Drop the oldest waiting key.
+        while(synthRenderExec.getQueue().size()>=6){
+            Runnable stale=synthRenderExec.getQueue().poll();
+            if(stale==null) break;
+        }
+        synthRenderExec.execute(()->{
+            try{
+                float[] audio=DesktopSynth.INSTANCE.renderLiveNote(
+                    patch,layered,midi,vel,bpm,1.8);
+                long id=session.queueLiveSynthBuffer(audio,midi);
+                synchronized(state){
+                    state.bufferId=id;
+                    if(state.released) session.releaseLiveSynthBuffer(id);
+                }
+            }catch(Throwable ignored){}
+        });
         long now=System.currentTimeMillis();
         if(synthRecording){
             synthHeld.put(midi,new long[]{now});
@@ -5029,6 +5100,15 @@ public class Main {
         if(gridSession!=null) gridSession.noteOn(midi,vel,0,now);
     }
     void synthNoteOff(int midi){
+        // Fade the sounding key out (3.32): a short tap is a
+        // short note now, not a full-volume ring stacking into
+        // the next keys.
+        SynthKeyState state;
+        synchronized(synthKeyStates){ state=synthKeyStates.remove(midi); }
+        if(state!=null) synchronized(state){
+            state.released=true;
+            if(state.bufferId>=0) session.releaseLiveSynthBuffer(state.bufferId);
+        }
         if(gridSession!=null) gridSession.noteOff(midi,System.currentTimeMillis());
         if(synthRecording && synthHeld.containsKey(midi)){
             long startMs=synthHeld.remove(midi)[0];

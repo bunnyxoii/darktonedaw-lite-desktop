@@ -3,7 +3,7 @@ set -e
 umask 022
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.31
+V=3.32
 export V
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
@@ -108,7 +108,7 @@ with zipfile.ZipFile('dist/StaticBlackDAW-'+_os.environ.get('V','3.28')+'-window
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "StaticBlack DAW"
-OutFile "../dist/StaticBlackDAW-3.31-Setup.exe"
+OutFile "../dist/StaticBlackDAW-3.32-Setup.exe"
 InstallDir "$PROGRAMFILES64\StaticBlack DAW"
 RequestExecutionLevel admin
 Page directory

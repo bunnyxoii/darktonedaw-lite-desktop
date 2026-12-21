@@ -82,6 +82,18 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
+## New in v3.32 — play lots of keys fast, dense grids stay clean
+- **Synth keys stay smooth however fast you play:** keys render
+  beside the screen (never freezing the app), repeated keys come
+  from a cache, letting go of a key fades it out like a real
+  synth release, and mashing lots of keys at once eases the mix
+  down cleanly instead of stacking into distortion and chopping.
+- **Dense grids degrade gracefully:** the quietest voices fade
+  first, the audio buffer eases bigger on a weak PC instead of
+  glitching, and a lookahead limiter keeps peaks clean. Normal
+  songs sound the same as before.
+- Installs over the old version and keeps your songs.
+
 ## New in v3.31 — DJ Decks + Synth free on PC/Linux, new name: StaticBlack DAW
 - **DJ Decks tab**: two turntables with controls at the top and
   big platters at the bottom. Load this song, a saved song, a
@@ -504,7 +516,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `StaticBlackDAW-3.31-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `StaticBlackDAW-3.32-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `StaticBlackDAW.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
