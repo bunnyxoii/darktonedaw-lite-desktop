@@ -40,10 +40,14 @@ private class VocalPlayback(
     val raw: FloatArray,         // mono original recording, untouched
     var posSamples: Int,
     /** The named vocal track this take sits on (own vol/pan/effects). */
-    val track: VocalTrack? = null
+    val track: VocalTrack? = null,
+    /** Peak of [raw], cached by the session: scanning a whole
+     *  multi-minute take inside the audio block at every clip
+     *  start was a chop spike (dense-playback check Dec 20 2026). */
+    rawPeak: Float = 0f
 ) {
     val processor = LiveVocalStackProcessor().apply {
-        rawPeak = raw.maxOfOrNull { abs(it) } ?: 0f
+        this.rawPeak = rawPeak
     }
     // Legacy single-preset layer, reused so an old song with no
     // stack allocates nothing per block and sounds as before.
@@ -164,7 +168,7 @@ class RenderSession(
         }
         if (!includeVocalClips || !vocalsAudible()) return
         if (mode == PlayMode.PATTERN && !patternVocals) return
-        for (clip in project.vocalClips) {
+        for (clip in project.vocalClips.toList()) {
             val included = if (mode == PlayMode.PATTERN) {
                 patternClipIncluded(clip)
             } else clipAudible(clip)
@@ -176,7 +180,7 @@ class RenderSession(
                 val offsetSamples = (offsetSteps * samplesPerStep()).roundToInt()
                 if (offsetSamples < vocalBlockSamples(clip, raw.size)) {
                     addVocalPlayback(
-                        VocalPlayback(clip, raw, offsetSamples, track))
+                        VocalPlayback(clip, raw, offsetSamples, track, vocalPeak(raw)))
                 }
             }
         }
@@ -196,6 +200,45 @@ class RenderSession(
     var voiceCap: Int = MAX_VOICES
         set(value) { field = value.coerceIn(12, MAX_VOICES) }
     private var renderCpuEma: Double = 0.0
+    /**
+     * One lock for the audio thread vs the UI thread (dense
+     * check Dec 20 2026): queueing/stopping synth buffers, live
+     * keys and Stop buttons mutate the same lists renderBlock
+     * iterates. Unsynchronised, that threw
+     * ConcurrentModificationException inside renderBlock, the
+     * player substituted a silent block, and dense playback
+     * chopped. Every public mutator below takes this lock;
+     * renderBlock holds it for the block (re-entrant for the
+     * Loop Region split). Offline renders are single-threaded
+     * and simply never contend.
+     */
+    private val sessionLock = Any()
+    /** Vocal take peak by array identity (see VocalPlayback). */
+    private val vocalPeakCache = java.util.IdentityHashMap<FloatArray, Float>()
+    private fun vocalPeak(raw: FloatArray): Float {
+        vocalPeakCache[raw]?.let { return it }
+        var peak = 0f
+        for (v in raw) { val a = abs(v); if (a > peak) peak = a }
+        if (vocalPeakCache.size > 32) vocalPeakCache.clear()
+        vocalPeakCache[raw] = peak
+        return peak
+    }
+    /**
+     * Warm the processed-clip + vocal-peak caches on the UI
+     * thread before playback starts, so the first start of
+     * each clip inside a song does not render/scan a whole
+     * clip inside an audio block and chop. Cache hits after
+     * the first play are cheap; sound is unchanged.
+     */
+    fun prewarm() {
+        synchronized(sessionLock) {
+            for (clip in project.audioClips.toList()) processedClip(clip)
+            for (clip in project.vocalClips.toList()) {
+                val track = TrackMix.trackFor(project, clip)
+                vocalAudioFor(clip, track)?.let { vocalPeak(it) }
+            }
+        }
+    }
     /** Sounding sequenced/live voices right now (tests / honesty). */
     fun voiceCount(): Int = voices.size
     fun processedCacheSize(): Int = processedClipCache.size
@@ -266,8 +309,10 @@ class RenderSession(
 
     /** Silence sounding vocal takes right now (Stop Vocals). */
     fun stopVocalPlaybacks() {
-        vocalPlaybacks.clear()
-        vocalPreviewPlaybacks.clear()
+        synchronized(sessionLock) {
+            vocalPlaybacks.clear()
+            vocalPreviewPlaybacks.clear()
+        }
     }
     private val stretchedVocalCache = BoundedAudioCache(8, 12_000_000L)
 
@@ -347,7 +392,7 @@ class RenderSession(
         }
         val fromBar = patternVocalFromBar() ?: return GridLength.normalize(grid)
         var extent = 0.0
-        for (clip in project.vocalClips) {
+        for (clip in project.vocalClips.toList()) {
             if (!patternClipIncluded(clip)) continue
             val track = TrackMix.trackFor(project, clip)
             val raw = vocalAudioFor(clip, track) ?: continue
@@ -503,16 +548,24 @@ class RenderSession(
 
     fun queueSynthBuffer(audio: FloatArray, loop: Boolean = false) {
         if (audio.isEmpty()) return
+        // Clean/copy BEFORE the lock: a whole synth song buffer
+        // copied under the lock would stall the audio block.
+        val cleaned = cleanBuffer(audio)
+        synchronized(sessionLock) { queueSynthBufferLocked(cleaned, loop) }
+    }
+    private fun queueSynthBufferLocked(cleaned: FloatArray, loop: Boolean) {
         // Resource guard: repeated preview/play clicks used to
         // stack whole rendered songs forever (looping ones never
         // end). Keep the newest few; the oldest falls out.
         while (synthPlaybacks.size >= MAX_SYNTH_PLAYBACKS) {
             synthPlaybacks.removeAt(0)
         }
-        synthPlaybacks.add(SynthPlayback(cleanBuffer(audio), 0, loop))
+        synthPlaybacks.add(SynthPlayback(cleaned, 0, loop))
     }
 
-    fun stopSynthPlaybacks() { synthPlaybacks.clear() }
+    fun stopSynthPlaybacks() {
+        synchronized(sessionLock) { synthPlaybacks.clear() }
+    }
     fun synthPlaying(): Boolean = synthPlaybacks.isNotEmpty()
 
     /**
@@ -525,12 +578,17 @@ class RenderSession(
 
     fun queueVocalPreview(audio: FloatArray, loop: Boolean = false) {
         if (audio.isNotEmpty()) {
-            vocalPreviewPlaybacks.clear()
-            vocalPreviewPlaybacks.add(SynthPlayback(cleanBuffer(audio), 0, loop))
+            val cleaned = cleanBuffer(audio)
+            synchronized(sessionLock) {
+                vocalPreviewPlaybacks.clear()
+                vocalPreviewPlaybacks.add(SynthPlayback(cleaned, 0, loop))
+            }
         }
     }
 
-    fun stopVocalPreviews() { vocalPreviewPlaybacks.clear() }
+    fun stopVocalPreviews() {
+        synchronized(sessionLock) { vocalPreviewPlaybacks.clear() }
+    }
     fun vocalPreviewPlaying(): Boolean = vocalPreviewPlaybacks.isNotEmpty()
 
     fun samplesPerStep(): Double {
@@ -541,6 +599,9 @@ class RenderSession(
     fun currentPattern(): Pattern? = project.patterns.getOrNull(patternIndex)
 
     fun seekStep(step: Double) {
+        synchronized(sessionLock) { seekStepLocked(step) }
+    }
+    private fun seekStepLocked(step: Double) {
         patternFinished = false
         playheadStep = (if (step.isFinite()) step else 0.0)
             .coerceIn(0.0, 65536.0)
@@ -557,7 +618,7 @@ class RenderSession(
             includeVocalClips && vocalsAudible()
         ) {
             val fromBar = patternVocalFromBar()
-            if (fromBar != null) for (clip in project.vocalClips) {
+            if (fromBar != null) for (clip in project.vocalClips.toList()) {
                 if (!patternClipIncluded(clip)) continue
                 val track = TrackMix.trackFor(project, clip)
                 val raw = vocalAudioFor(clip, track) ?: continue
@@ -568,14 +629,14 @@ class RenderSession(
                     if (offsetSamples < vocalBlockSamples(clip, raw.size) +
                         SAMPLE_RATE * 2) {
                         addVocalPlayback(
-                            VocalPlayback(clip, raw, offsetSamples, track)
+                            VocalPlayback(clip, raw, offsetSamples, track, vocalPeak(raw))
                         )
                     }
                 }
             }
         }
         if (mode == PlayMode.SONG && includeVocalClips && vocalsAudible()) {
-            for (clip in project.vocalClips) {
+            for (clip in project.vocalClips.toList()) {
                 if (!clipAudible(clip)) continue
                 val track = TrackMix.trackFor(project, clip)
                 val clipStart = clipStartStep(clip, track)
@@ -586,12 +647,12 @@ class RenderSession(
                     if (offsetSamples < vocalBlockSamples(clip, raw.size) +
                         SAMPLE_RATE * 2) {
                         addVocalPlayback(
-                            VocalPlayback(clip, raw, offsetSamples, track)
+                            VocalPlayback(clip, raw, offsetSamples, track, vocalPeak(raw))
                         )
                     }
                 }
             }
-            if (includeAudioClips && musicAudible()) for (clip in project.audioClips) {
+            if (includeAudioClips && musicAudible()) for (clip in project.audioClips.toList()) {
                 val clipStart = clip.startBar * project.stepsPerBar.coerceIn(4, 32) +
                     clip.startStepOffset +
                     TrackMix.offsetSteps(project.musicOffsetMs, project.bpm)
@@ -608,13 +669,18 @@ class RenderSession(
     }
 
     fun reset() {
-        seekStep(0.0)
-        chorus.reset(); delay.reset(); reverb.reset()
-        masterComp.reset(); limiter.reset()
-        dcInL = 0f; dcOutL = 0f; dcInR = 0f; dcOutR = 0f
+        synchronized(sessionLock) {
+            seekStepLocked(0.0)
+            chorus.reset(); delay.reset(); reverb.reset()
+            masterComp.reset(); limiter.reset()
+            dcInL = 0f; dcOutL = 0f; dcInR = 0f; dcOutR = 0f
+        }
     }
 
     fun stopAllNotes() {
+        synchronized(sessionLock) { stopAllNotesLocked() }
+    }
+    private fun stopAllNotesLocked() {
         for (v in voices) v.noteOff()
         liveVoices.clear()
         vocalPlaybacks.clear()
@@ -632,8 +698,21 @@ class RenderSession(
         instrument: InstrumentId, midi: Int, velocity: Float = 0.9f,
         channelIndex: Int = -1
     ) {
-        val midi = midi.coerceIn(0, 127)
-        val velocity = (if (velocity.isFinite()) velocity else 0.9f)
+        val step = synchronized(sessionLock) {
+            liveNoteOnLocked(instrument, midi, velocity, channelIndex)
+            playheadStep
+        }
+        // Callback outside the lock: it may touch the UI.
+        liveNoteCallback?.invoke(instrument, midi.coerceIn(0, 127),
+            (if (velocity.isFinite()) velocity else 0.9f).coerceIn(0.01f, 1f),
+            step, true)
+    }
+    private fun liveNoteOnLocked(
+        instrument: InstrumentId, midiIn: Int, velocityIn: Float,
+        channelIndex: Int
+    ) {
+        val midi = midiIn.coerceIn(0, 127)
+        val velocity = (if (velocityIn.isFinite()) velocityIn else 0.9f)
             .coerceIn(0.01f, 1f)
         val key = instrument.ordinal * 1000L + midi
         liveVoices.remove(key)?.noteOff()
@@ -660,7 +739,6 @@ class RenderSession(
         }
         if (instrument.category == InstrumentCategory.DRUMS &&
             instrument.name.contains("KICK")) duckEnv = 1f
-        liveNoteCallback?.invoke(instrument, midi, velocity, playheadStep, true)
     }
 
     private val lastPitch = HashMap<Long, Double>()
@@ -677,13 +755,18 @@ class RenderSession(
         else bundledSamples[channel.instrument]?.second ?: channel.sampleRootMidi
 
     fun liveNoteOff(instrument: InstrumentId, midi: Int) {
-        val key = instrument.ordinal * 1000L + midi
-        liveVoices.remove(key)?.noteOff()
-        liveNoteCallback?.invoke(instrument, midi, 0f, playheadStep, false)
+        val step = synchronized(sessionLock) {
+            val key = instrument.ordinal * 1000L + midi
+            liveVoices.remove(key)?.noteOff()
+            playheadStep
+        }
+        liveNoteCallback?.invoke(instrument, midi, 0f, step, false)
     }
 
     /** Queue a live note to start [LiveNote.startSampleOffset] into the next block. */
-    fun queueLiveNote(note: LiveNote) { pendingLive.add(note) }
+    fun queueLiveNote(note: LiveNote) {
+        synchronized(sessionLock) { pendingLive.add(note) }
+    }
 
     private fun channelFor(instrument: InstrumentId): Channel {
         val pattern = currentPattern()
@@ -703,10 +786,17 @@ class RenderSession(
             }
         }
         while (voices.size >= voiceCap) {
-            // Steal the oldest voice that is not a held live note.
+            // Steal the oldest voice that is not a held live
+            // note. Choke-fade it (audit Dec 20: instant
+            // removal clicked); only force-remove when choked
+            // voices pile past a small allowance, so CPU
+            // stays bounded on a weak machine.
             var victim: Voice? = null
             for (v in voices) if (!v.isLiveHeld) { victim = v; break }
-            voices.remove(victim ?: voices[0])
+            val chosen = victim ?: voices[0]
+            chosen.choke()
+            if (voices.size < voiceCap + 4) break
+            voices.remove(chosen)
         }
         voices.add(voice)
     }
@@ -729,7 +819,7 @@ class RenderSession(
 
     /** Drop cached processed clips after an edit. Vocals are live now. */
     fun invalidateProcessed() {
-        processedClipCache.clear()
+        synchronized(sessionLock) { processedClipCache.clear() }
     }
 
     private fun ensureBuffers(numSamples: Int) {
@@ -775,7 +865,7 @@ class RenderSession(
                     collectPatternNotes(pattern, 0.0, startStep, endStep, sps)
                     if (patternVocals && includeVocalClips && vocalsAudible()) {
                         val fromBar = patternVocalFromBar()
-                        if (fromBar != null) for (clip in project.vocalClips) {
+                        if (fromBar != null) for (clip in project.vocalClips.toList()) {
                             if (!patternClipIncluded(clip)) continue
                             val track = TrackMix.trackFor(project, clip)
                             // Loop Region: absolute grid steps so
@@ -788,7 +878,7 @@ class RenderSession(
                             if (clipStep >= startStep && clipStep < endStep) {
                                 val raw = vocalAudioFor(clip, track) ?: continue
                                 val offset = ((clipStep - startStep) * sps).roundToInt()
-                                addVocalPlayback(VocalPlayback(clip, raw, -offset, track))
+                                addVocalPlayback(VocalPlayback(clip, raw, -offset, track, vocalPeak(raw)))
                             }
                         }
                     }
@@ -800,7 +890,7 @@ class RenderSession(
                 // the block there, so nothing past it is scheduled).
                 collectPatternNotes(pattern, 0.0, startStep, endStep, sps)
                 if (patternVocals && includeVocalClips && vocalsAudible()) {
-                    for (clip in project.vocalClips) {
+                    for (clip in project.vocalClips.toList()) {
                         if (!patternClipIncluded(clip)) continue
                         val track = TrackMix.trackFor(project, clip)
                         val clipStep = clipStartStep(clip, track)
@@ -808,7 +898,7 @@ class RenderSession(
                             val raw = vocalAudioFor(clip, track) ?: continue
                             val offset = ((clipStep - startStep) * sps).roundToInt()
                             addVocalPlayback(
-                                VocalPlayback(clip, raw, -offset, track))
+                                VocalPlayback(clip, raw, -offset, track, vocalPeak(raw)))
                         }
                     }
                 }
@@ -827,7 +917,7 @@ class RenderSession(
                         )
                         gridStart += len
                     }
-                    if (fromBar != null) for (clip in project.vocalClips) {
+                    if (fromBar != null) for (clip in project.vocalClips.toList()) {
                         if (!patternClipIncluded(clip)) continue
                         val track = TrackMix.trackFor(project, clip)
                         val clipStep = cycleStart +
@@ -836,7 +926,7 @@ class RenderSession(
                             val raw = vocalAudioFor(clip, track) ?: continue
                             val offset = ((clipStep - startStep) * sps).roundToInt()
                             addVocalPlayback(
-                                VocalPlayback(clip, raw, -offset, track)
+                                VocalPlayback(clip, raw, -offset, track, vocalPeak(raw))
                             )
                         }
                     }
@@ -859,7 +949,7 @@ class RenderSession(
                 TrackMix.offsetSteps(project.musicOffsetMs, project.bpm)
             ) + 1.0
             while (cycleStart < endStep) {
-                for (block in project.blocks) {
+                for (block in project.blocks.toList()) {
                     val pattern = project.patterns.getOrNull(block.patternIndex) ?: continue
                     val blockStart = cycleStart + block.startBar * project.stepsPerBar.coerceIn(4, 32)
                     // Resource guard (v2.4.6): a complex long song
@@ -872,7 +962,7 @@ class RenderSession(
                     collectPatternNotes(pattern, blockStart, startStep, endStep, sps)
                 }
                 // Imported audio clip starts.
-                if (includeAudioClips && musicAudible()) for (clip in project.audioClips) {
+                if (includeAudioClips && musicAudible()) for (clip in project.audioClips.toList()) {
                     val clipStep = cycleStart + clip.startBar * project.stepsPerBar.coerceIn(4, 32) +
                         clip.startStepOffset +
                         TrackMix.offsetSteps(project.musicOffsetMs, project.bpm)
@@ -883,7 +973,7 @@ class RenderSession(
                     }
                 }
                 // Vocal clip starts.
-                if (includeVocalClips && vocalsAudible()) for (clip in project.vocalClips) {
+                if (includeVocalClips && vocalsAudible()) for (clip in project.vocalClips.toList()) {
                     if (!clipAudible(clip)) continue
                     val track = TrackMix.trackFor(project, clip)
                     val clipStep = cycleStart + clipStartStep(clip, track)
@@ -891,7 +981,7 @@ class RenderSession(
                         val raw = vocalAudioFor(clip, track) ?: continue
                         val offset = ((clipStep - startStep) * sps).roundToInt()
                         addVocalPlayback(
-                            VocalPlayback(clip, raw, -offset, track)
+                            VocalPlayback(clip, raw, -offset, track, vocalPeak(raw))
                         )
                     }
                 }
@@ -919,14 +1009,17 @@ class RenderSession(
             (soloChannelIndex != null &&
                 pattern.channels.getOrNull(soloChannelIndex!!)?.instrument?.category ==
                 InstrumentCategory.BASS)
-        for ((channelIndex, channel) in pattern.channels.withIndex()) {
+        // Snapshot: the UI may add/remove rows or notes while
+        // the song plays; iterating the live lists threw
+        // ConcurrentModificationException and chopped a block.
+        for ((channelIndex, channel) in pattern.channels.toList().withIndex()) {
             val duckSource = bassStem && channel.instrument.name.contains("KICK")
             if (soloChannelIndex != null && channelIndex != soloChannelIndex &&
                 !duckSource) continue
             if (soloChannel != null && channel.instrument != soloChannel && !duckSource) continue
             if (channel.mute) continue
             if (anySolo && !channel.solo && !duckSource) continue
-            for (note in channel.notes) {
+            for (note in channel.notes.toList()) {
                 // Notes past the end of a shortened grid are kept in
                 // the song but do not play (and never spill into the
                 // next loop) until the grid is made longer again.
@@ -986,7 +1079,9 @@ class RenderSession(
      * exactly at the end number and wraps to the start number —
      * music and vocals together, as many times as needed.
      */
-    fun renderBlock(numSamplesIn: Int): FloatArray {
+    fun renderBlock(numSamplesIn: Int): FloatArray =
+        synchronized(sessionLock) { renderBlockLocked(numSamplesIn) }
+    private fun renderBlockLocked(numSamplesIn: Int): FloatArray {
         // Cap at 60 s: a huge ask overflowed numSamples*2 and
         // crashed (deep 3.28, CryptWave share). Real playback
         // blocks are milliseconds.
@@ -1474,14 +1569,19 @@ class RenderSession(
         val budgetNs = numSamples.toDouble() / SAMPLE_RATE * 1e9
         if (budgetNs <= 0) return
         val used = (System.nanoTime() - renderStartNs) / budgetNs
+        // React fast to over-budget blocks (a dense chorus
+        // chops NOW, not after a slow average catches up) and
+        // recover slowly, so the cap does not oscillate
+        // drop/climb/drop and chop on every cycle.
         renderCpuEma = if (renderCpuEma == 0.0) used
-            else renderCpuEma * 0.85 + used * 0.15
+            else renderCpuEma * 0.7 + used * 0.3
         voiceCap = when {
-            renderCpuEma > 0.85 -> 20
-            renderCpuEma > 0.65 -> 28
-            renderCpuEma > 0.45 -> 34
-            renderCpuEma < 0.30 && voiceCap < MAX_VOICES ->
-                minOf(MAX_VOICES, voiceCap + 2)
+            used > 1.0 || renderCpuEma > 0.9 -> 14
+            renderCpuEma > 0.75 -> 20
+            renderCpuEma > 0.55 -> 26
+            renderCpuEma > 0.4 -> 32
+            renderCpuEma < 0.25 && voiceCap < MAX_VOICES ->
+                minOf(MAX_VOICES, voiceCap + 1)
             else -> voiceCap
         }
     }

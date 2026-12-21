@@ -74,7 +74,10 @@ class ResourceGuardTest {
         repeat(500) {
             val block = session.renderBlock(1024)
             assertTrue(finite(block))
-            assertTrue("voices capped", session.voiceCount() <= RenderSession.MAX_VOICES)
+            // Cap + up to 4 choke-fading stolen voices (audit
+            // Dec 20: instant removal clicked).
+            assertTrue("voices capped", session.voiceCount() <=
+                RenderSession.MAX_VOICES + 4)
             heard = maxOf(heard, peak(block))
         }
         assertTrue("audible", heard > 0.01f)
@@ -139,7 +142,7 @@ class ResourceGuardTest {
         repeat(600) {
             val block = session.renderBlock(1024)
             assertTrue(finite(block))
-            assertTrue(session.voiceCount() <= RenderSession.MAX_VOICES)
+            assertTrue(session.voiceCount() <= RenderSession.MAX_VOICES + 4)
             heard = maxOf(heard, peak(block))
         }
         session.seekStep(12000.0)

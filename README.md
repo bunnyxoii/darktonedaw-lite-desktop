@@ -1,9 +1,9 @@
-# DarkToneDAW Lite — Free DAW for PC (Windows) and Linux
+# StaticBlack DAW — Free DAW for PC (Windows) and Linux
 
 ## ⬇️ Downloads — click here to download
-**[Download DarkToneDAW Lite for PC/Linux (latest release)](https://github.com/bunnyxoii/darktonedaw-lite-desktop/releases/latest)**
+**[Download StaticBlack DAW for PC/Linux (latest release)](https://github.com/bunnyxoii/staticblack-daw-desktop/releases/latest)**
 
-🦇 I made a FREE music maker app — DarkToneDAW Lite 🦇
+🦇 I made a FREE music maker app — StaticBlack DAW 🦇
 
 Now for Windows PC and every Linux too, free for everybody. Goth, industrial,
 witch house, hellektro, aggrotech, EBM, dark electro, emo metal. Held Tone
@@ -21,6 +21,11 @@ growls and genre screams (Aggrotech / Hellektro / Harsh EBM) with Pitch + Tone s
 **add as many rows as you want — no limit**), record your keys into the chart,
 record vocals alone or over music, stacked vocal tracks, Stop Vocals, editable
 loops, beatbox, export WAV/MIDI, project files move between phone and PC.
+**DJ Decks tab free on PC/Linux**: two turntables — load this song, saved
+songs, vocals, exports, samples, clips or recent files, play both, crossfade,
+cue and hot cues, scratch the platters, sync, tempo/pitch, bass/mid/treble
+and filter per deck, and record the DJ mix (decks only). The decks never
+change your song. The **Synth tab is free on PC/Linux too**.
 Vocals live on the grid too: **3 vocal rows under the music rows** (add more
 any time), each with its own adjustments, and you can **highlight rows and
 copy / cut / paste / duplicate** whole sections — chorus and all. **Adjust**
@@ -34,7 +39,7 @@ Computer keyboard plays the keys: **A S D F G H J K L ; '** are the white keys,
 **Q W E R T Y U I O P** are the black keys, **Z/X** shift octave. Labels are on
 the keys.
 
-**A MIDI keyboard/controller controls DarkToneDAW Lite on PC too.** Plug in
+**A MIDI keyboard/controller controls StaticBlack DAW on PC too.** Plug in
 your USB MIDI keyboard/controller (or connect it the way your computer
 normally connects MIDI gear), open the MIDI Controller picker in the app,
 choose your keyboard, then play. Keys side plays the chosen row; Synth side
@@ -47,35 +52,79 @@ Made specifically for.... Goth, industrial, witch house, hellektro, aggrotech, E
 #witchhouse #hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
 ## Screenshots
 
-![DarkToneDAW Lite PC Held Tone witch house drone, Section Loop and vocal rows](screenshots/08-pc-held-tone-witch-house.png)
+![StaticBlack DAW PC Held Tone witch house drone, Section Loop and vocal rows](screenshots/08-pc-held-tone-witch-house.png)
 *Real screenshot of v2.4.4 — Held Tone / Long Tone: one Dark Pad tone held constant through the Section Loop, pitch bending while it holds, with Witch House Drone, Industrial Siren, Deep Sub Hold, Rising Dread and Falling Doom presets. Vocal rows sit under the music rows.*
 
-![DarkToneDAW Lite PC vocals, record options and vocal presets](screenshots/02-pc-vocals-record-presets.png)
+![StaticBlack DAW PC vocals, record options and vocal presets](screenshots/02-pc-vocals-record-presets.png)
 *Real screenshot of the PC app — Vocals: Record Vocals Alone, Record Over Music, Record Whole Mix, Stop Vocals, stacked tracks, monster presets.*
 
-![DarkToneDAW Lite PC pattern grid and record options](screenshots/01-pc-pattern-grid-record.png)
+![StaticBlack DAW PC pattern grid and record options](screenshots/01-pc-pattern-grid-record.png)
 *Real screenshot — Pattern grid with vocal rows under the music rows, highlight/copy/paste, Record My Keys, Beatbox It, Step Input, per-row volume.*
 
-![DarkToneDAW Lite PC keys](screenshots/03-pc-keys-record.png)
+![StaticBlack DAW PC keys](screenshots/03-pc-keys-record.png)
 *Real screenshot — Keys: computer keyboard plays the keys, record into the chart.*
 
-![DarkToneDAW Lite PC piano roll](screenshots/04-pc-piano-roll.png)
+![StaticBlack DAW PC piano roll](screenshots/04-pc-piano-roll.png)
 *Real screenshot — Piano Roll.*
 
-![DarkToneDAW Lite PC instruments and Shape Sound](screenshots/05-pc-instruments-shape-sound.png)
+![StaticBlack DAW PC instruments and Shape Sound](screenshots/05-pc-instruments-shape-sound.png)
 *Real screenshot — 109 instruments and Shape Sound.*
 
-![DarkToneDAW Lite PC synth with 260 free sounds](screenshots/07-pc-synth-260-sounds.png)
-*Real screenshot — Synth tab: 260 free sounds, Browse pop-up, Keys | Synth switch, grouped Record & Play deck.*
+![StaticBlack DAW PC synth with 260 free sounds](screenshots/07-pc-synth-260-sounds.png)
+*Real screenshot — Synth tab: big Browse All 260+ Sounds picker first, then the keys, then Record & Play and grouped knobs.*
 
-![DarkToneDAW Lite PC playlist](screenshots/06-pc-playlist.png)
+![StaticBlack DAW PC playlist](screenshots/06-pc-playlist.png)
 *Real screenshot — Playlist: arrange patterns, vocal tracks and clips into the song.*
 
 Everything from the phone version is here: Pattern, Keys, Synth, Piano Roll,
-Playlist, Instruments, Effects, Vocals, Loops, Mixer and Project tabs —
+Playlist, Instruments, Effects, Vocals, Loops, Mixer, DJ Decks and Project tabs —
 record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
+
+## New in v3.31 — DJ Decks + Synth free on PC/Linux, new name: StaticBlack DAW
+- **DJ Decks tab**: two turntables with controls at the top and
+  big platters at the bottom. Load this song, a saved song, a
+  vocal, an export, a sample, a clip or a recent file onto each
+  deck (up to 8 minutes a deck) — loading never replaces or
+  changes your project. Play/pause, cue and set cue, 4 hot cues
+  per deck, eject, stop, sync, loop, −5s/+5s, hold-to-bend,
+  seek, vinyl tempo (speed and pitch together), separate pitch,
+  volume, bass/mid/treble, filter, crossfader and master.
+  Drag round a platter to scratch. BPM for a plain audio file
+  is estimated from its beat and labelled as an estimate;
+  empty, silent, damaged or over-long files are refused in
+  plain words. **Record DJ Mix** captures the decks only;
+  Record Whole Mix never contains the decks. Real-deck
+  controls too: waveform with click-to-seek, loop in/out and
+  1/2/4/8-beat loops, beat jump, gain/trim, echo/flanger/crush
+  FX, crossfader curve, preview cue, and a 4-pad sampler you
+  capture from either deck. Load each grid track / stem,
+  vocal track or pattern part on its own by name, whole song
+  or files, onto Deck A or Deck B. Save a deck track or the
+  DJ mix as a WAV where you choose, and put a deck track, pad
+  or DJ mix into the grid as a whole-song sample track row
+  like a vocal row — move, trim, volume and effects on its
+  row, Undo removes it, your pattern never changes by itself.
+- **Synth stays free on PC/Linux** (260 sounds), same as before —
+  and the Synth tab is laid out plain and friendly: **1. Pick a
+  sound** first (one big **Browse All 260+ Sounds** button, the
+  sound playing now, Prev / Next / Random / Save My Sound), then
+  **2. Play the keys**, then **3. Record & play**, with layers,
+  Morph + Mutate, every shaping knob grouped in plain words, and
+  your synth songs below. The Browse pop-up always opens on all
+  sounds with a clear search, big **Show All Sounds** / **Clear
+  Search** buttons, and a plain "Showing X of Y sounds" count.
+- **Dense songs play smoother**: queueing/stopping sounds and
+  editing while a complex song plays can no longer chop a
+  block, clip starts are warmed up before playback instead of
+  rendering mid-song, and the live voice guard sheds faster
+  under load and recovers gently, so a busy chorus stays
+  smooth instead of stuttering.
+- **New name: StaticBlack DAW** (was DarkToneDAW Lite). Same
+  app, same songs: your old songs, projects and settings load
+  exactly as before, and your `DarkToneDAWLite` folder in your
+  home folder is kept so nothing is lost.
 
 ## New in v3.30 — same version everywhere, stress-tested
 - Version matched with the phone apps so it is easy to tell
@@ -283,7 +332,7 @@ load audio/MIDI/samples, export WAV/stems/MIDI.
   highlight. Same sounds, same songs; old songs load as before.
 
 ## New in v3.20 — same version number across all the music apps
-- Version renumber only, so every DarkToneDAW / CryptWave / DarkFamiliar
+- Version renumber only, so every StaticBlack DAW / CryptWave / DarkFamiliar
   app shows the same number. Same sounds, same songs, same everything
   else as v2.4.6 below. Old songs load and sound exactly as before.
 
@@ -445,14 +494,14 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `DarkToneDAW-Lite-3.30-Setup.exe` (installer) or the portable `.zip`
-  (unzip, double-click `DarkToneDAW-Lite.bat`). Windows may show a SmartScreen
+- **Windows:** `StaticBlackDAW-3.31-Setup.exe` (installer) or the portable `.zip`
+  (unzip, double-click `StaticBlackDAW.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
 - **Debian/Ubuntu/Mint:** the `.deb`
 - **Fedora/RHEL/openSUSE:** the `.rpm`
 - **Any Linux:** the `.AppImage` (make it executable, double-click) or the
-  `.tar.gz` portable (unpack, run `DarkToneDAW-Lite`).
+  `.tar.gz` portable (unpack, run `StaticBlackDAW`).
 
 Nothing else to install — the runtime is bundled.
 
