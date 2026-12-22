@@ -1,5 +1,7 @@
 # StaticBlack DAW — Free DAW for PC (Windows) and Linux
 
+![StaticBlack DAW PC Held Tone witch house drone, Section Loop and vocal rows](screenshots/08-pc-held-tone-witch-house.png)
+
 ## ⬇️ Downloads — click here to download
 **[Download StaticBlack DAW for PC/Linux (latest release)](https://github.com/bunnyxoii/staticblack-daw-desktop/releases/latest)**
 
@@ -52,7 +54,6 @@ Made specifically for.... Goth, industrial, witch house, hellektro, aggrotech, E
 #witchhouse #hellektro #aggrotech #industrialmusic #goth #ebm #darkelectro #emo #metal #musicmaker #beatmaker #daw #free #music #musicmaking #hyperpop #scene #synth #darkwave #synthwave #cybergoth #industrial #gothic #alternativemusic #electronicmusic #musicproducer #musicproduction #stepsequencer #pianoroll #vocaleffects #beatbox #offline #opensource #freedaw #windows #linux #pc
 ## Screenshots
 
-![StaticBlack DAW PC Held Tone witch house drone, Section Loop and vocal rows](screenshots/08-pc-held-tone-witch-house.png)
 *Real screenshot of v2.4.4 — Held Tone / Long Tone: one Dark Pad tone held constant through the Section Loop, pitch bending while it holds, with Witch House Drone, Industrial Siren, Deep Sub Hold, Rising Dread and Falling Doom presets. Vocal rows sit under the music rows.*
 
 ![StaticBlack DAW PC vocals, record options and vocal presets](screenshots/02-pc-vocals-record-presets.png)
@@ -82,16 +83,55 @@ record vocals alone/over music, whole-mix bounce, beatbox to blocks,
 per-block adjustments, stacked vocal tracks, Stop Vocals, editable loops,
 load audio/MIDI/samples, export WAV/stems/MIDI.
 
-## New in v3.32 — play lots of keys fast, dense grids stay clean
-- **Synth keys stay smooth however fast you play:** keys render
-  beside the screen (never freezing the app), repeated keys come
-  from a cache, letting go of a key fades it out like a real
-  synth release, and mashing lots of keys at once eases the mix
-  down cleanly instead of stacking into distortion and chopping.
-- **Dense grids degrade gracefully:** the quietest voices fade
-  first, the audio buffer eases bigger on a weak PC instead of
-  glitching, and a lookahead limiter keeps peaks clean. Normal
+## New in v3.36 — every note gets through
+- **Hammer the synth keys, slide up and down, fill the grid:**
+  every sound still gets through at its pitch and time, so the
+  music reproduces accurately. Notes are never dropped, stolen
+  or faded early to save CPU.
+- Synth keys now stream live instead of rendering a whole note
+  before they can sound, so fast playing never queues up or
+  loses keys. Letting go starts the sound's own release, and
+  sliding tails are counted in the mix so they stay clean
+  instead of stacking into distortion.
+- When a huge stack is sounding, each note quietly thins its
+  internal detail (unison, harmonics, oversampling) and the
+  mix eases down smoothly — cheaper inside the notes, same
+  notes. The audio buffer also eases bigger within a block or
+  two on a weak PC instead of chopping. Normal and sparse
   songs sound the same as before.
+- Dragging across the piano keys now slides through them,
+  playing each key it crosses.
+- Hear Myself Live from v3.35 is still here, unchanged.
+- Installs over the old version and keeps your songs.
+
+## New in v3.35 — Hear Myself Live
+- **🎧 Hear Myself Live (big button in Vocals, and on the grid
+  vocal panel):** hear your microphone through the chosen vocal
+  row's every setting — preset, layers, bypass, Pitch + Tone,
+  Voice Pitcher, the whole rack — while you tweak them, live.
+  It plays over the grid, synth and DJ Decks through the same
+  output, and while you record: the take still saves your clean
+  original voice.
+- **Headphones best:** with speakers the microphone hears your
+  voice coming back and it can squeal (feedback). The app warns
+  you first, fades in gently, and ducks itself if a squeal
+  starts building. Start with the Hear Myself level low.
+- Uses your Audio Settings buffer, microphone and output
+  device — a smaller buffer (256/512) hears you sooner. Reverse
+  is heard forward live (a voice cannot be reversed before it
+  is sung); the recording and bake still reverse.
+- Playing lots of synth keys fast, synth over a playing song,
+  and dense grids stay clean (see v3.36 above).
+- Installs over the old version and keeps your songs.
+
+## New in v3.32 — play lots of keys fast, dense grids stay clean
+- **Synth keys stay smooth however fast you play:** letting go
+  of a key releases it like a real synth, and mashing lots of
+  keys at once eases the mix down cleanly instead of stacking
+  into distortion and chopping (see v3.36 above).
+- **Dense grids stay clean:** the audio buffer eases bigger on
+  a weak PC instead of glitching, and a lookahead limiter
+  keeps peaks clean. Normal songs sound the same as before.
 - Installs over the old version and keeps your songs.
 
 ## New in v3.31 — DJ Decks + Synth free on PC/Linux, new name: StaticBlack DAW
@@ -516,7 +556,7 @@ long enough for the whole song, played through with no loop; squares past a loop
 but editable. Piano roll is full size the same way.
 
 ## Which file do I download?
-- **Windows:** `StaticBlackDAW-3.32-Setup.exe` (installer) or the portable `.zip`
+- **Windows:** `StaticBlackDAW-3.36-Setup.exe` (installer) or the portable `.zip`
   (unzip, double-click `StaticBlackDAW.bat`). Windows may show a SmartScreen
   warning because the installer is unsigned (signing costs money): click
   **More info → Run anyway**.
@@ -529,7 +569,7 @@ Nothing else to install — the runtime is bundled.
 
 ## Donate
 **Donate: Cash App $Zoeflapjacks**
-You can find me Bunny Xoii on Facebook
+Contact: zoeflapjacks@gmail.com
 
 Report a problem: zoeflapjacks@gmail.com (you send it yourself, nothing is
 sent automatically).
