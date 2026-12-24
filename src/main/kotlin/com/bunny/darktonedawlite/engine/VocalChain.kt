@@ -561,8 +561,15 @@ object VocalChain {
     }
 
     /** A copy of [src] with every knob finite and in range. */
-    fun sanitizeParams(src: VocalParams): VocalParams {
-        val p = src.copy()
+    fun sanitizeParams(src: VocalParams): VocalParams =
+        sanitizeInto(src, VocalParams())
+
+    /** Same as [sanitizeParams] into a reused [dst] (v3.39:
+     *  the live chain runs this every block in every layer;
+     *  allocating a params copy each time fed GC chops). */
+    fun sanitizeInto(src: VocalParams, dst: VocalParams): VocalParams {
+        src.copyInto(dst)
+        val p = dst
         fun f(v: Float, lo: Float, hi: Float, d: Float) =
             (if (v.isFinite()) v else d).coerceIn(lo, hi)
         p.cluster = f(p.cluster, 0f, 1f, 0.85f)

@@ -28,12 +28,14 @@ import kotlin.math.tanh
  */
 class LiveVocalProcessor(
     preset: VocalPreset,
-    private val sampleRate: Int = SAMPLE_RATE
+    sampleRateIn: Int = SAMPLE_RATE
 ) {
+    private val sampleRate = sampleRateIn.coerceIn(4000, 384000)
     var preset: VocalPreset = preset
         private set
 
     private var cfg = VocalChain.configFor(preset)
+    private val paramsReuse = VocalParams()
 
     /** Peak of the raw clip, for the normalize knob. Caller sets it. */
     var rawPeak: Float = 0f
@@ -183,6 +185,39 @@ class LiveVocalProcessor(
     private var delayBus = FloatArray(0)
     private var reverbBus = FloatArray(0)
     private var monoDry = FloatArray(0)
+    // Reused per-block arrays (v3.37): allocating these every
+    // block in every layer fed the GC exactly while singing.
+    private val semisArr = DoubleArray(7)
+    private val gainsArr = FloatArray(7)
+    private val pansArr = floatArrayOf(0f, -0.4f, 0.4f, -0.7f, 0.7f, 0f, 0f)
+    private val gainsLArr = FloatArray(7)
+    private val gainsRArr = FloatArray(7)
+    private val panTmpArr = FloatArray(2)
+    private val rackPanTmp = FloatArray(2)
+    private val pitchFrameSmall = FloatArray(256)
+    // Activation tracking (v3.37): an effect that was off has
+    // stale audio in its buffers; reset it as it switches on
+    // instead of bursting the old voice back in.
+    private val slotWasActive = BooleanArray(7)
+    private var wasPitchShift = false
+    private var wasCorrection = false
+    private var wasFormant = false
+    private var wasTone = false
+    private var wasGrit = false
+    private var wasMetal = false
+    private var wasHum = false
+    private var wasDeEss = false
+    private var wasScream = false
+    private var wasHarmonizer = false
+    private var wasVocoder = false
+    private var wasFlanger = false
+    private var wasPhaser = false
+    private var wasTelephone = false
+    private var wasWhisperGrowl = false
+    private var wasStutter = false
+    private var chorusStale = false
+    private var delayStale = false
+    private var reverbStale = false
 
     init {
         applyConfig()
@@ -219,6 +254,68 @@ class LiveVocalProcessor(
         applyConfig()
     }
 
+    /**
+     * Back to a brand-new processor (v3.37): every filter,
+     * delay line, pitch buffer, envelope and smoothed knob
+     * cleared, so a repeated playback / re-enabled monitor
+     * sounds exactly like the first time — no stale tail,
+     * no staticky leftovers from the last take.
+     */
+    fun reset() {
+        for (n in humNotches) n.reset()
+        cleanupHp.reset(); clickLocal = 0f; cleanupEnv = 0f
+        deEssBand.reset(); deEssEnv = 0f
+        pitchFrame.fill(0f); pitchFramePos = 0; sinceEstimate = 0
+        correctionShift = 0.0; correctionShifter.reset()
+        pitchShifter.reset(); lastPitchShift = Double.NaN
+        formantShelf1.reset(); formantShelf2.reset()
+        lastFormantShift = Double.NaN
+        hp.reset(); mudCut.reset(); comp1.reset(); comp2.reset()
+        lpL.reset(); lpR.reset(); gateEnv = 0.0
+        for (i in 0 until 7) {
+            voiceShifters[i].reset(); voicePredelays[i].reset()
+            voiceSemis[i] = Double.NaN; slotWasActive[i] = false
+        }
+        ring.reset(); crush.reset(); gritLpL.reset(); gritLpR.reset()
+        chorus.reset(); tempoDelay.reset(); reverb.reset(); limiter.reset()
+        for (s in harmonizerShifters) s.reset()
+        for (b in vocoderBands) {
+            b.analysis.reset(); b.synthesis.reset(); b.env = 0f
+        }
+        vocoderHp.reset(); vocoderPhase = 0.0
+        flangerLine.reset(); flangerTime = 0.0
+        for (s in phaserStages) s.reset()
+        phaserTime = 0.0
+        telephoneHp.reset(); telephoneLp.reset()
+        whisperHp.reset(); growlLp.reset()
+        toneShelfL.reset(); toneShelfR.reset(); lastToneEq = Float.NaN
+        stutterPrev.fill(0f); stutterCurr.fill(0f)
+        stutterPos = 0; stutterOdd = false
+        breathAir.reset(); breathEnv = 0.0; breathNoiseLp = 0.0
+        pitcherComp.reset(); screamHp.reset()
+        sCluster = -1f; sGrit = 0f; sMetal = 0f; sSpace = 0f
+        sMonster = 0f; sWords = 0f; sDistortion = 0f
+        sHarmonizer = 0f; sVocoder = 0f; sNormalizeGain = 1f
+        sFlanger = 0f; sPhaser = 0f; sTelephone = 0f
+        sMegaphone = 0f; sWhisper = 0f; sGrowl = 0f
+        sStutter = 0f; sGate = 0f; sDeEss = 0f
+        sChorusAmt = 1f; sDelayAmt = 1f; sReverbAmt = 1f
+        sRingAmt = 1f; sCrushAmt = 1f
+        sBreathiness = 0f; sPitcherMix = 1f; sScream = 0f
+        sCompression = 0f
+        sPitchShift = Double.NaN; sFormantShift = Double.NaN
+        sToneEq = Float.NaN
+        wasPitchShift = false; wasCorrection = false
+        wasFormant = false; wasTone = false; wasGrit = false
+        wasMetal = false; wasHum = false; wasDeEss = false
+        wasScream = false; wasHarmonizer = false
+        wasVocoder = false; wasFlanger = false; wasPhaser = false
+        wasTelephone = false; wasWhisperGrowl = false
+        wasStutter = false
+        chorusStale = false; delayStale = false; reverbStale = false
+        applyConfig()
+    }
+
     /** Samples of effect tail after the raw clip ends, at current Space. */
     fun tailSamples(params: VocalParams): Int =
         (sampleRate * (0.6 + 1.8 *
@@ -243,7 +340,7 @@ class LiveVocalProcessor(
         bypass: Boolean = false
     ) {
         // Corrupt knobs/audio never poison the live chain (deep 3.28).
-        val params = VocalChain.sanitizeParams(paramsIn)
+        val params = VocalChain.sanitizeInto(paramsIn, paramsReuse)
         val bpm = Dsp.fin(bpmIn, 140.0).coerceIn(30.0, 300.0)
         if (inputOffset < 0 || outOffset < 0) return
         val count = minOf(countIn,
@@ -261,6 +358,7 @@ class LiveVocalProcessor(
         if (bypass) {
             for (i in 0 until count) {
                 val x = Dsp.fin(input[inputOffset + i], 0f)
+                    .coerceIn(-1.5f, 1.5f)
                 out[(outOffset + i) * 2] = x
                 out[(outOffset + i) * 2 + 1] = x
             }
@@ -324,9 +422,11 @@ class LiveVocalProcessor(
 
         // Voice slot semitones + gains for this block.
         val lowBoost = 1f + monster * 0.5f
-        val semis = DoubleArray(7)
-        val gains = FloatArray(7)
-        val pans = floatArrayOf(0f, -0.4f, 0.4f, -0.7f, 0.7f, 0f, 0f)
+        val semis = semisArr
+        val gains = gainsArr
+        val pans = pansArr
+        pans[0] = 0f; pans[1] = -0.4f; pans[2] = 0.4f
+        pans[3] = -0.7f; pans[4] = 0.7f; pans[5] = 0f; pans[6] = 0f
         semis[0] = cfg.baseShiftSt; gains[0] = 1.0f
         if (cfg.harmony) {
             semis[1] = cfg.baseShiftSt + 4.0; gains[1] = 0.38f * cluster
@@ -346,13 +446,20 @@ class LiveVocalProcessor(
         }
         semis[5] = cfg.baseShiftSt - 12.0; gains[5] = 0.45f * monster
         semis[6] = cfg.baseShiftSt + cfg.extraLayerSt; gains[6] = cfg.extraLayerGain
-        val panTmp = FloatArray(2)
-        val gainsL = FloatArray(7); val gainsR = FloatArray(7)
+        val panTmp = panTmpArr
+        val gainsL = gainsLArr; val gainsR = gainsRArr
         for (v in 0 until 7) {
             if (voiceSemis[v] != semis[v]) {
                 voiceShifters[v].semitones = semis[v]
                 voiceSemis[v] = semis[v]
             }
+            // A slot that was silent holds stale audio in its
+            // pitch buffer/predelay: clear it as it joins.
+            val active = gains[v] > 0.0005f
+            if (active && !slotWasActive[v]) {
+                voiceShifters[v].reset(); voicePredelays[v].reset()
+            }
+            slotWasActive[v] = active
             Dsp.panGains(pans[v], panTmp)
             gainsL[v] = gains[v] * panTmp[0] * 1.4142f
             gainsR[v] = gains[v] * panTmp[1] * 1.4142f
@@ -394,8 +501,25 @@ class LiveVocalProcessor(
         val deEssCoeff = exp(-1.0 / (0.004 * sampleRate)).toFloat()
         val vocoderCoeff = exp(-1.0 / (0.008 * sampleRate)).toFloat()
 
+        // Activation resets for cleanup stages (see flags).
+        if (params.humRemove > 0.001f && !wasHum) {
+            for (n in humNotches) n.reset()
+        }
+        wasHum = params.humRemove > 0.001f
+        if (sDeEss > 0.001f && !wasDeEss) {
+            deEssBand.reset(); deEssEnv = 0f
+        }
+        wasDeEss = sDeEss > 0.001f
+        if (grit > 0.01f && !wasGrit) { gritLpL.reset(); gritLpR.reset() }
+        wasGrit = grit > 0.01f
+        if (metal > 0.01f && !wasMetal) { ring.reset(); crush.reset() }
+        wasMetal = metal > 0.01f
+
         for (i in 0 until count) {
-            var x = input[inputOffset + i]
+            // One corrupt sample must never poison every
+            // filter/delay state for the rest of the song.
+            var x = Dsp.fin(input[inputOffset + i], 0f)
+                .coerceIn(-1.5f, 1.5f)
 
             // ---- cleanup (streaming versions of the offline recipes) ----
             if (params.humRemove > 0.001f) {
@@ -434,16 +558,32 @@ class LiveVocalProcessor(
 
             // ---- pitch correction (estimate from recent audio, shift live) ----
             if (params.correctionStrength > 0.001f) {
+                if (!wasCorrection) {
+                    correctionShifter.reset(); correctionShift = 0.0
+                    pitchFrame.fill(0f); pitchFramePos = 0
+                    sinceEstimate = 0
+                }
+                wasCorrection = true
                 pitchFrame[pitchFramePos] = x
                 pitchFramePos = (pitchFramePos + 1) % pitchFrame.size
                 sinceEstimate++
                 if (sinceEstimate >= 1024) {
                     sinceEstimate = 0
-                    val frame = FloatArray(pitchFrame.size)
-                    for (j in frame.indices) {
-                        frame[j] = pitchFrame[(pitchFramePos + j) % pitchFrame.size]
+                    // Estimate on a 4x-decimated frame (v3.37):
+                    // full-rate autocorrelation every 21 ms in
+                    // every layer/side was a periodic CPU spike
+                    // that chopped dense playback. Same pitch,
+                    // ~16x cheaper, no allocation.
+                    for (j in pitchFrameSmall.indices) {
+                        var acc = 0f
+                        for (k in 0 until 4) {
+                            acc += pitchFrame[
+                                (pitchFramePos + j * 4 + k) % pitchFrame.size]
+                        }
+                        pitchFrameSmall[j] = acc * 0.25f
                     }
-                    val hz = StudioTools.estimatePitchHz(frame, sampleRate)
+                    val hz = StudioTools.estimatePitchHz(
+                        pitchFrameSmall, sampleRate / 4)
                     var shift = 0.0
                     if (hz > 0) {
                         val midi = StudioTools.hzToMidi(hz)
@@ -458,16 +598,24 @@ class LiveVocalProcessor(
                     correctionShifter.semitones = correctionShift
                 }
                 x = correctionShifter.process(x)
-            }
+            } else wasCorrection = false
             // Voice Pitcher: compression, then pitch + formant,
             // breathiness on the pitched voice, Mix blending the
             // original voice back in. Heard live, baked the same.
             if (sCompression > 0.001f) x = pitcherComp.processMono(x)
             val dryVoice = x
-            if (abs(sPitchShift) > 0.01) x = pitchShifter.process(x)
+            if (abs(sPitchShift) > 0.01) {
+                if (!wasPitchShift) pitchShifter.reset()
+                wasPitchShift = true
+                x = pitchShifter.process(x)
+            } else wasPitchShift = false
             if (abs(lastFormantShift) > 0.01) {
+                if (!wasFormant) {
+                    formantShelf1.reset(); formantShelf2.reset()
+                }
+                wasFormant = true
                 x = formantShelf2.process(formantShelf1.process(x))
-            }
+            } else wasFormant = false
             if (sBreathiness > 0.001f) {
                 val level = abs(x).toDouble()
                 val bc = if (level > breathEnv) breathAttack else breathRelease
@@ -539,10 +687,24 @@ class LiveVocalProcessor(
             reverbBus[i * 2 + 1] = r * space * sReverbAmt
         }
 
-        // Sends (stateful, so tails ring across blocks like offline).
-        chorus.processSend(chorusBus, out, outOffset, count, cfg.chorusMix * sChorusAmt, sendOffset = 0)
-        tempoDelay.processSend(delayBus, out, outOffset, count, 0.55f, sendOffset = 0)
-        reverb.processSend(reverbBus, out, outOffset, count, 0.85f, sendOffset = 0)
+        // Sends (stateful, so tails ring across blocks like
+        // offline). A send at zero is skipped entirely
+        // (v3.37: reverb combs on silence in every layer was
+        // pure CPU) and reset when it comes back, so its
+        // frozen tail never bursts in stale.
+        val chorusAmt = cfg.chorusMix * sChorusAmt
+        if (chorusAmt > 0.001f) {
+            if (chorusStale) { chorus.reset(); chorusStale = false }
+            chorus.processSend(chorusBus, out, outOffset, count, chorusAmt, sendOffset = 0)
+        } else chorusStale = true
+        if (space * sDelayAmt > 0.001f) {
+            if (delayStale) { tempoDelay.reset(); delayStale = false }
+            tempoDelay.processSend(delayBus, out, outOffset, count, 0.55f, sendOffset = 0)
+        } else delayStale = true
+        if (space * sReverbAmt > 0.001f) {
+            if (reverbStale) { reverb.reset(); reverbStale = false }
+            reverb.processSend(reverbBus, out, outOffset, count, 0.85f, sendOffset = 0)
+        } else reverbStale = true
         comp2.process(out, outOffset, count)
 
         applyRack(out, outOffset, count, params, bpm, vocoderCoeff)
@@ -558,31 +720,73 @@ class LiveVocalProcessor(
         limiter.process(out, outOffset, count)
     }
 
+    private fun mixMonoAt(
+        out: FloatArray, outOffset: Int, i: Int,
+        wet: Float, amount: Float, pan: Float
+    ) {
+        Dsp.panGains(pan, rackPanTmp)
+        val idx = (outOffset + i) * 2
+        val w = Dsp.fin(wet, 0f) * amount
+        out[idx] += w * rackPanTmp[0] * 1.4142f
+        out[idx + 1] += w * rackPanTmp[1] * 1.4142f
+    }
+
     /** Post-chain rack effects, streaming. Reads params fresh each block. */
     private fun applyRack(
         out: FloatArray, outOffset: Int, count: Int,
         params: VocalParams, bpm: Double, vocoderCoeff: Float
     ) {
-        val panTmp = FloatArray(2)
-        fun mixMonoAt(i: Int, wet: Float, amount: Float, pan: Float) {
-            Dsp.panGains(pan, panTmp)
-            val idx = (outOffset + i) * 2
-            out[idx] += wet * amount * panTmp[0] * 1.4142f
-            out[idx + 1] += wet * amount * panTmp[1] * 1.4142f
+        // Activation resets (v3.37): rack stages that were off
+        // hold stale audio; clear each as it switches on.
+        if (sScream > 0.001f && !wasScream) screamHp.reset()
+        wasScream = sScream > 0.001f
+        if (sHarmonizer > 0.001f && !wasHarmonizer) {
+            for (s in harmonizerShifters) s.reset()
         }
+        wasHarmonizer = sHarmonizer > 0.001f
+        if (sVocoder > 0.001f && !wasVocoder) {
+            for (b in vocoderBands) {
+                b.analysis.reset(); b.synthesis.reset(); b.env = 0f
+            }
+            vocoderHp.reset()
+        }
+        wasVocoder = sVocoder > 0.001f
+        if (sFlanger > 0.001f && !wasFlanger) flangerLine.reset()
+        wasFlanger = sFlanger > 0.001f
+        if (sPhaser > 0.001f && !wasPhaser) {
+            for (s in phaserStages) s.reset()
+        }
+        wasPhaser = sPhaser > 0.001f
+        if ((sTelephone > 0.001f || sMegaphone > 0.001f) && !wasTelephone) {
+            telephoneHp.reset(); telephoneLp.reset()
+        }
+        wasTelephone = sTelephone > 0.001f || sMegaphone > 0.001f
+        if ((sWhisper > 0.001f || sGrowl > 0.001f) && !wasWhisperGrowl) {
+            whisperHp.reset(); growlLp.reset()
+        }
+        wasWhisperGrowl = sWhisper > 0.001f || sGrowl > 0.001f
+        if (abs(sToneEq) > 0.001f && !wasTone) {
+            toneShelfL.reset(); toneShelfR.reset()
+        }
+        wasTone = abs(sToneEq) > 0.001f
+        if (sStutter > 0.001f && !wasStutter) {
+            stutterPrev.fill(0f); stutterCurr.fill(0f)
+            stutterPos = 0; stutterOdd = false
+        }
+        wasStutter = sStutter > 0.001f
 
         if (sScream > 0.001f) {
             for (i in 0 until count) {
                 val driven = Dsp.fastTanh(
                     screamHp.process(monoDry[i]) * (1f + sScream * 20f))
-                mixMonoAt(i, driven * sScream * 0.65f, 1f, 0f)
+                mixMonoAt(out, outOffset, i, driven * sScream * 0.65f, 1f, 0f)
             }
         }
         if (sHarmonizer > 0.001f) {
             for (i in 0 until count) {
                 for (h in 0 until 4) {
                     val wet = harmonizerShifters[h].process(monoDry[i])
-                    mixMonoAt(i, wet, sHarmonizer * 0.32f, harmonizerPans[h])
+                    mixMonoAt(out, outOffset, i, wet, sHarmonizer * 0.32f, harmonizerPans[h])
                 }
             }
         }
@@ -600,7 +804,7 @@ class LiveVocalProcessor(
                     wet += band.synthesis.process(carrier) * band.env * 3.2f
                 }
                 wet += vocoderHp.process(monoDry[i]) * 0.35f
-                mixMonoAt(i, wet, sVocoder * 0.9f, 0f)
+                mixMonoAt(out, outOffset, i, wet, sVocoder * 0.9f, 0f)
             }
         }
         if (sDistortion > 0.001f) {
@@ -632,7 +836,7 @@ class LiveVocalProcessor(
                 flangerLine.delaySamples =
                     (sampleRate * (0.002 + 0.0018 * sin(2 * PI * 0.7 * flangerTime))).toInt()
                 flangerTime += 1.0 / sampleRate
-                mixMonoAt(i, flangerLine.process(mono), sFlanger * 0.55f, 0f)
+                mixMonoAt(out, outOffset, i, flangerLine.process(mono), sFlanger * 0.55f, 0f)
             }
         }
         if (sPhaser > 0.001f) {
@@ -647,7 +851,7 @@ class LiveVocalProcessor(
                 val idx = (outOffset + i) * 2
                 var v = (out[idx] + out[idx + 1]) * 0.5f
                 for (stage in phaserStages) v = stage.process(v)
-                mixMonoAt(i, v, sPhaser * 0.6f, 0f)
+                mixMonoAt(out, outOffset, i, v, sPhaser * 0.6f, 0f)
             }
         }
         if (sTelephone > 0.001f || sMegaphone > 0.001f) {
@@ -765,24 +969,56 @@ fun bakeAdjustedVocal(
  * the pitch-cluster copies against each other and lose the width
  * the cluster is there for.
  */
-class LiveVocalStackProcessor(private val sampleRate: Int = SAMPLE_RATE) {
+class LiveVocalStackProcessor(sampleRateIn: Int = SAMPLE_RATE) {
+    private val sampleRate = sampleRateIn.coerceIn(4000, 384000)
     var rawPeak: Float = 0f
         set(value) {
-            field = value
-            for ((l, r) in processors.values) { l.rawPeak = value; r.rawPeak = value }
+            field = Dsp.fin(value, 0f).coerceIn(0f, 4f)
+            for ((l, r) in processors.values) {
+                l.rawPeak = field; r.rawPeak = field
+            }
         }
 
+    // Keyed by layer id + occurrence (v3.37): two layers can
+    // share an id after a copy/sync; sharing one processor
+    // pair between them double-advanced its state every
+    // block and sounded staticky. Each occurrence in the
+    // stack gets its own pair.
     private val processors =
-        HashMap<Long, Pair<LiveVocalProcessor, LiveVocalProcessor>>()
+        HashMap<String, Pair<LiveVocalProcessor, LiveVocalProcessor>>()
+    // Layers seen bypassed: when one comes back its frozen
+    // state is reset instead of bursting stale audio.
+    private val bypassedKeys = HashSet<String>()
+    // Pairs last run mono (identical L/R input): their right
+    // processor is fresh, reset before stereo use.
+    private val monoKeys = HashSet<String>()
     private var curL = FloatArray(0)
     private var curR = FloatArray(0)
     private var outL = FloatArray(0)
     private var outR = FloatArray(0)
+    // Hear Original dry/wet glide (v3.37): toggling used to
+    // hard-switch dry<->wet mid-waveform and click.
+    private var bypassMix = 0f
+    private var bypassSkipped = false
 
-    private fun pairFor(layer: VocalEffectLayer): Pair<LiveVocalProcessor, LiveVocalProcessor> {
-        val pair = processors.getOrPut(layer.id) {
+    /** Back to brand-new: every layer processor dropped. */
+    fun reset() {
+        processors.clear()
+        bypassedKeys.clear()
+        monoKeys.clear()
+        bypassMix = 0f
+        bypassSkipped = false
+    }
+
+    private fun pairFor(
+        layer: VocalEffectLayer, key: String
+    ): Pair<LiveVocalProcessor, LiveVocalProcessor> {
+        val pair = processors.getOrPut(key) {
             LiveVocalProcessor(layer.preset, sampleRate).apply { rawPeak = this@LiveVocalStackProcessor.rawPeak } to
                 LiveVocalProcessor(layer.preset, sampleRate).apply { rawPeak = this@LiveVocalStackProcessor.rawPeak }
+        }
+        if (bypassedKeys.remove(key)) {
+            pair.first.reset(); pair.second.reset()
         }
         pair.first.setPreset(layer.preset)
         pair.second.setPreset(layer.preset)
@@ -812,52 +1048,131 @@ class LiveVocalStackProcessor(private val sampleRate: Int = SAMPLE_RATE) {
             (out.size / 2 - outOffset).coerceAtLeast(0),
             sampleRate * 10)
         if (count <= 0) return
-        val active = layers.take(64).filter { !it.bypass }
-        if (active.isEmpty()) {
+        // v3.39 Hear Original: once the dry/wet glide reaches
+        // fully dry, stop running the whole stack underneath
+        // (it was pure CPU over the music — plain voice +
+        // music chopping). Processors reset when wet returns,
+        // so no stale burst; the tail case (silent input)
+        // still runs the stack so tails ring out.
+        if (bypassAll && bypassMix >= 0.999f) {
+            var silent = true
             for (i in 0 until count) {
-                val x = input[inputOffset + i]
+                val v = input[inputOffset + i]
+                if (v.isFinite() && v != 0f) { silent = false; break }
+            }
+            if (!silent) {
+                for (i in 0 until count) {
+                    val x = Dsp.fin(input[inputOffset + i], 0f)
+                        .coerceIn(-1.5f, 1.5f)
+                    out[(outOffset + i) * 2] = x
+                    out[(outOffset + i) * 2 + 1] = x
+                }
+                if (!bypassSkipped) {
+                    bypassSkipped = true
+                    for ((l, r) in processors.values) { l.reset(); r.reset() }
+                }
+                return
+            }
+        }
+        if (!bypassAll && bypassSkipped) {
+            bypassSkipped = false
+            for ((l, r) in processors.values) { l.reset(); r.reset() }
+        }
+        val capped = if (layers.size <= 64) layers else layers.take(64)
+        // Occurrence keys + bypass bookkeeping in one pass.
+        val seen = HashMap<Long, Int>()
+        val active = ArrayList<Pair<VocalEffectLayer, String>>()
+        val liveKeys = HashSet<String>()
+        for (layer in capped) {
+            val occ = seen.getOrPut(layer.id) { 0 }
+            seen[layer.id] = occ + 1
+            val key = layer.id.toString() + "#" + occ
+            liveKeys.add(key)
+            if (layer.bypass) bypassedKeys.add(key)
+            else active.add(layer to key)
+        }
+        if (active.isEmpty()) {
+            bypassMix = 0f
+            for (i in 0 until count) {
+                val x = Dsp.fin(input[inputOffset + i], 0f)
+                    .coerceIn(-1.5f, 1.5f)
                 out[(outOffset + i) * 2] = x
                 out[(outOffset + i) * 2 + 1] = x
             }
+            processors.keys.retainAll(liveKeys)
+            bypassedKeys.retainAll(liveKeys)
             return
         }
         if (curL.size < count) {
             curL = FloatArray(count); curR = FloatArray(count)
             outL = FloatArray(count * 2); outR = FloatArray(count * 2)
         }
-        // Drop processors for layers that left the stack.
-        val liveIds = active.map { it.id }.toHashSet()
-        processors.keys.retainAll(liveIds)
+        // Drop processors for layers that left the stack
+        // (bypassed layers keep theirs, reset on return).
+        processors.keys.retainAll(liveKeys)
+        bypassedKeys.retainAll(liveKeys)
         for (i in 0 until count) {
-            curL[i] = input[inputOffset + i]
-            curR[i] = input[inputOffset + i]
+            val x = Dsp.fin(input[inputOffset + i], 0f)
+                .coerceIn(-1.5f, 1.5f)
+            curL[i] = x
+            curR[i] = x
         }
-        for (layer in active) {
-            val (left, right) = pairFor(layer)
-            left.processBlock(curL, 0, count, layer.params, bpm, outL, 0)
-            right.processBlock(curR, 0, count, layer.params, bpm, outR, 0)
+        for ((layer, key) in active) {
+            val (left, right) = pairFor(layer, key)
+            // Identical L/R input (always true for the first
+            // layer: mono recording on both sides) renders
+            // once, not twice (v3.37): the two processors are
+            // deterministic twins, so the sound is sample-
+            // identical for half the CPU of that layer.
+            var mono = true
             for (i in 0 until count) {
-                curL[i] = outL[i * 2]
-                curR[i] = outR[i * 2 + 1]
+                if (curL[i] != curR[i]) { mono = false; break }
+            }
+            if (mono) {
+                monoKeys.add(key)
+                left.processBlock(curL, 0, count, layer.params, bpm, outL, 0)
+                for (i in 0 until count) {
+                    curL[i] = Dsp.fin(outL[i * 2], 0f)
+                    curR[i] = Dsp.fin(outL[i * 2 + 1], 0f)
+                }
+            } else {
+                if (monoKeys.remove(key)) right.reset()
+                left.processBlock(curL, 0, count, layer.params, bpm, outL, 0)
+                right.processBlock(curR, 0, count, layer.params, bpm, outR, 0)
+                for (i in 0 until count) {
+                    curL[i] = Dsp.fin(outL[i * 2], 0f)
+                    curR[i] = Dsp.fin(outR[i * 2 + 1], 0f)
+                }
             }
         }
         // Hear Original: dry recording, but layers keep running
         // underneath so toggling back is seamless and the effect
         // tail still rings after the recording ends (as before).
+        // The dry/wet switch glides over ~5 ms, never clicks.
         var inputSilent = true
         if (bypassAll) {
             for (i in 0 until count) {
-                if (input[inputOffset + i] != 0f) { inputSilent = false; break }
+                val v = input[inputOffset + i]
+                if (v.isFinite() && v != 0f) { inputSilent = false; break }
             }
         }
+        val target = if (bypassAll && !inputSilent) 1f else 0f
+        val step = 1f / (0.005f * sampleRate)
         for (i in 0 until count) {
-            if (bypassAll && !inputSilent) {
-                val x = input[inputOffset + i]
-                out[(outOffset + i) * 2] = x
-                out[(outOffset + i) * 2 + 1] = x
-            } else {
+            bypassMix = when {
+                bypassMix < target -> minOf(target, bypassMix + step)
+                bypassMix > target -> maxOf(target, bypassMix - step)
+                else -> bypassMix
+            }
+            if (bypassMix <= 0.0005f) {
                 out[(outOffset + i) * 2] = curL[i]
                 out[(outOffset + i) * 2 + 1] = curR[i]
+            } else {
+                val x = Dsp.fin(input[inputOffset + i], 0f)
+                    .coerceIn(-1.5f, 1.5f)
+                val wet = 1f - bypassMix
+                out[(outOffset + i) * 2] = curL[i] * wet + x * bypassMix
+                out[(outOffset + i) * 2 + 1] = curR[i] * wet + x * bypassMix
             }
         }
     }
@@ -912,7 +1227,10 @@ fun bakeVocalStack(
     // (Cyber Demon peaked at 1.18). Scale the whole bake down
     // evenly — shape kept, no harsh clipping.
     var peak = 0f
-    for (s in out) if (abs(s) > peak) peak = abs(s)
+    for (j in out.indices) {
+        if (!out[j].isFinite()) out[j] = 0f
+        if (abs(out[j]) > peak) peak = abs(out[j])
+    }
     if (peak > 0.99f) {
         val g = 0.99f / peak
         for (j in out.indices) out[j] *= g

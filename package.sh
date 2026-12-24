@@ -3,7 +3,7 @@ set -e
 umask 022
 export JAVA_HOME=${JAVA_HOME:-$HOME/workspace/toolchain/jdk-17.0.20.1+1}
 cd "$(dirname "$0")"
-V=3.32
+V=3.39x
 export V
 rm -rf dist staging && mkdir -p dist staging/app
 # fat jar
@@ -58,8 +58,8 @@ DT
 chmod -R a+rX staging/pkgroot
 export PATH=$HOME/workspace/editor-build/tool-debs/bin:$PATH
 FPM=$(ls $HOME/.cache/electron-builder/fpm@2.1.4/*/fpm | head -1)
-"$FPM" -s dir -t deb -n staticblack-daw -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 260 synth sounds, DJ Decks, 57 vocal presets, offline, no account, no ads." --depends libx11-6 --depends libxext6 --depends libxi6 --depends libxrender1 --depends 'libasound2t64 | libasound2' --depends fontconfig -C staging/pkgroot -p dist/StaticBlackDAW-$V-amd64.deb opt usr
-"$FPM" -s dir -t rpm -n staticblack-daw -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal." --depends libX11 --depends libXext --depends libXi --depends libXrender --depends alsa-lib --depends fontconfig -C staging/pkgroot -p dist/StaticBlackDAW-$V-x86_64.rpm opt usr
+"$FPM" -s dir -t deb -n staticblack-daw -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. 109 instruments, 260 synth sounds, DJ Decks, 57 vocal presets, offline, no account, no ads. StaticBlackDAW is free on Android (synth and decks) and PC/Linux; DarkFamiliar is the sold assistant edition." --depends libx11-6 --depends libxext6 --depends libxi6 --depends libxrender1 --depends 'libasound2t64 | libasound2' --depends fontconfig -C staging/pkgroot -p dist/StaticBlackDAW-$V-amd64.deb opt usr
+"$FPM" -s dir -t rpm -n staticblack-daw -v $V --license MIT --maintainer "Bunny Xii <zoeflapjacks@gmail.com>" --description "Free DAW for goth, industrial, hellektro, aggrotech, EBM and emo metal. StaticBlackDAW is free on Android (synth and decks) and PC/Linux; DarkFamiliar is the sold assistant edition." --depends libX11 --depends libXext --depends libXi --depends libXrender --depends alsa-lib --depends fontconfig -C staging/pkgroot -p dist/StaticBlackDAW-$V-x86_64.rpm opt usr
 # AppImage: AppDir + mksquashfs + runtime
 mkdir -p staging/AppDir/usr
 cp -r staging/linux/StaticBlackDAW staging/AppDir/usr/
@@ -108,7 +108,7 @@ with zipfile.ZipFile('dist/StaticBlackDAW-'+_os.environ.get('V','3.28')+'-window
 PY
 cat > staging/installer.nsi <<'NSI'
 Name "StaticBlack DAW"
-OutFile "../dist/StaticBlackDAW-3.32-Setup.exe"
+OutFile "../dist/StaticBlackDAW-3.39x-Setup.exe"
 InstallDir "$PROGRAMFILES64\StaticBlack DAW"
 RequestExecutionLevel admin
 Page directory

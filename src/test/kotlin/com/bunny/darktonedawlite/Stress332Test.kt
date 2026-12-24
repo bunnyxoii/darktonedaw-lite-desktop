@@ -46,7 +46,7 @@ class Stress332Test {
     private fun ceilPct(a: FloatArray): Double =
         100.0 * a.count { abs(it) >= 0.989f } / maxOf(1, a.size)
 
-    @Test fun liveKeysCapFadeAndRelease() {
+    @Test fun liveKeysAllSoundFadeAndRelease() {
         val s = RenderSession(Project(name = "Keys", bpm = 200.0))
         s.livePlayback = true
         val terror = DesktopSynth.layeredPresets()
@@ -58,8 +58,8 @@ class Stress332Test {
                 terror.layers[0].patch, terror, 48 + i % 24, 0.95f, 200.0, 1.8)
             ids.add(s.queueLiveSynthBuffer(audio, 48 + i % 24))
         }
-        assertTrue("live keys capped: ${s.liveSynthKeyCount()}",
-            s.liveSynthKeyCount() <= RenderSession.MAX_LIVE_SYNTH_KEYS)
+        // v3.36: every mashed key sounds, none capped away.
+        assertEquals(30, s.liveSynthKeyCount())
         // Release everything: after the fade, silence.
         for (id in ids) s.releaseLiveSynthBuffer(id)
         var last: FloatArray = FloatArray(0)
@@ -69,14 +69,14 @@ class Stress332Test {
         assertEquals(0, s.liveSynthKeyCount())
     }
 
-    @Test fun retriggerSameKeyChokesPrevious() {
+    @Test fun retriggerSameKeyKeepsBothHits() {
         val s = RenderSession(Project(name = "Keys", bpm = 200.0))
         val patch = SynthPresets.byName("Cathedral Scream Lead")
         repeat(10) {
             val audio = DesktopSynth.renderLiveNote(patch, null, 60, 0.95f, 200.0, 1.8)
             s.queueLiveSynthBuffer(audio, 60)
         }
-        assertEquals("one sounding hit per key", 1, s.liveSynthKeyCount())
+        assertEquals("every hit sounds", 10, s.liveSynthKeyCount())
     }
 
     @Test fun synthOverPlayingSongStaysClean() {

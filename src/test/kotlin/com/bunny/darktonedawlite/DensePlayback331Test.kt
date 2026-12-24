@@ -78,16 +78,16 @@ class DensePlayback331Test {
             SynthPresets.byName("Cathedral Scream Lead"), null, 60, 0.9f, 180.0, 2.0
         )
         repeat(40) { session.queueSynthBuffer(synthBuf, true) }
-        assertTrue(
-            "synth playbacks capped: ${session.synthPlaybackCount()}",
-            session.synthPlaybackCount() <= 16
-        )
+        // v3.36: every queued sound plays, none dropped.
+        assertEquals(40, session.synthPlaybackCount())
         repeat(120) {
             session.liveNoteOn(
                 InstrumentId.values()[it % 40], 36 + it % 48, 0.9f, -1
             )
         }
-        assertTrue("voices capped: ${session.voiceCount()}", session.voiceCount() <= 48)
+        session.renderBlock(1024)
+        assertTrue("live voices all sound: ${session.voiceCount()}",
+            session.voiceCount() >= 60)
 
         var peak = 0f
         var silent = 0
@@ -106,11 +106,9 @@ class DensePlayback331Test {
         }
         assertTrue("dense mix audible: $peak", peak > 0.05f)
         assertEquals("no dropout blocks", 0, silent)
-        assertTrue("voices bounded: $maxVoices", maxVoices <= 48)
-        assertTrue(
-            "synth playbacks still capped",
-            session.synthPlaybackCount() <= 16
-        )
+        assertTrue("voices bounded: $maxVoices",
+            maxVoices <= RenderSession.MAX_VOICES)
+        assertEquals(40, session.synthPlaybackCount())
     }
 
     @Test fun uiQueueStopLiveNoteRaceNeverCrashesRender() {

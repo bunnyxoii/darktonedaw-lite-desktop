@@ -14,13 +14,13 @@ import java.util.function.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
 
-/** StaticBlack DAW desktop (Windows + Linux) v3.32 — Pattern, Keys,
+/** StaticBlack DAW desktop (Windows + Linux) v3.39x — Pattern, Keys,
  *  Synth (260 free sounds), Piano Roll, Playlist, Instruments, Effects,
  *  Vocals, Loops, Mixer, DJ Decks, Project. Same project files as the phone.
  *  Free DAW for goth/industrial/hellektro/aggrotech/EBM/emo metal.
  *  Keys | Synth switch chooses what the computer keyboard plays. */
 public class Main {
-    static final String VERSION = "3.32";
+    static final String VERSION = "3.39x";
     // Fixed square size: the grid itself grows with 16/32/64 and
     // scrolls sideways. Never squeeze more steps into the same
     // width (that made the sound longer but the grid no bigger).
@@ -32,6 +32,20 @@ public class Main {
     RenderSession session;
     volatile boolean playing = false;
     Thread audioThread;
+    // Thread generations (v3.37): Stop then Play quickly used
+    // to resurrect the old audio thread (it saw playing=true
+    // again) so TWO threads rendered/wrote at once — the
+    // second play came out staticky and could crash. Each
+    // spawn captures a generation; only the current one runs.
+    volatile int audioGen = 0;
+    volatile boolean audioThreadExiting = false;
+    boolean pendingAudioRestart = false;
+    volatile int monitorGen = 0;
+    boolean pendingMonitorRestart = false;
+    volatile int micGen = 0;
+    float[] monitorOutBuf = new float[0];
+    volatile SourceDataLine previewLine = null;
+    volatile int previewGen = 0;
     // Crash fix (Dec 17 2026): loading a demo/template/loop/project
     // mutated the project on the UI thread while the audio thread
     // was iterating those same lists to play — a race. Loads now
@@ -62,6 +76,20 @@ public class Main {
     UserSoundPreset shapeClipboard; NoteEvent blockClipboard;
     // vocal record state
     volatile boolean micRecording = false; String micKind = ""; Thread micThread;
+    // Hear Myself Live (v3.35): mic -> chosen vocal row's whole
+    // live stack -> same output as grid/synth/decks. One shared
+    // mic stream: recording taps the raw voice from the same
+    // blocks the monitor hears, so Record + Hear Myself work
+    // together and the take stays the clean original.
+    volatile boolean hearMyself = false, hearMyselfWarned = false;
+    volatile float hearMyselfLevel = 0.8f;
+    final LiveMonitorProcessor monitorProc = new LiveMonitorProcessor(48000);
+    final LiveMonitorRing monitorRing = new LiveMonitorRing(16384);
+    Thread monitorThread; volatile boolean monitorOnlyAudio = false;
+    volatile float monitorInputPeak = 0f;
+    final Object micTapLock = new Object();
+    volatile boolean recTapActive = false, micTapMode = false;
+    float[] recTapBuf = new float[48000*10]; int recTapLen = 0;
     boolean vocalAloneCountIn = false, vocalAloneMetronome = false, vocalOverCountIn = true;
     int beatboxBars = 1; boolean beatboxKeepClip = true, beatboxMetronome = true;
     final Map<BeatboxKind,InstrumentId> beatboxRows = new EnumMap<>(BeatboxKind.class);
@@ -96,27 +124,29 @@ public class Main {
     final List<SynthNote> synthRecorded = new ArrayList<>();
     final Map<Integer,long[]> synthHeld = new HashMap<>(); // midi -> {startMs, velBits}
     final Map<Integer,Float> synthHeldVel = new HashMap<>();
-    // Live synth keys (3.32): rendering a layered key used to
-    // happen on the UI thread and could freeze the whole app
-    // for seconds on a weak PC when playing lots of keys fast.
-    // Keys now render on one worker thread (cached sounds are
-    // instant), note-off fades the key out, and if renders ever
-    // fall behind, the oldest waiting key is dropped instead
-    // of sounding late in a pile-up.
+    // Live synth keys (v3.36): each key streams block by block
+    // in the audio session — no whole-note pre-render, no
+    // worker queue, and no dropped keys however fast they are
+    // hammered or slid. Note-off starts the sound's own
+    // release. Every key sounds at its pitch and time.
     static class SynthKeyState{ long bufferId=-1; boolean released=false; }
     final Map<Integer,SynthKeyState> synthKeyStates = new HashMap<>();
-    final ThreadPoolExecutor synthRenderExec = new ThreadPoolExecutor(
-        1,1,0L,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(),
-        r->{ Thread t=new Thread(r,"synth-key-render"); t.setDaemon(true);
-             t.setPriority(Thread.NORM_PRIORITY+1); return t; });
     // audio / MIDI settings (full-feature pass)
     int audioBufferFrames = 1024;
     String audioDeviceName = "";
+    String audioInputDeviceName = "";
     javax.sound.midi.MidiDevice midiDevice;
     int midiLearnCc = -1; boolean midiLearning = false;
     // keys state
     boolean sustainOn = false, scaleLock = false, showLabels = true;
     int rootPc = 0, keyHeight = 190, visibleWhites = 11;
+    // Synth key height (v3.38, Bunny Dec 23 2026): Full is the
+    // usual tall keyboard; 2/3 makes the Synth keys two thirds
+    // as tall so more of the tab fits on screen. Default Full.
+    // Saved in the existing settings file (folders.txt in
+    // ~/DarkToneDAWLite) as "synth-key-height full" or
+    // "synth-key-height 2/3" — see loadFolderPrefs.
+    boolean synthKeyHeightTwoThirds = false;
     String scaleName = "Minor";
     final Set<Integer> sustained = new HashSet<>();
     // piano roll
@@ -175,6 +205,8 @@ public class Main {
         if (args.length>2 && args[0].equals("--screenshot")) {
             Main m = new Main(); m.screenshotMode=true;
             int tab = Integer.parseInt(args[1]);
+            if(args.length>3 && args[3].equals("twothirds"))
+                m.synthKeyHeightTwoThirds = true;
             if(tab==0) m.seedScreenshot();
             m.build();
             SwingUtilities.invokeAndWait(() -> { m.tabs.setSelectedIndex(tab); m.frame.setSize(1600,1200); m.frame.validate(); });
@@ -293,7 +325,7 @@ public class Main {
         for(int i=0;i<60;i++){ undoProbe.push(bigSnap); UndoGuard.trim(undoProbe); }
         boolean guardOk = UndoGuard.totalChars(undoProbe)<=UndoGuard.MAX_CHARS
             && undoProbe.size()>=UndoGuard.KEEP_AT_LEAST
-            && RenderSession.MAX_VOICES==40;
+            && RenderSession.MAX_VOICES>=512;
         // v3.22 voice stack probe: add/reorder/bypass/remove,
         // presets as layers, bake keeps original, bake again,
         // own chorus/delay/reverb/ring/crush controls, pitch
@@ -464,6 +496,81 @@ public class Main {
                 && fpLoaded.getPatterns().size()==fpSong.getPatterns().size();
             Files.deleteIfExists(songFile); Files.deleteIfExists(tmpDir);
         }catch(Exception e){ foldersOk=false; }
+        // v3.35 Hear Myself Live probe (simulated mic, no device):
+        // voice through the row stack, knob tweak heard next block,
+        // ring mixes over a grid block, project untouched.
+        boolean monitorOk=false; double monitorRms=0;
+        try{
+            Project lp2=new Project(); lp2.setBpm(140.0); VocalGridRows.INSTANCE.ensure(lp2);
+            VocalTrack lt=lp2.getVocalTracks().get(0);
+            VocalStack.INSTANCE.ensure(lt);
+            VocalStack.INSTANCE.addPreset(lt,VocalPreset.DEMON_GROWL);
+            String beforeMon=ProjectIO.INSTANCE.save(lp2);
+            LiveMonitorProcessor mon=new LiveMonitorProcessor(48000);
+            mon.setEnabled(true);
+            LiveMonitorRing ring=new LiveMonitorRing(16384);
+            float[] mic=new float[512]; float[] monOut=new float[512*2];
+            double monEnergy=0; int monFrames=0;
+            for(int blk=0;blk<40;blk++){
+                for(int i=0;i<512;i++){ int at=blk*512+i;
+                    mic[i]=(float)(0.4*Math.sin(2*Math.PI*180*at/48000.0)
+                        +0.15*Math.sin(2*Math.PI*360*at/48000.0)); }
+                if(blk==20){ // tweak while listening: next blocks change
+                    lt.getEffectLayers().get(0).getParams().setPitchShift(-6.0);
+                    lt.getEffectLayers().get(0).getParams().setGrit(0.9f); }
+                mon.processBlock(mic,0,512,VocalStack.INSTANCE.effective(lt),
+                    140.0,lt.getVolume(),lt.getPan(),0.8f,false,monOut,0);
+                ring.write(monOut,0,512);
+                float[] gridBlock=new float[512*2];
+                for(int i=0;i<512;i++){ gridBlock[i*2]=0.1f; gridBlock[i*2+1]=0.1f; }
+                int supplied=ring.mixInto(gridBlock,0,512,1f);
+                if(blk>=10){ for(float v:gridBlock) monEnergy+=(double)v*v;
+                    monFrames+=supplied; }
+            }
+            monitorRms=Math.sqrt(monEnergy/Math.max(1,monFrames*2));
+            monitorOk=monitorRms>0.05 && monFrames==30*512
+                && LiveMonitor.INSTANCE.blockFrames(512)==512
+                && LiveMonitor.INSTANCE.blockFrames(99999)==4096
+                && LiveMonitor.INSTANCE.approxLatencyMs(512)==32
+                && LiveMonitor.LABEL.equals("Hear Myself Live")
+                && LiveMonitor.HEADPHONE_WARNING.contains("headphones")
+                && ProjectIO.INSTANCE.save(lp2).equals(beforeMon)==false; // tweaks are hers, saved as settings
+            // Pattern notes themselves never moved by monitoring:
+            monitorOk=monitorOk && lp2.getPatterns().get(0).getChannels().stream()
+                .allMatch(c->c.getNotes().isEmpty());
+        }catch(Throwable e){ monitorOk=false; }
+        // v3.37 repeated grid vocal playback: play, stop
+        // mid-vocal, play again in the same session must be
+        // sample-identical to the first play (state leak
+        // made the second play staticky).
+        boolean voiceRepeatOk=false;
+        try{
+            Project vp2=new Project(); vp2.setBpm(140.0);
+            VocalGridRows.INSTANCE.ensure(vp2);
+            VocalTrack vt=vp2.getVocalTracks().get(0);
+            VocalStack.INSTANCE.ensure(vt);
+            VocalStack.INSTANCE.addPreset(vt,VocalPreset.DEMON_GROWL);
+            float[] vraw=new float[48000*2];
+            for(int i=0;i<vraw.length;i++)
+                vraw[i]=(float)(0.4*Math.sin(2*Math.PI*180*i/48000.0)
+                    +0.15*Math.sin(2*Math.PI*360*i/48000.0));
+            VocalClip vc2=new VocalClip("v.wav",0,VocalPreset.CLEAN);
+            vc2.setDurationSteps(16.0);
+            VocalGridRows.INSTANCE.moveBlock(vp2,vc2,0,0.0);
+            vp2.getVocalClips().add(vc2);
+            RenderSession vs=new RenderSession(vp2,Map.of("v.wav",vraw),
+                Map.of(),Map.of());
+            vs.setMode(PlayMode.PATTERN); vs.setPatternVocals(true);
+            vs.seekStep(0.0);
+            float[] first=new float[94*1024*2];
+            for(int b=0;b<94;b++) System.arraycopy(
+                vs.renderBlock(1024),0,first,b*2048,2048);
+            vs.stopAllNotes(); vs.stopVocalPlaybacks(); vs.seekStep(0.0);
+            float[] second=new float[94*1024*2];
+            for(int b=0;b<94;b++) System.arraycopy(
+                vs.renderBlock(1024),0,second,b*2048,2048);
+            voiceRepeatOk=java.util.Arrays.equals(first,second);
+        }catch(Throwable e){ voiceRepeatOk=false; }
         // v3.31 DJ Decks probe: load this song + a tone, play,
         // scratch, crossfade, record-separation (deck block is
         // decks only), project untouched.
@@ -495,6 +602,78 @@ public class Main {
                 &&DjMixer.Companion.getCONTROLS().size()>=50
                 &&TAB_NAMES.length==12&&TAB_NAMES[TAB_DJ].equals("DJ Decks");
         }catch(Throwable e){ djOk=false; }
+        // v3.36 live synth keys: hammer 24 streamed keys at
+        // once, every one sounds, none dropped, clean peak.
+        boolean synthVoiceOk=false; double synthVoicePeak=0; int synthVoiceKeys=0;
+        try{
+            Project svp=new Project(); svp.setBpm(200.0); VocalGridRows.INSTANCE.ensure(svp);
+            RenderSession svs=new RenderSession(svp,Map.of(),Map.of(),Map.of());
+            svs.setLivePlayback(true);
+            LayeredSynth terror=DesktopSynth.INSTANCE.layeredPresets().stream()
+                .filter(l->l.getName().equals("Terror Stack")).findFirst().orElse(null);
+            java.util.List<Long> svIds=new ArrayList<>();
+            for(int i=0;i<24;i++) svIds.add(svs.queueLiveSynthVoice(
+                terror.getLayers().get(0).getPatch(),terror,36+i*2,0.95f,200.0));
+            synthVoiceKeys=svs.liveSynthKeyCount();
+            for(int b=0;b<100;b++){
+                if(b==60) for(long id:svIds) svs.releaseLiveSynthBuffer(id);
+                float[] blk=svs.renderBlock(1024);
+                for(float f:blk) synthVoicePeak=Math.max(synthVoicePeak,Math.abs(f));
+            }
+            synthVoiceOk=synthVoiceKeys==24&&synthVoicePeak>0.05&&synthVoicePeak<=0.999;
+        }catch(Throwable e){ synthVoiceOk=false; }
+        // v3.38 synth Key Height toggle: Full unchanged, 2/3 is
+        // two thirds of Full (never so short the note letters
+        // stop fitting), and the saved setting round-trips
+        // through the existing settings-file line, default Full.
+        boolean keyHeightOk =
+            synthKeyHeightFor(190,false)==190
+            && synthKeyHeightFor(190,true)==127
+            && synthKeyHeightFor(360,true)==240
+            && synthKeyHeightFor(100,true)==67
+            && synthKeyHeightFor(100,true)>=60
+            && synthKeyHeightFor(175,true)<175
+            && !parseSynthKeyHeight("")
+            && !parseSynthKeyHeight("darktone-folders v1\n")
+            && parseSynthKeyHeight(synthKeyHeightSettingLine(true))
+            && !parseSynthKeyHeight(synthKeyHeightSettingLine(false))
+            && synthKeyHeightLabel(false).equals("Key Height: Full")
+            && synthKeyHeightLabel(true).equals("Key Height: 2/3");
+        // v3.39 plain voice + music: repeat identical, live =
+        // export, clean peak (deterministic quality/gain).
+        boolean musicVocalsOk=false;
+        try{
+            Project mvp=new Project(); mvp.setBpm(150.0);
+            VocalGridRows.INSTANCE.ensure(mvp);
+            for(Channel ch:mvp.getPatterns().get(0).getChannels()){
+                ch.getNotes().clear();
+                for(int mvst=0;mvst<16;mvst+=2) ch.getNotes().add(new NoteEvent(mvst,1.0,44+mvst,0.95f));
+            }
+            float[] vraw=new float[144000];
+            for(int i=0;i<vraw.length;i++){ double tt=i/48000.0;
+                vraw[i]=(float)(0.55*Math.sin(2*Math.PI*180*tt)+0.22*Math.sin(2*Math.PI*360*tt)); }
+            VocalClip mvclip=new VocalClip("v.wav",0,VocalPreset.CLEAN);
+            mvclip.setDurationSteps(16.0);
+            VocalGridRows.INSTANCE.moveBlock(mvp,mvclip,0,0.0);
+            mvp.getVocalClips().add(mvclip);
+            RenderSession mvs=new RenderSession(mvp,Map.of("v.wav",vraw),Map.of(),Map.of());
+            mvs.setMode(PlayMode.PATTERN); mvs.setPatternVocals(true); mvs.setLivePlayback(true);
+            mvs.seekStep(0.0);
+            float[] mv1=new float[160*2048]; double mvPeak=0;
+            for(int b=0;b<160;b++){ float[] blk=mvs.renderBlock(1024);
+                System.arraycopy(blk,0,mv1,b*2048,2048);
+                for(float f:blk) mvPeak=Math.max(mvPeak,Math.abs(f)); }
+            mvs.stopAllNotes(); mvs.stopVocalPlaybacks(); mvs.seekStep(0.0);
+            boolean mvRepeat=true;
+            for(int b=0;b<160;b++){ float[] blk=mvs.renderBlock(1024);
+                for(int i=0;i<2048;i++) if(blk[i]!=mv1[b*2048+i]) mvRepeat=false; }
+            RenderSession mve=new RenderSession(mvp,Map.of("v.wav",vraw),Map.of(),Map.of());
+            mve.setMode(PlayMode.PATTERN); mve.setPatternVocals(true); mve.seekStep(0.0);
+            boolean mvExport=true;
+            for(int b=0;b<160;b++){ float[] blk=mve.renderBlock(1024);
+                for(int i=0;i<2048;i++) if(blk[i]!=mv1[b*2048+i]) mvExport=false; }
+            musicVocalsOk=mvRepeat&&mvExport&&mvPeak>0.05&&mvPeak<=0.999;
+        }catch(Throwable e){ musicVocalsOk=false; }
         System.out.println("SELFTEST version="+VERSION+" synthSounds="+SynthPresets.INSTANCE.getALL().size()
           +" synthPeak="+synthPeak+" fiveMinSteps120_140_200_300="
           +GridLength.INSTANCE.fiveMinuteSteps(120)+"/"+GridLength.INSTANCE.fiveMinuteSteps(140)
@@ -518,7 +697,9 @@ public class Main {
           +" stackPeak="+stackPeak+" bakedTwicePeak="+twicePeak
           +" repeatOk="+repeatOk+" foldersOk="+foldersOk+" pitcherOk="+pitcherOk+" matchOk="+matchOk+" clipEditOk="+editOk
           +" matchKey="+mr.getAnalysis().getKeyName()
-          +" djOk="+djOk+" djRms="+djRms);
+          +" djOk="+djOk+" djRms="+djRms+" monitorOk="+monitorOk+" monitorRms="+monitorRms
+          +" synthVoiceOk="+synthVoiceOk+" synthVoiceKeys="+synthVoiceKeys+" synthVoicePeak="+synthVoicePeak
+          +" voiceRepeatOk="+voiceRepeatOk+" keyHeightOk="+keyHeightOk+" musicVocalsOk="+musicVocalsOk);
         if (GridLength.INSTANCE.widthUnits(16,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.widthUnits(32,GRID_CELL_W)!=64*GRID_CELL_W || GridLength.INSTANCE.columnsShown(16)!=64 || GridLength.INSTANCE.columnsShown(256)!=256 || !GridLength.INSTANCE.isFull(128) || peak<=0.01 || p2.getPatterns().isEmpty() || InstrumentId.values().length!=109 || VocalPreset.values().length!=57
           || SynthPresets.INSTANCE.getALL().size()<250 || synthPeak<=0.01
           || GridLength.INSTANCE.fiveMinuteSteps(120)!=2400
@@ -529,7 +710,7 @@ public class Main {
           || vocalRowsProbe!=3 || vocalPeak<=0.01 || selectionPasteProbe!=2
           || panelControls<70 || panelParamFields<30 || !dragOk
           || liveDiff<=0.005 || bypassPeak<=0.01 || !loopOk || !heldOk || !guardOk
-          || !stackOk || !repeatOk || !foldersOk || !pitcherOk || !matchOk || !editOk || !djOk) System.exit(1);
+          || !stackOk || !repeatOk || !foldersOk || !pitcherOk || !matchOk || !editOk || !djOk || !monitorOk || !synthVoiceOk || !voiceRepeatOk || !keyHeightOk || !musicVocalsOk) System.exit(1);
         System.out.println("SELFTEST_OK");
     }
     /** Deterministic Pattern-tab picture: demo song, 3 vocal rows with
@@ -674,7 +855,7 @@ public class Main {
         south.add(status, BorderLayout.CENTER);
         JPanel donate = new JPanel(new FlowLayout(FlowLayout.RIGHT)); donate.setBackground(panel);
         donate.add(btn("Donate: Cash App $Zoeflapjacks", e->about()));
-        JLabel fb=new JLabel("You can find me Bunny Xoii on Facebook"); fb.setForeground(fg); donate.add(fb);
+        JLabel fb=new JLabel("Contact: zoeflapjacks@gmail.com"); fb.setForeground(fg); donate.add(fb);
         south.add(donate, BorderLayout.EAST);
         root.add(south, BorderLayout.SOUTH);
         frame.setContentPane(root);
@@ -2207,10 +2388,25 @@ public class Main {
         JPanel keys=new JPanel(){ protected void paintComponent(Graphics g){super.paintComponent(g); paintKeys(g,getWidth(),getHeight());} };
         keys.setPreferredSize(new Dimension(keysWidth(),height)); keys.setBackground(Color.BLACK);
         keys.setMaximumSize(new Dimension(keysWidth(),height));
-        keys.addMouseListener(new MouseAdapter(){
-            public void mousePressed(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight()); if(m>=0) noteOn(m,0.55f+0.45f*e.getY()/Math.max(1,keys.getHeight())); }
-            public void mouseReleased(MouseEvent e){ int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight()); if(m>=0) noteOff(m); }
-        });
+        // Press, slide across keys, release (v3.36): dragging
+        // plays each key it crosses, like sliding a finger.
+        final int[] mouseKey={-1};
+        MouseAdapter keyMouse=new MouseAdapter(){
+            public void mousePressed(MouseEvent e){
+                int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight());
+                if(m>=0){ mouseKey[0]=m;
+                    noteOn(m,0.55f+0.45f*e.getY()/Math.max(1,keys.getHeight())); } }
+            public void mouseDragged(MouseEvent e){
+                int m=keyAt(e.getX(),e.getY(),keys.getWidth(),keys.getHeight());
+                if(m>=0&&m!=mouseKey[0]){
+                    if(mouseKey[0]>=0) noteOff(mouseKey[0]);
+                    mouseKey[0]=m;
+                    noteOn(m,0.55f+0.45f*e.getY()/Math.max(1,keys.getHeight())); } }
+            public void mouseReleased(MouseEvent e){
+                if(mouseKey[0]>=0){ noteOff(mouseKey[0]); mouseKey[0]=-1; } }
+        };
+        keys.addMouseListener(keyMouse);
+        keys.addMouseMotionListener(keyMouse);
         return keys;
     }
     int baseMidi(){ return 12*(octave+1); }
@@ -2869,6 +3065,10 @@ public class Main {
         // Record / play deck, grouped like the Vocals page.
         JPanel deck=section("Record & Play — "+t.getName());
         deck.add(flow(
+            bigBtn(hearMyself?"■ Hear Myself Live: ON — tap to stop":"🎧 Hear Myself Live",
+                e->{selTrack=idx; toggleHearMyself();}),
+            lab("Hear your mic through this row's every vocal setting, live while you tweak. Headphones best — speakers can squeal (feedback).")));
+        deck.add(flow(
             btn("● Record Vocals Alone (NO music)",e->{selTrack=idx; startMic("vocalAlone");}),
             btn("● Record Over Music",e->{selTrack=idx; startMic("vocalOver");}),
             micRecording?btn("■ Stop — Keep This Take",e->stopMic()):lab(""),
@@ -3189,6 +3389,7 @@ public class Main {
         JPanel root=vbox(); VocalTrack t=track();
         root.add(head("Vocals — record, monster presets, adjust while listening"));
         JPanel rec=section("Record");
+        rec.add(hearMyselfPanel(t));
         rec.add(flow(btn("● Record Vocals Alone (NO music)",e->startMic("vocalAlone")),
             btn("● Record Over Music",e->startMic("vocalOver")),
             btn("● Record Whole Mix (bounce)",e->startWholeMix()),
@@ -3793,7 +3994,10 @@ public class Main {
     /** End the audio thread when it was only running for decks. */
     void maybeStopDeckAudio(){
         if(decksOnlyAudio&&!djMixer.getAnyPlaying()&&!capturingDj){
-            decksOnlyAudio=false; playing=false;
+            decksOnlyAudio=false;
+            // Hear Myself Live keeps its lane; decks stopping
+            // never silences her voice.
+            if(hearMyself) monitorOnlyAudio=true; else playing=false;
         }
     }
     // ----- DJ library: everything she made, without touching it -----
@@ -4355,10 +4559,10 @@ public class Main {
                     status("Glass colour set to your own colour.");
                 }})));
         root.add(head("About"));
-        root.add(lab("StaticBlack DAW "+VERSION+" — free for Android, Windows and Linux. 109 instruments, 260 synth sounds, 57 vocal presets, DJ Decks and Synth on PC/Linux, offline, no account, no ads."));
+        root.add(lab("StaticBlack DAW "+VERSION+" — free for Android (with Synth and DJ Decks), Windows and Linux. 109 instruments, 260 synth sounds, 57 vocal presets, DJ Decks and Synth, offline, no account, no ads. DarkFamiliar is the sold assistant edition."));
         root.add(flow(btn("Donate: Cash App $Zoeflapjacks",e->about()),
             btn("Report a problem (email)",e->reportProblem()),btn("About / Licenses",e->about())));
-        root.add(lab("You can find me Bunny Xoii on Facebook"));
+        root.add(lab("Contact: zoeflapjacks@gmail.com"));
         root.add(lab("Copyright (c) 2026 Bunny Xii — MIT License. Built and tested on Ubuntu 24.04 LTS; Windows/Fedora run-proof still owed."));
         return root;
     }
@@ -4390,6 +4594,7 @@ public class Main {
           +"   🎚 Voice Pitcher (in the layers box): Soft Feminine / Feminine / Masculine / Deep Masculine / Childlike / Monster, plus Aggrotech / Hellektro / Harsh Industrial full-chain variants. Pitch + Formant together, Breathiness, Mix, distortion kind + drive, scream, chorus, echo, reverb, ring-mod, bitcrush, EQ, gate and compression — every knob its own, live, in that one panel.\n"
           +"   Vocal Music Match (big button, Vocals tab + grid vocal panel): one press syncs this vocal row to the grid/tempo, snaps pitch correction to the music's key, and blends tone/space/level to sit with the music. Nothing baked — everything still adjustable, Undo brings it back.\n"
           +"   Voice clip editing (big ✂ panel, Vocals tab + grid vocal panel): pick a part by square numbers, cut/split it, copy just that part, paste it Insert (push later voice), Overwrite (replace underneath) or Overlay (hear both, crossfaded, own volume), take a part out leaving or closing the gap, or Edit This Small Part Only so that piece gets its own preset / Voice Pitcher / pitch while the rest stays the same. The recording is never cut; Undo undoes every edit.\n"
+          +"   🎧 Hear Myself Live (big button, Vocals tab + grid vocal panel): hear your microphone through the chosen row's every vocal setting while you tweak them, over the grid if it is playing, and while recording — the take still saves your clean original voice. Headphones best: speakers feed back and squeal.\n"
           +"   ■ Stop Vocals stops just the vocals — music keeps playing.\n"
           +"4. Piano Roll: draw notes. Playlist: arrange patterns into a song.\n"
           +"5. Instruments: 109 sounds + Shape Sound. Effects/Mixer: polish.\n"
@@ -4401,8 +4606,9 @@ public class Main {
     void reportProblem(){ info("Email zoeflapjacks@gmail.com\nSubject: StaticBlack DAW desktop "+VERSION+" problem report\n"
         +"Say what happened, your system, and the version. Nothing is sent automatically — you send it yourself."); }
     void about(){ info("StaticBlack DAW "+VERSION+" — Free DAW for Android, Windows and Linux\n"
-        +"109 instruments · 260 synth sounds · 57 vocal presets · DJ Decks + Synth on PC/Linux · offline · no account · no ads\n\n"
-        +"Donate: Cash App $Zoeflapjacks\nYou can find me Bunny Xoii on Facebook\n"
+        +"109 instruments · 260 synth sounds · 57 vocal presets · Synth + DJ Decks free on Android and PC/Linux · offline · no account · no ads\n"
+        +"DarkFamiliar is the sold assistant edition.\n\n"
+        +"Donate: Cash App $Zoeflapjacks\nContact: zoeflapjacks@gmail.com\n"
         +"Report a problem: zoeflapjacks@gmail.com\nCopyright (c) 2026 Bunny Xii — MIT License"); }
     // ---------- playback ----------
     void playPattern(boolean vocals){ session.setMode(PlayMode.PATTERN); session.setPatternIndex(selPattern);
@@ -4417,13 +4623,28 @@ public class Main {
         status("Playing just the vocals."); }
     void playJustMusic(){ session.setMode(PlayMode.SONG); session.setMusicOverride(true); session.setVocalsOverride(false); session.seekStep(0); startAudio();
         status("Playing just the music."); }
-    void stopAll(){ playing=false; transportPlaying=false; decksOnlyAudio=false;
+    void stopAll(){ transportPlaying=false; decksOnlyAudio=false;
         djMixer.stopBoth();
-        session.stopAllNotes(); session.stopVocalPlaybacks(); status("Stopped."); }
+        session.stopAllNotes(); session.stopVocalPlaybacks();
+        // Hear Myself Live is its own switch: stopping the song
+        // never silently kills it (and never leaves it running
+        // with no output either — the monitor lane keeps the
+        // audio thread alive on its own).
+        if(hearMyself){ monitorOnlyAudio=true; startAudioThread();
+            status("Stopped. 🎧 Hear Myself Live is still ON — tap it in Vocals to stop hearing yourself."); }
+        else { playing=false; monitorOnlyAudio=false; status("Stopped."); } }
     /** Song/grid lane start (every existing Play/live caller):
      *  the sequencer lane sounds, decks mix over it if playing. */
     synchronized void startAudio(){
-        transportPlaying=true; decksOnlyAudio=false;
+        transportPlaying=true; decksOnlyAudio=false; monitorOnlyAudio=false;
+        startAudioThread();
+    }
+    /** Monitor start: if nothing is playing, run the thread for
+     *  the live voice alone — the pattern does not start and is
+     *  not changed. If the grid/synth/decks are playing, the
+     *  voice simply mixes over them through the same output. */
+    synchronized void startMonitorAudio(){
+        if(!playing) monitorOnlyAudio=true;
         startAudioThread();
     }
     /** Deck start: if the song lane is not playing, run the
@@ -4435,7 +4656,14 @@ public class Main {
         startAudioThread();
     }
     synchronized void startAudioThread(){
-        if(playing) return;
+        if(playing){
+            // Old thread on its way out: restart once it has
+            // actually gone, never run two at once (v3.37).
+            if(audioThreadExiting) pendingAudioRestart=true;
+            return;
+        }
+        audioThreadExiting=false;
+        final int gen=++audioGen;
         // Warm clip/vocal caches here (UI thread, before the
         // first block) so a dense song's first clip starts do
         // not render whole clips inside audio blocks and chop.
@@ -4467,7 +4695,14 @@ public class Main {
                         // Cushion sized for the biggest adaptive block
                         // (3.32), so growing the block under load
                         // never starves the device.
-                        candidate.open(fmt,Math.max(audioBufferFrames,2048)*8);
+                        // Cushion: two blocks. While Hear Myself
+                        // Live is on, the chosen buffer is the
+                        // whole cushion story — no extra hidden
+                        // delay between her voice and her ears.
+                        int cushionFrames=hearMyself
+                            ? LiveMonitor.INSTANCE.blockFrames(audioBufferFrames)*2
+                            : Math.max(audioBufferFrames,2048)*2;
+                        candidate.open(fmt,cushionFrames*4);
                         line=candidate; deviceRate=rate; break;
                     }catch(Exception e){ lastOpenError=e; }
                 }
@@ -4488,10 +4723,11 @@ public class Main {
                 double[] resamplePhase={0.0}; float[] resamplePrev={0f,0f};
                 int renderFailures=0;
                 double loadEma=0; int hotBlocks=0, coolBlocks=0;
-                while(playing){ boolean finished=false;
+                while(playing&&gen==audioGen){ boolean finished=false;
                     long blockStartNs=System.nanoTime();
+                    if(hearMyself&&frames>minFrames) frames=minFrames;
                     try{
-                        if(decksOnlyAudio){
+                        if(decksOnlyAudio||monitorOnlyAudio){
                             // Decks alone: song lane silent, the
                             // pattern playhead does not move.
                             java.util.Arrays.fill(block,0,frames*2,0f);
@@ -4511,14 +4747,19 @@ public class Main {
                         renderFailures++;
                         java.util.Arrays.fill(block,0,frames*2,0f);
                         if(renderFailures>100){ renderFailures=0;
-                            if(djMixer.getAnyPlaying()||capturingDj){ decksOnlyAudio=true; transportPlaying=false; }
-                            else playing=false; }
+                            if(djMixer.getAnyPlaying()||capturingDj||hearMyself){
+                                decksOnlyAudio=djMixer.getAnyPlaying()||capturingDj;
+                                monitorOnlyAudio=hearMyself; transportPlaying=false; }
+                            else if(gen==audioGen) playing=false; }
                     }
                     if(finished){ transportPlaying=false;
-                        // Full grid done: decks (if playing) carry
-                        // on alone instead of the thread dying.
-                        if(djMixer.getAnyPlaying()||capturingDj) decksOnlyAudio=true;
-                        else playing=false;
+                        // Full grid done: decks / Hear Myself (if
+                        // on) carry on alone instead of the
+                        // thread dying under them.
+                        if(djMixer.getAnyPlaying()||capturingDj||hearMyself){
+                            decksOnlyAudio=djMixer.getAnyPlaying()||capturingDj;
+                            monitorOnlyAudio=hearMyself; }
+                        else if(gen==audioGen) playing=false;
                         SwingUtilities.invokeLater(()->status.setText("Full grid finished \u2014 whole song played, no loop.")); }
                     // Record Whole Mix hears exactly the song lane,
                     // captured BEFORE the decks are added, so a
@@ -4552,19 +4793,45 @@ public class Main {
                             block[i]=Float.isFinite(v)?v:0f;
                         }
                     }
-                    // Song (limited to 0.99) + decks (soft
-                    // ceiling 0.99) can still sum past full
-                    // scale: soft-knee the sum instead of
-                    // hard-clipping it (audit Dec 20).
-                    for(int i=0;i<count;i++) block[i]=softKnee(block[i]);
-                    // Adaptive buffer (3.32), measured on the
-                    // render work only, never the blocking write.
+                    // Hear Myself Live on top of grid + synth +
+                    // decks, through this same output. Added
+                    // after whole-mix capture, so a bounce keeps
+                    // hearing exactly the song lane as before;
+                    // the recorded take taps the raw mic, clean.
+                    boolean summedLane=false;
+                    if(djMixer.getAnyPlaying()||capturingDj) summedLane=true;
+                    if(hearMyself||monitorRing.available()>0){
+                        monitorRing.mixInto(block,0,frames,1f);
+                        summedLane=true; }
+                    // Monitor-only lane with the switch off and
+                    // the fade drained: let the thread end.
+                    if(monitorOnlyAudio&&!hearMyself&&monitorRing.available()==0
+                        &&!djMixer.getAnyPlaying()&&!capturingDj){
+                        monitorOnlyAudio=false;
+                        if(gen==audioGen) playing=false; }
+                    // Song (limited to 0.99) + decks/monitor can
+                    // sum past full scale: soft-knee ONLY that
+                    // sum. v3.39: the knee used to run on the
+                    // song alone too, tanh-crushing everything
+                    // over 0.7 — music+vocals distorted live
+                    // while the export was clean (live!=export).
+                    if(summedLane)
+                        for(int i=0;i<count;i++) block[i]=softKnee(block[i]);
+                    // Adaptive buffer, measured on the render
+                    // work only, never the blocking write.
+                    // v3.36 reacts in a block or two: waiting
+                    // 24 hot blocks meant half a second of
+                    // chopping before the cushion grew. With
+                    // Hear Myself Live on, the buffer stays at
+                    // the chosen size for latency and the
+                    // engine's internal quality thins instead.
                     {
                         double budgetNs=frames*1e9/48000.0;
                         double used=(System.nanoTime()-blockStartNs)/budgetNs;
-                        loadEma=loadEma==0?used:loadEma*0.85+used*0.15;
-                        if(loadEma>0.72 && frames<4096){
-                            if(++hotBlocks>=24){ frames=Math.min(4096,frames*2);
+                        loadEma=loadEma==0?used:loadEma*0.65+used*0.35;
+                        int maxFrames=hearMyself?minFrames:4096;
+                        if((used>0.95||loadEma>0.65) && frames<maxFrames){
+                            if(used>0.95||++hotBlocks>=3){ frames=Math.min(maxFrames,frames*2);
                                 hotBlocks=0; coolBlocks=0;
                                 final int nf=frames;
                                 SwingUtilities.invokeLater(()->status.setText(
@@ -4584,13 +4851,33 @@ public class Main {
                         int written=resampleToDevice(block,frames,deviceRate,buf,resamplePhase,resamplePrev);
                         line.write(buf,0,written*4);
                     } }
-                line.drain(); line.close();
+                try{ line.drain(); }catch(Throwable ignored){}
+                try{ line.close(); }catch(Throwable ignored){}
             }catch(Throwable ex){
                 // Audio device trouble: stop quietly. Never crash the
                 // app from the audio thread — Throwable, not just
                 // Exception, so Errors cannot kill it either.
-                SwingUtilities.invokeLater(()->status.setText("Audio: "+ex.getMessage()));
-                playing=false; transportPlaying=false; decksOnlyAudio=false; }
+                // Only the current generation may clear state:
+                // a stale thread dying must not kill the new play.
+                if(gen==audioGen){
+                    SwingUtilities.invokeLater(()->status.setText("Audio: "+ex.getMessage()));
+                    playing=false; transportPlaying=false; decksOnlyAudio=false;
+                    monitorOnlyAudio=false;
+                    if(hearMyself){ hearMyself=false; monitorProc.setEnabled(false);
+                        session.setExternalVoiceCost(0);
+                        SwingUtilities.invokeLater(()->refreshAll()); } }
+            }finally{
+                synchronized(Main.this){
+                    if(gen==audioGen){
+                        audioThreadExiting=true;
+                        if(pendingAudioRestart){
+                            pendingAudioRestart=false;
+                            playing=false;
+                            startAudioThread();
+                        }
+                    }
+                }
+            }
         },"audio"); audioThread.setDaemon(true);
         audioThread.setPriority(Thread.MAX_PRIORITY);
         audioThread.start();
@@ -4630,13 +4917,26 @@ public class Main {
         return out;
     }
     void playFloat(float[] stereo){
-        new Thread(()->{ try{ AudioFormat fmt=new AudioFormat(48000,16,2,true,false);
-            SourceDataLine line=AudioSystem.getSourceDataLine(fmt); line.open(fmt); line.start();
-            byte[] buf=new byte[stereo.length*2];
-            for(int i=0;i<stereo.length;i++){ short s=(short)(Math.max(-1,Math.min(1,softKnee(stereo[i])))*32767);
+        if(stereo==null||stereo.length==0) return;
+        // One preview at a time (v3.37): pressing Play again
+        // used to stack a second line over the first —
+        // two takes at once, staticky. Stop the old one.
+        final int gen=++previewGen;
+        SourceDataLine old=previewLine;
+        if(old!=null){ try{ old.stop(); old.flush(); old.close(); }catch(Throwable ignored){} }
+        new Thread(()->{ SourceDataLine line=null;
+            try{ AudioFormat fmt=new AudioFormat(48000,16,2,true,false);
+            line=AudioSystem.getSourceDataLine(fmt); line.open(fmt); line.start();
+            previewLine=line;
+            int frames=Math.min(stereo.length/2,48000*600);
+            byte[] buf=new byte[frames*4];
+            for(int i=0;i<frames*2;i++){ short s=(short)(Math.max(-1,Math.min(1,softKnee(stereo[i])))*32767);
                 buf[i*2]=(byte)(s&0xff); buf[i*2+1]=(byte)(s>>8); }
-            line.write(buf,0,buf.length); line.drain(); line.close();
-        }catch(Throwable ex){ status("Audio: "+ex.getMessage()); } }).start();
+            if(gen==previewGen) line.write(buf,0,buf.length);
+            if(gen==previewGen) line.drain();
+        }catch(Throwable ex){ if(gen==previewGen) status("Audio: "+ex.getMessage());
+        }finally{ if(line!=null){ try{ line.close(); }catch(Throwable ignored){}
+            if(previewLine==line) previewLine=null; } } }).start();
     }
     int scaleSnap(int midi){
         if(!scaleLock) return midi;
@@ -4699,10 +4999,174 @@ public class Main {
             return false;
         });
     }
+    // ---------- Hear Myself Live (v3.35) ----------
+    /** Big button + level + plain warning, top of Vocals Record. */
+    JPanel hearMyselfPanel(VocalTrack t){
+        JPanel box=section("🎧 Hear Myself Live — "+t.getName());
+        box.add(flow(bigBtn(hearMyself?"■ Hear Myself Live: ON — tap to stop":"🎧 Hear Myself Live",
+                e->toggleHearMyself()),
+            lab(hearMyself
+                ? "ON: sing and tweak every vocal setting on "+t.getName()+" — heard right away, over the grid too. Mic level "
+                    +Math.round(monitorInputPeak*100)+"%."
+                : "Hear your microphone through this row's every vocal setting while you tweak them.")));
+        box.add(lab("⚠ Headphones best. With speakers the mic hears your voice coming back and it can squeal (feedback) — start low, mic away from speakers."));
+        box.add(sliderRow("Hear Myself level",0,1.5,hearMyselfLevel,v->hearMyselfLevel=(float)v));
+        box.add(lab("Uses your Audio Settings buffer ("+audioBufferFrames+" frames, about "
+            +LiveMonitor.INSTANCE.approxLatencyMs(audioBufferFrames)
+            +" ms voice-to-ears), microphone and output device."));
+        box.add(lab("Recording while it is on still saves your clean original voice. "
+            +"Reverse is heard forward live (a voice cannot be reversed before it is sung); the take and bake still reverse."));
+        return box;
+    }
+    void toggleHearMyself(){
+        if(hearMyself){
+            hearMyself=false; monitorProc.setEnabled(false);
+            session.setExternalVoiceCost(0);
+            status("Hear Myself Live off. Your pattern did not change.");
+            refreshAll(); return;
+        }
+        if(!hearMyselfWarned){
+            if(!confirm(LiveMonitor.HEADPHONE_WARNING
+                +"\n\nTurn on Hear Myself Live through "+track().getName()+"?")) return;
+            hearMyselfWarned=true;
+        }
+        hearMyself=true; monitorProc.setEnabled(true); monitorRing.clear();
+        startMonitorAudio();
+        // If a take is already recording, that mic stream feeds
+        // the monitor too — never open the mic twice.
+        if(!micRecording) startMonitorMicThread();
+        status("🎧 Hear Myself Live ON through "+track().getName()
+            +" — every vocal setting on this row, live while you tweak. Buffer "
+            +audioBufferFrames+" frames (about "
+            +LiveMonitor.INSTANCE.approxLatencyMs(audioBufferFrames)
+            +" ms). Headphones best; tap the button again to stop.");
+        refreshAll();
+    }
+    /** Open the chosen microphone (Audio Settings input device
+     *  respected; system default when none chosen). */
+    TargetDataLine openMicLine() throws Exception {
+        AudioFormat fmt=new AudioFormat(48000,16,1,true,false);
+        TargetDataLine mic;
+        if(audioInputDeviceName!=null && !audioInputDeviceName.isEmpty()){
+            Mixer mixer=null;
+            for(Mixer.Info mi:AudioSystem.getMixerInfo())
+                if(mi.getName().equals(audioInputDeviceName)) mixer=AudioSystem.getMixer(mi);
+            mic=mixer!=null?(TargetDataLine)mixer.getLine(new DataLine.Info(TargetDataLine.class,fmt))
+                :AudioSystem.getTargetDataLine(fmt);
+        } else mic=AudioSystem.getTargetDataLine(fmt);
+        int block=LiveMonitor.INSTANCE.blockFrames(audioBufferFrames);
+        mic.open(fmt,block*4); // two blocks of cushion, no more
+        return mic;
+    }
+    /** One raw mic block, shared: the recording tap keeps the
+     *  clean original; the monitor hears it through the chosen
+     *  row's current stack (read fresh, so tweaks land on the
+     *  very next block). Never touches the pattern. */
+    void feedMicBlock(float[] mono,int n){
+        if(recTapActive){
+            synchronized(micTapLock){
+                int room=Math.max(0,48000*300-recTapLen);
+                int take=Math.min(n,room);
+                if(recTapLen+take>recTapBuf.length){
+                    float[] bigger=new float[Math.max(recTapBuf.length*2,recTapLen+take)];
+                    System.arraycopy(recTapBuf,0,bigger,0,recTapLen); recTapBuf=bigger;
+                }
+                System.arraycopy(mono,0,recTapBuf,recTapLen,take); recTapLen+=take;
+            }
+        }
+        if(hearMyself||!monitorProc.fadedOut()){
+            try{
+                Project proj=project;
+                java.util.List<VocalTrack> tracks=proj.getVocalTracks();
+                int trackCount=tracks.size();
+                if(trackCount<=0) return;
+                VocalTrack t=tracks.get(Math.max(0,Math.min(selTrack,trackCount-1)));
+                if(t==null) return;
+                java.util.List<VocalEffectLayer> layers=
+                    VocalStack.INSTANCE.effective(t);
+                // Tell the grid session what the live voice
+                // costs so dense grid + voice thins in time.
+                int activeLayers=0;
+                for(VocalEffectLayer l:layers) if(!l.getBypass()) activeLayers++;
+                session.setExternalVoiceCost(hearMyself?activeLayers*16+6:0);
+                if(monitorOutBuf.length<n*2) monitorOutBuf=new float[n*2];
+                monitorProc.processBlock(mono,0,n,layers,
+                    proj.getBpm(),t.getVolume(),t.getPan(),hearMyselfLevel,hearOriginal,monitorOutBuf,0);
+                monitorInputPeak=monitorProc.getInputPeak();
+                monitorRing.write(monitorOutBuf,0,n);
+            }catch(Throwable ignored){ /* one bad block: silence, never crash */ }
+        }
+    }
+    /** Mic stream owned by the monitor. Keeps running while a
+     *  recording tap needs it, even if Hear Myself is switched
+     *  off mid-take, so the take is never cut short. */
+    synchronized void startMonitorMicThread(){
+        if(monitorThread!=null&&monitorThread.isAlive()){
+            // Might be on its way out (rapid toggle): its
+            // finally restarts it if still needed (v3.37),
+            // instead of Hear Myself silently having no mic.
+            pendingMonitorRestart=true;
+            return;
+        }
+        pendingMonitorRestart=false;
+        final int gen=++monitorGen;
+        monitorThread=new Thread(()->{
+            TargetDataLine mic=null;
+            try{
+                mic=openMicLine(); mic.start();
+                int block=LiveMonitor.INSTANCE.blockFrames(audioBufferFrames);
+                byte[] b=new byte[block*2]; float[] mono=new float[block];
+                while(gen==monitorGen&&(hearMyself||recTapActive||!monitorProc.fadedOut())){
+                    int want=block*2, got=0;
+                    while(got<want&&gen==monitorGen&&(hearMyself||recTapActive||!monitorProc.fadedOut())){
+                        int n=mic.read(b,got,want-got);
+                        if(n<=0) break;
+                        got+=n;
+                    }
+                    int frames=got/2;
+                    if(frames<=0) continue;
+                    for(int i=0;i<frames;i++)
+                        mono[i]=((b[i*2]&0xff)|(b[i*2+1]<<8))/32768f;
+                    feedMicBlock(mono,frames);
+                }
+            }catch(Throwable ex){
+                if(gen==monitorGen){
+                    boolean wasRecording=recTapActive;
+                    hearMyself=false; monitorProc.setEnabled(false);
+                    session.setExternalVoiceCost(0);
+                    SwingUtilities.invokeLater(()->{
+                        status("Microphone: "+ex.getMessage()
+                            +" — check mic permission / another app using it."
+                            +(wasRecording?" The take so far is kept — tap ■ Stop — Keep This Take.":""));
+                        refreshAll(); });
+                }
+            }finally{
+                if(mic!=null) try{ mic.stop(); mic.close(); }catch(Throwable ignored){}
+                synchronized(Main.this){
+                    if(gen==monitorGen){
+                        monitorThread=null;
+                        if(pendingMonitorRestart&&(hearMyself||recTapActive)){
+                            pendingMonitorRestart=false;
+                            startMonitorMicThread();
+                        }
+                    }
+                }
+            }
+        },"hear-myself-mic");
+        monitorThread.setDaemon(true);
+        monitorThread.setPriority(Thread.MAX_PRIORITY-1);
+        monitorThread.start();
+    }
     // ---------- microphone: vocals + beatbox ----------
     void startMic(String kind){
         if(micRecording){ status("Already recording — tap ■ Stop — Keep This Take first."); return; }
+        final int gen=++micGen;
         micKind=kind; micRecording=true;
+        // Hear Myself already owns the mic stream: this take taps
+        // the raw voice from it instead of opening the mic twice.
+        micTapMode=hearMyself||(monitorThread!=null&&monitorThread.isAlive());
+        synchronized(micTapLock){ recTapLen=0; }
+        recTapActive=false;
         VocalGridRows.INSTANCE.ensure(project);
         recTrackIndex=Math.max(0,Math.min(selTrack,project.getVocalTracks().size()-1));
         recFromTab=tabs==null?TAB_VOCALS:tabs.getSelectedIndex();
@@ -4731,16 +5195,46 @@ public class Main {
                     recStartStep=playing?Math.floor(session.getPlayheadStep()):selStep;
                     recStartCaptured=true;
                 }
-                AudioFormat fmt=new AudioFormat(48000,16,1,true,false);
-                TargetDataLine mic=AudioSystem.getTargetDataLine(fmt); mic.open(fmt); mic.start();
-                ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[4096];
+                if(micTapMode){
+                    // Shared stream: count-in was heard live but
+                    // not recorded; the tap starts exactly here.
+                    synchronized(micTapLock){ recTapLen=0; }
+                    recTapActive=true;
+                    if(monitorThread==null||!monitorThread.isAlive())
+                        startMonitorMicThread();
+                    long end=System.currentTimeMillis()+300000;
+                    while(micRecording&&System.currentTimeMillis()<end)
+                        Thread.sleep(25);
+                    recTapActive=false;
+                    float[] mono;
+                    synchronized(micTapLock){
+                        mono=java.util.Arrays.copyOf(recTapBuf,recTapLen);
+                        recTapLen=0;
+                    }
+                    SwingUtilities.invokeLater(()->{ if(gen==micGen) finishMic(kind,mono); });
+                    return;
+                }
+                TargetDataLine mic=openMicLine(); mic.start();
+                int block=LiveMonitor.INSTANCE.blockFrames(audioBufferFrames);
+                ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[block*2];
+                float[] blockMono=new float[block];
                 long end=System.currentTimeMillis()+300000;
-                while(micRecording&&System.currentTimeMillis()<end){ int n=mic.read(b,0,b.length); if(n>0)out.write(b,0,n); }
+                while(micRecording&&System.currentTimeMillis()<end){
+                    int n=mic.read(b,0,b.length);
+                    if(n>0){ out.write(b,0,n);
+                        // Hear Myself switched on mid-take hears
+                        // this same stream — mic opened once.
+                        int frames=n/2;
+                        for(int i=0;i<frames;i++)
+                            blockMono[i]=((b[i*2]&0xff)|(b[i*2+1]<<8))/32768f;
+                        feedMicBlock(blockMono,frames);
+                    }
+                }
                 mic.stop(); mic.close();
                 byte[] raw=out.toByteArray(); float[] mono=new float[raw.length/2];
                 for(int i=0;i<mono.length;i++) mono[i]=((raw[i*2]&0xff)|(raw[i*2+1]<<8))/32768f;
-                SwingUtilities.invokeLater(()->finishMic(kind,mono));
-            }catch(Exception ex){ micRecording=false; SwingUtilities.invokeLater(()->{status("Microphone: "+ex.getMessage()+" — check mic permission / another app using it."); refreshAll();}); }
+                SwingUtilities.invokeLater(()->{ if(gen==micGen) finishMic(kind,mono); });
+            }catch(Exception ex){ if(gen==micGen){ micRecording=false; SwingUtilities.invokeLater(()->{status("Microphone: "+ex.getMessage()+" — check mic permission / another app using it."); refreshAll();}); } }
         },"mic"); micThread.setDaemon(true); micThread.start();
     }
     void stopMic(){ micRecording=false; status("Saving take…"); }
@@ -4808,11 +5302,41 @@ public class Main {
     Path defaultFolder(FolderKind kind){ return homeDir().resolve(kind.getDefaultSub()); }
     Path folderPrefsFile(){ return homeDir().resolve("folders.txt"); }
     void loadFolderPrefs(){ try{ Path f=folderPrefsFile();
-        if(Files.exists(f)) folderPrefs=FolderPrefs.Companion.decode(Files.readString(f));
+        if(Files.exists(f)){ String text=Files.readString(f);
+            folderPrefs=FolderPrefs.Companion.decode(text);
+            // Same existing settings file also carries the Synth
+            // Key Height choice (v3.38); absent line = Full.
+            synthKeyHeightTwoThirds=parseSynthKeyHeight(text); }
         }catch(Throwable ignored){ folderPrefs=new FolderPrefs(); } }
     void persistFolderPrefs(){ try{ Files.createDirectories(homeDir());
-        Files.writeString(folderPrefsFile(),FolderPrefs.Companion.encode(folderPrefs));
+        Files.writeString(folderPrefsFile(),
+            FolderPrefs.Companion.encode(folderPrefs)
+            +synthKeyHeightSettingLine(synthKeyHeightTwoThirds)+"\n");
         }catch(Throwable ignored){} }
+    /** Synth Key Height (v3.38): Full keeps the usual height;
+     *  2/3 is two thirds of it, with a floor so the note-name
+     *  and computer-key letters on the keys always fit. */
+    static int synthKeyHeightFor(int fullHeight, boolean twoThirds){
+        if(!twoThirds) return fullHeight;
+        return Math.max(60, Math.round(fullHeight*2f/3f));
+    }
+    static String synthKeyHeightLabel(boolean twoThirds){
+        return twoThirds ? "Key Height: 2/3" : "Key Height: Full";
+    }
+    static String synthKeyHeightSettingLine(boolean twoThirds){
+        return "synth-key-height " + (twoThirds ? "2/3" : "full");
+    }
+    /** Forgiving like the folder lines: only an exact
+     *  "synth-key-height 2/3" line turns 2/3 on. */
+    static boolean parseSynthKeyHeight(String text){
+        if(text==null) return false;
+        for(String raw : text.split("\\R")){
+            String line=raw.trim();
+            if(line.equals("synth-key-height 2/3")) return true;
+            if(line.equals("synth-key-height full")) return false;
+        }
+        return false;
+    }
     String startFolderPath(FolderKind kind){
         Path def=defaultFolder(kind);
         try{ Files.createDirectories(def); }catch(Exception ignored){}
@@ -5067,7 +5591,9 @@ public class Main {
         project.setSynthData(SynthIO.INSTANCE.encodeSongs(songs)); autosave();
     }
     void synthNoteOn(int midi,float vel){
-        // Snapshot the sound now; render beside the UI (3.32).
+        // Snapshot the sound now; the key streams from the
+        // next audio block (v3.36). Nothing renders ahead, so
+        // nothing queues up or gets dropped when sliding.
         SynthPatch patch=synthPatch.copy();
         LayeredSynth layered=(synthLayersOn&&synthLayered!=null)
             ? synthLayered.copy() : null;
@@ -5075,23 +5601,11 @@ public class Main {
         SynthKeyState state=new SynthKeyState();
         synchronized(synthKeyStates){ synthKeyStates.put(midi,state); }
         startAudio();
-        // Graceful degrade: never let a render backlog build up
-        // into late, stacked notes. Drop the oldest waiting key.
-        while(synthRenderExec.getQueue().size()>=6){
-            Runnable stale=synthRenderExec.getQueue().poll();
-            if(stale==null) break;
+        long id=session.queueLiveSynthVoice(patch,layered,midi,vel,bpm);
+        synchronized(state){
+            state.bufferId=id;
+            if(state.released) session.releaseLiveSynthBuffer(id);
         }
-        synthRenderExec.execute(()->{
-            try{
-                float[] audio=DesktopSynth.INSTANCE.renderLiveNote(
-                    patch,layered,midi,vel,bpm,1.8);
-                long id=session.queueLiveSynthBuffer(audio,midi);
-                synchronized(state){
-                    state.bufferId=id;
-                    if(state.released) session.releaseLiveSynthBuffer(id);
-                }
-            }catch(Throwable ignored){}
-        });
         long now=System.currentTimeMillis();
         if(synthRecording){
             synthHeld.put(midi,new long[]{now});
@@ -5100,9 +5614,9 @@ public class Main {
         if(gridSession!=null) gridSession.noteOn(midi,vel,0,now);
     }
     void synthNoteOff(int midi){
-        // Fade the sounding key out (3.32): a short tap is a
-        // short note now, not a full-volume ring stacking into
-        // the next keys.
+        // The key's own release envelope (v3.36): a short tap
+        // is a short note, a held key rings its full release,
+        // and sliding tails are counted in the mix gain.
         SynthKeyState state;
         synchronized(synthKeyStates){ state=synthKeyStates.remove(midi); }
         if(state!=null) synchronized(state){
@@ -5264,9 +5778,11 @@ public class Main {
     int synthKeysHeight(){
         int h=(tabs!=null&&tabs.getHeight()>0)?tabs.getHeight()
             :(frame==null?748:frame.getHeight()-152);
-        if(h<=500) return 100;
-        if(h<=620) return 175;
-        return keyHeight;
+        int full = h<=500 ? 100 : h<=620 ? 175 : keyHeight;
+        // Key Height toggle (v3.38): 2/3 shrinks just the Synth
+        // keys; mouse press/slide (keyAt/paintKeys) already work
+        // off the panel's real height, so they follow along.
+        return synthKeyHeightFor(full, synthKeyHeightTwoThirds);
     }
     /** Grouped Synth section with a big plain heading. */
     JPanel synthSection(String title){
@@ -5357,7 +5873,16 @@ public class Main {
                 status(on?"Synth: computer keyboard plays "+synthPatch.getName()+".":"Keys: computer keyboard plays the chosen row.");}),
             synthPickBtn("Octave − (Z)",e->{octave=Math.max(1,octave-1); refreshAll();}),
             octaveLab,
-            synthPickBtn("Octave + (X)",e->{octave=Math.min(7,octave+1); refreshAll();})));
+            synthPickBtn("Octave + (X)",e->{octave=Math.min(7,octave+1); refreshAll();}),
+            // Key Height toggle (v3.38): one clear button naming
+            // the height in use; tap to switch Full <-> 2/3.
+            // Saved in the existing settings file right away.
+            synthPickBtn(synthKeyHeightLabel(synthKeyHeightTwoThirds),e->{
+                synthKeyHeightTwoThirds=!synthKeyHeightTwoThirds;
+                persistFolderPrefs(); refreshAll();
+                status(synthKeyHeightTwoThirds
+                    ? "Synth keys are now 2/3 height — more of the tab fits on screen. Tap Key Height: 2/3 to go back to Full."
+                    : "Synth keys are back to Full height.");})));
         play.add(keysPanel(synthKeysHeight()));
         play.add(lab("Computer keyboard: A S D F G H J K L ; ' white keys, Q W E R T Y U I O P black keys, Z/X octave."));
         play.add(lab("The Keys | Synth switch above chooses what they play — only the chosen side sounds."));
@@ -5720,11 +6245,11 @@ public class Main {
     void audioSettingsDialog(){
         JPanel p=vbox(); p.add(head("Audio settings"));
         p.add(lab("Sample rate is 48000 Hz (the whole app renders at 48 kHz, so exports match what you hear)."));
-        p.add(lab("Buffer: smaller = keys answer faster, bigger = safer on slow computers. Takes effect next Play."));
+        p.add(lab("Buffer: smaller = keys answer faster and Hear Myself Live hears you sooner, bigger = safer on slow computers. Takes effect next Play / next Hear Myself Live."));
         p.add(flow(lab("Buffer frames:"),
-            combo(new String[]{"512 (fast)","1024 (normal)","2048 (safe)","4096 (safest)"},
-                audioBufferFrames==512?0:audioBufferFrames==1024?1:audioBufferFrames==2048?2:3,
-                i->{audioBufferFrames=new int[]{512,1024,2048,4096}[i];
+            combo(new String[]{"256 (fastest — Hear Myself)","512 (fast)","1024 (normal)","2048 (safe)","4096 (safest)"},
+                audioBufferFrames==256?0:audioBufferFrames==512?1:audioBufferFrames==1024?2:audioBufferFrames==2048?3:4,
+                i->{audioBufferFrames=new int[]{256,512,1024,2048,4096}[i];
                     status("Audio buffer "+audioBufferFrames+" frames (about "
                         +Math.round(audioBufferFrames*1000.0/48000)+" ms).");})));
         List<String> devices=new ArrayList<>(); devices.add("System default");
@@ -5734,6 +6259,21 @@ public class Main {
                 Math.max(0,devices.indexOf(audioDeviceName.isEmpty()?"System default":audioDeviceName)),
                 i->{audioDeviceName=i==0?"":devices.get(i);
                     status("Output device: "+devices.get(i)+". Takes effect next Play.");})));
+        List<String> inputs=new ArrayList<>(); inputs.add("System default");
+        AudioFormat micFmt=new AudioFormat(48000,16,1,true,false);
+        for(Mixer.Info mi:AudioSystem.getMixerInfo()){
+            try{ Mixer mx=AudioSystem.getMixer(mi);
+                if(mx.isLineSupported(new DataLine.Info(TargetDataLine.class,micFmt)))
+                    inputs.add(mi.getName());
+            }catch(Exception ignored){} }
+        p.add(flow(lab("Microphone / input device:"),
+            combo(inputs.toArray(new String[0]),
+                Math.max(0,inputs.indexOf(audioInputDeviceName.isEmpty()?"System default":audioInputDeviceName)),
+                i->{audioInputDeviceName=i==0?"":inputs.get(i);
+                    status("Microphone: "+inputs.get(i)+". Takes effect next Record / Hear Myself Live.");})));
+        p.add(lab("Hear Myself Live uses this buffer + microphone + output device. About "
+            +LiveMonitor.INSTANCE.approxLatencyMs(audioBufferFrames)
+            +" ms voice-to-ears at the current buffer (the device adds a little). Headphones best — speakers feed back."));
         p.add(lab("Latency calibration for vocal recording is in Vocals. If sound crackles, pick a bigger buffer."));
         JOptionPane.showMessageDialog(frame,p,"Audio Settings",JOptionPane.PLAIN_MESSAGE);
     }

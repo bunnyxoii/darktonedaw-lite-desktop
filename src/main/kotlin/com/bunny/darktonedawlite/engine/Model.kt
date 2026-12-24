@@ -1036,6 +1036,28 @@ class VocalParams(
         breathiness, voicePitcherMix, screamAmount, compressionAmount
     )
 
+    /** Copy every knob into [dst] (v3.39: no per-block alloc). */
+    fun copyInto(dst: VocalParams) {
+        dst.cluster=cluster;dst.grit=grit;dst.metal=metal;dst.space=space
+        dst.monster=monster;dst.words=words;dst.pitchShift=pitchShift
+        dst.formantShift=formantShift;dst.toneEq=toneEq
+        dst.distortionAmount=distortionAmount;dst.distortionType=distortionType
+        dst.correctionStrength=correctionStrength;dst.correctionSpeed=correctionSpeed
+        dst.correctionKey=correctionKey;dst.correctionMinor=correctionMinor
+        dst.harmonizer=harmonizer;dst.flanger=flanger;dst.phaser=phaser
+        dst.gateAmount=gateAmount;dst.deEss=deEss;dst.breathReduce=breathReduce
+        dst.humRemove=humRemove;dst.clickReduce=clickReduce;dst.telephone=telephone
+        dst.megaphone=megaphone;dst.whisperEnhance=whisperEnhance
+        dst.growlEnhance=growlEnhance;dst.reverse=reverse;dst.stutter=stutter
+        dst.vocoderAmount=vocoderAmount;dst.normalize=normalize
+        dst.chorusAmount=chorusAmount;dst.delayAmount=delayAmount
+        dst.reverbAmount=reverbAmount;dst.ringModAmount=ringModAmount
+        dst.bitcrushAmount=bitcrushAmount;dst.correctionScale=correctionScale
+        dst.formantKeep=formantKeep;dst.breathiness=breathiness
+        dst.voicePitcherMix=voicePitcherMix;dst.screamAmount=screamAmount
+        dst.compressionAmount=compressionAmount
+    }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is VocalParams) return false
@@ -1557,7 +1579,7 @@ object DemoProject {
         val dark = lib[2].copy("Dark Electro 128")       // 32 steps = 2 bars
         val perc = lib[10].copy("Industrial Percussion")
         val p = Project(
-            name = "DarkToneDAW Lite Demo",
+            name = "StaticBlack DAW Demo",
             bpm = 140.0,
             patterns = mutableListOf(hellektro, dark, perc),
             blocks = mutableListOf(

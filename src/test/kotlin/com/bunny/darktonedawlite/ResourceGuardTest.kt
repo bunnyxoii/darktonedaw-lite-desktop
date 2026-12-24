@@ -46,17 +46,21 @@ class ResourceGuardTest {
         assertEquals(0, cache.size)
     }
 
-    @Test fun synthPlaybackQueueCapped() {
+    @Test fun synthPlaybackQueueKeepsEverySound() {
+        // v3.36: no dropping cap — every queued sound plays,
+        // gain staging keeps the sum clean.
         val session = RenderSession(Project())
         repeat(100) { session.queueSynthBuffer(FloatArray(9600) { 0.1f }, loop = true) }
-        assertTrue(session.synthPlaybackCount() <= RenderSession.MAX_SYNTH_PLAYBACKS)
+        assertEquals(100, session.synthPlaybackCount())
         val block = session.renderBlock(1024)
         assertTrue(finite(block))
+        assertTrue("clean peak ${peak(block)}", peak(block) <= 0.9901f)
     }
 
-    @Test fun denseMetalVoicesCappedAndChoked() {
-        // 30 rows, same-note 16ths with long tails: retriggers
-        // choke instead of stacking, voices never pass the cap.
+    @Test fun denseMetalVoicesAllSound() {
+        // 30 rows, same-note 16ths with long tails: every note
+        // sounds (v3.36, no choke/steal), internal quality
+        // thins under the stack instead.
         val p = Project(); p.bpm = 180.0
         val channels = (0 until 30).map { r ->
             Channel.defaultFor(InstrumentId.values()[r % InstrumentId.values().size]).apply {
@@ -74,10 +78,8 @@ class ResourceGuardTest {
         repeat(500) {
             val block = session.renderBlock(1024)
             assertTrue(finite(block))
-            // Cap + up to 4 choke-fading stolen voices (audit
-            // Dec 20: instant removal clicked).
-            assertTrue("voices capped", session.voiceCount() <=
-                RenderSession.MAX_VOICES + 4)
+            assertTrue("voices bounded", session.voiceCount() <=
+                RenderSession.MAX_VOICES)
             heard = maxOf(heard, peak(block))
         }
         assertTrue("audible", heard > 0.01f)
@@ -142,7 +144,7 @@ class ResourceGuardTest {
         repeat(600) {
             val block = session.renderBlock(1024)
             assertTrue(finite(block))
-            assertTrue(session.voiceCount() <= RenderSession.MAX_VOICES + 4)
+            assertTrue(session.voiceCount() <= RenderSession.MAX_VOICES)
             heard = maxOf(heard, peak(block))
         }
         session.seekStep(12000.0)

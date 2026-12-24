@@ -58,18 +58,33 @@ object VocalStack {
         return clip.effectLayers
     }
 
+    /** Index copy (v3.37): the audio/mic threads read the
+     *  stack every block while the UI edits it; toList() on
+     *  a list being mutated threw and chopped that block. */
+    private fun safeCopy(
+        src: List<VocalEffectLayer>
+    ): List<VocalEffectLayer> {
+        val n = minOf(src.size, MAX_LAYERS * 2)
+        val out = ArrayList<VocalEffectLayer>(n)
+        for (i in 0 until n) {
+            val layer = src.getOrNull(i) ?: break
+            out.add(layer)
+        }
+        return out
+    }
+
     /** Layers that actually sound, without forcing a stack into an
      *  old song: empty stack = its one legacy preset as a layer. */
     fun effective(track: VocalTrack): List<VocalEffectLayer> =
-        if (track.effectLayers.isNotEmpty()) track.effectLayers.toList()
+        if (track.effectLayers.isNotEmpty()) safeCopy(track.effectLayers)
         else listOf(VocalEffectLayer(track.preset.displayName, track.preset, track.params))
 
     fun effective(clip: VocalClip): List<VocalEffectLayer> =
-        if (clip.effectLayers.isNotEmpty()) clip.effectLayers.toList()
+        if (clip.effectLayers.isNotEmpty()) safeCopy(clip.effectLayers)
         else listOf(VocalEffectLayer(clip.preset.displayName, clip.preset, clip.params))
 
     fun effective(clip: AudioClip): List<VocalEffectLayer> =
-        if (clip.effectLayers.isNotEmpty()) clip.effectLayers.toList()
+        if (clip.effectLayers.isNotEmpty()) safeCopy(clip.effectLayers)
         else listOf(VocalEffectLayer(clip.preset.displayName, clip.preset, clip.params))
 
     fun effective(user: UserVocalPreset): List<VocalEffectLayer> =

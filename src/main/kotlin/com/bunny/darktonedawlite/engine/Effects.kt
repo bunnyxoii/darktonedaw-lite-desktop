@@ -239,8 +239,12 @@ class PitchShifter(
 
     private fun readAt(d: Double): Float {
         val size = buf.size
-        var pos = (write - (if (d.isFinite()) d else 0.0)) % size
+        // delay is kept in [0, window) and window < size, so
+        // one conditional wrap replaces a double modulo in
+        // every pitch shifter, every sample (v3.37 CPU).
+        var pos = write - (if (d.isFinite()) d else 0.0)
         if (pos < 0) pos += size
+        else if (pos >= size) pos -= size
         val i0 = pos.toInt().coerceIn(0, size - 1)
         val frac = (pos - i0).toFloat()
         val i1 = if (i0 + 1 >= size) 0 else i0 + 1
@@ -282,8 +286,9 @@ class Chorus(sampleRateIn: Int = SAMPLE_RATE) {
     private fun read(buf: FloatArray, delaySamples: Double): Float {
         // Base/depth knobs can push the delay negative or past the
         // buffer; wrap properly either way (v2.4.3 maximal knobs).
-        var pos = (write - Dsp.fin(delaySamples, 0.0)) % size
+        var pos = write - Dsp.fin(delaySamples, 0.0)
         if (pos < 0) pos += size
+        else if (pos >= size) pos -= size
         val i0 = pos.toInt().coerceIn(0, size - 1)
         val frac = (pos - i0).toFloat()
         val i1 = if (i0 + 1 >= size) 0 else i0 + 1
@@ -303,8 +308,8 @@ class Chorus(sampleRateIn: Int = SAMPLE_RATE) {
         for (i in 0 until frames) {
             val idx = (offsetSamples + i) * 2
             val sidx = (sendOffset + i) * 2
-            bufL[write] = Dsp.fin(send[sidx], 0f)
-            bufR[write] = Dsp.fin(send[sidx + 1], 0f)
+            bufL[write] = Dsp.fin(send[sidx], 0f).coerceIn(-2f, 2f)
+            bufR[write] = Dsp.fin(send[sidx + 1], 0f).coerceIn(-2f, 2f)
             val lfo = Dsp.sinPhase(phase / (2.0 * PI)).toDouble()
             val dL = base + depth * lfo
             val dR = base - depth * lfo
@@ -357,8 +362,12 @@ class TempoDelay(sampleRateIn: Int = SAMPLE_RATE) {
             mix[idx] += wetL * wet
             mix[idx + 1] += wetR * wet
             val sidx = (sendOffset + i) * 2
-            bufL[write] = Dsp.fin(send[sidx], 0f) + lpL.process(wetL) * fb
-            bufR[write] = Dsp.fin(send[sidx + 1], 0f) + lpR.process(wetR) * fb
+            bufL[write] = Dsp.fin(
+                Dsp.fin(send[sidx], 0f).coerceIn(-2f, 2f) +
+                    lpL.process(wetL) * fb, 0f).coerceIn(-2f, 2f)
+            bufR[write] = Dsp.fin(
+                Dsp.fin(send[sidx + 1], 0f).coerceIn(-2f, 2f) +
+                    lpR.process(wetR) * fb, 0f).coerceIn(-2f, 2f)
             write++
             if (write >= size) write = 0
         }
@@ -373,9 +382,11 @@ class SchroederReverb(sampleRateIn: Int = SAMPLE_RATE) {
         var idx = 0
         var lp = 0f
         fun process(x: Float, feedback: Float, damp: Float): Float {
-            val y = buf[idx]
+            var y = buf[idx]
+            if (!y.isFinite()) { reset(); y = 0f }
             lp += (1f - damp) * (y - lp)
-            buf[idx] = x + lp * feedback
+            if (!lp.isFinite()) lp = 0f
+            buf[idx] = Dsp.fin(x + lp * feedback, 0f).coerceIn(-2f, 2f)
             idx++
             if (idx >= buf.size) idx = 0
             return y
@@ -387,9 +398,10 @@ class SchroederReverb(sampleRateIn: Int = SAMPLE_RATE) {
         val buf = FloatArray(size)
         var idx = 0
         fun process(x: Float, gain: Float): Float {
-            val buffered = buf[idx]
+            var buffered = buf[idx]
+            if (!buffered.isFinite()) { reset(); buffered = 0f }
             val y = -gain * x + buffered
-            buf[idx] = x + buffered * gain
+            buf[idx] = Dsp.fin(x + buffered * gain, 0f).coerceIn(-2f, 2f)
             idx++
             if (idx >= buf.size) idx = 0
             return y
@@ -425,8 +437,8 @@ class SchroederReverb(sampleRateIn: Int = SAMPLE_RATE) {
         for (i in 0 until frames) {
             val idx = (offsetSamples + i) * 2
             val sidx = (sendOffset + i) * 2
-            val inL = Dsp.fin(send[sidx], 0f)
-            val inR = Dsp.fin(send[sidx + 1], 0f)
+            val inL = Dsp.fin(send[sidx], 0f).coerceIn(-2f, 2f)
+            val inR = Dsp.fin(send[sidx + 1], 0f).coerceIn(-2f, 2f)
             var outL = 0f
             var outR = 0f
             for (c in combsL) outL += c.process(inL, feedback, damp)
@@ -451,8 +463,37 @@ class Compressor(sampleRateIn: Int = SAMPLE_RATE) {
         private set
 
     private var env = 0.0
+    // Gain computed every 16 samples and ramped between
+    // (v3.37): ln+exp per sample in every vocal layer and
+    // the master was a steady CPU tax; 0.33 ms gain steps
+    // are inaudible under 3-5 ms attack times.
+    private var gainNow = 1f
+    private var gainStep = 0f
+    private var gainCounter = 0
 
-    fun reset() { env = 0.0; gainReductionDb = 0.0 }
+    fun reset() {
+        env = 0.0; gainReductionDb = 0.0
+        gainNow = 1f; gainStep = 0f; gainCounter = 0
+    }
+
+    private fun nextGain(makeup: Double): Float {
+        if (gainCounter <= 0) {
+            gainCounter = 8
+            val envDb = 8.685889638065035 *
+                kotlin.math.ln(env + 1e-9)
+            val over = envDb - safeThreshold()
+            val grDb = if (over > 0)
+                -over * (1.0 - 1.0 / safeRatio()) else 0.0
+            gainReductionDb = grDb
+            val target = (exp(grDb * 0.1151292546497023) *
+                makeup).toFloat()
+            gainStep = (target - gainNow) / 8f
+        }
+        gainCounter--
+        gainNow += gainStep
+        if (!gainNow.isFinite()) { gainNow = 1f; gainStep = 0f }
+        return gainNow
+    }
 
     private fun coeff(ms: Double): Double =
         exp(-1.0 / (Dsp.fin(ms, 10.0).coerceIn(0.1, 2000.0) * 0.001 * sampleRate))
@@ -476,11 +517,7 @@ class Compressor(sampleRateIn: Int = SAMPLE_RATE) {
             val c = if (level > env) attack else release
             env = c * env + (1.0 - c) * level
             if (!env.isFinite()) env = 0.0
-            val envDb = 8.685889638065035 * kotlin.math.ln(env + 1e-9) // 20*log10(env)
-            val over = envDb - safeThreshold()
-            val grDb = if (over > 0) -over * (1.0 - 1.0 / safeRatio()) else 0.0
-            gainReductionDb = grDb
-            val g = (exp(grDb * 0.1151292546497023) * makeup).toFloat()
+            val g = nextGain(makeup)
             buf[idx] *= g
             buf[idx + 1] *= g
         }
@@ -505,12 +542,8 @@ class Compressor(sampleRateIn: Int = SAMPLE_RATE) {
         val c = if (level > env) attack else release
         env = c * env + (1.0 - c) * level
         if (!env.isFinite()) env = 0.0
-        val envDb = 8.685889638065035 * kotlin.math.ln(env + 1e-9) // 20*log10(env)
-        val over = envDb - safeThreshold()
-        val grDb = if (over > 0) -over * (1.0 - 1.0 / safeRatio()) else 0.0
-        gainReductionDb = grDb
-        return Dsp.fin(
-            (x * exp((grDb + safeMakeup()) * 0.1151292546497023)).toFloat(), 0f)
+        val makeup = exp(safeMakeup() * 0.1151292546497023)
+        return Dsp.fin(x * nextGain(makeup), 0f)
     }
 }
 
@@ -526,12 +559,28 @@ class Compressor(sampleRateIn: Int = SAMPLE_RATE) {
 class Limiter(sampleRateIn: Int = SAMPLE_RATE) {
     private val sampleRate = sampleRateIn.coerceIn(4000, 384000)
     var ceiling: Float = 0.99f
+    /** v3.39 lookahead (master only): gain eases down BEFORE
+     *  a peak arrives instead of hard-clipping it. The whole
+     *  mix delays by this many frames, live and export alike,
+     *  so music/vocals stay in sync and identical. 0 = the old
+     *  immediate behaviour (vocal layers, no sync offset). */
+    var lookaheadFrames: Int = 0
+        set(value) {
+            field = value.coerceIn(0, 4096)
+            if (delayBuf.size < maxOf(2, field * 2))
+                delayBuf = FloatArray(maxOf(2, field * 2))
+            delayPos = 0; delayBuf.fill(0f)
+        }
+    private var delayBuf = FloatArray(2)
+    private var delayPos = 0
     private var gain = 1f
     private var peakEnv = 0f
     private val attackCoeff = exp(-1.0 / (0.0001 * sampleRate)).toFloat()
-    private val releaseCoeff = exp(-1.0 / (0.08 * sampleRate)).toFloat()
+    private val releaseCoeff = exp(-1.0 / (0.03 * sampleRate)).toFloat()
 
-    fun reset() { gain = 1f; peakEnv = 0f }
+    fun reset() {
+        gain = 1f; peakEnv = 0f; delayPos = 0; delayBuf.fill(0f)
+    }
 
     fun process(buf: FloatArray, offsetSamples: Int, count: Int) {
         val ceil = Dsp.fin(ceiling, 0.99f).coerceIn(0.01f, 1f)
@@ -539,24 +588,55 @@ class Limiter(sampleRateIn: Int = SAMPLE_RATE) {
             (buf.size / 2 - offsetSamples).coerceAtLeast(0))
         if (offsetSamples < 0) return
         if (!gain.isFinite()) gain = 1f
+        if (!peakEnv.isFinite()) peakEnv = 0f
+        val look = lookaheadFrames
+        // With lookahead the gain attack spreads over the
+        // lookahead window: smooth, no clip, no pumping step.
+        val atk = if (look > 0)
+            exp(-6.0 / look).toFloat() else attackCoeff
+        // Peak envelope must not hold gain down long after a
+        // transient (that buried slide pitches): with
+        // lookahead it decays in ~5 ms, gain release smooths.
+        val peakDecay = if (look > 0)
+            exp(-1.0 / (0.005 * sampleRate)).toFloat()
+            else releaseCoeff
         for (i in 0 until frames) {
             val idx = (offsetSamples + i) * 2
-            val inL = Dsp.fin(buf[idx], 0f)
-            val inR = Dsp.fin(buf[idx + 1], 0f)
+            var inL = Dsp.fin(buf[idx], 0f)
+            var inR = Dsp.fin(buf[idx + 1], 0f)
             val peak = maxOf(abs(inL), abs(inR))
-            // Peak envelope held between peaks: gain stays
-            // steady instead of breathing with every cycle.
-            peakEnv = maxOf(peak, peakEnv * releaseCoeff)
+            peakEnv = maxOf(peak, peakEnv * peakDecay)
             val target = if (peakEnv > ceil) ceil / peakEnv else 1f
             gain = if (target < gain) {
-                target + (gain - target) * attackCoeff
+                target + (gain - target) * atk
             } else {
                 target + (gain - target) * releaseCoeff
             }
-            // Delayed signal out, current signal in.
-            buf[idx] = (inL * gain).coerceIn(-ceil, ceil)
-            buf[idx + 1] = (inR * gain).coerceIn(-ceil, ceil)
+            if (look > 0) {
+                val outL = delayBuf[delayPos * 2]
+                val outR = delayBuf[delayPos * 2 + 1]
+                delayBuf[delayPos * 2] = inL
+                delayBuf[delayPos * 2 + 1] = inR
+                delayPos = (delayPos + 1) % look
+                inL = outL; inR = outR
+            }
+            // Soft ceiling as last defence, never a hard clip:
+            // tanh above the ceiling rounds the overshoot off.
+            buf[idx] = softCeil(inL * gain, ceil)
+            buf[idx + 1] = softCeil(inR * gain, ceil)
         }
+    }
+
+    private fun softCeil(v: Float, ceil: Float): Float {
+        // Knee just under the ceiling, asymptote AT the
+        // ceiling: overshoot rounds off, peak never exceeds
+        // it, and below the knee the signal is untouched.
+        val a = abs(v)
+        val knee = ceil * 0.92f
+        if (a <= knee) return v
+        val y = knee + (ceil - knee) *
+            Dsp.fastTanh((a - knee) / (ceil - knee))
+        return if (v < 0f) -y else y
     }
 }
 

@@ -102,6 +102,48 @@ class Voice(
         private set
     val isLiveHeld: Boolean get() = gate == Long.MAX_VALUE && releasedAt < 0
 
+    /**
+     * Internal quality (v3.36): 0 = full sound. The session
+     * raises it when a huge stack is sounding; the voice thins
+     * unison/harmonics/oversampling inside the note. The note
+     * itself is never dropped, stolen or faded early — every
+     * pitch sounds at its time, cheaper.
+     */
+    var quality: Int = 0
+
+    /** Released / past its gate: still sounding its tail. */
+    val dying: Boolean get() = releasedAt >= 0 || envStage == 2 ||
+        (gate != Long.MAX_VALUE && age >= gate)
+
+    fun envLevelNow(): Float = envLevel
+
+    /** Rough per-sample cost at full quality, for the session's
+     *  cost-aware quality choice (dying tails included). */
+    fun costUnits(): Int {
+        if (finished) return 0
+        if (sampleData != null) return 3
+        var c = when (recipe) {
+            Recipe.LEAD -> 9
+            Recipe.HAT, Recipe.NOISE -> 8
+            Recipe.PAD, Recipe.DRONE -> 8
+            Recipe.CHOIR -> 9
+            Recipe.KEYS -> 8
+            Recipe.GUITAR -> 7
+            Recipe.BELL, Recipe.METAL -> 5
+            else -> 4
+        }
+        if (effectiveDistortion > 0.001f) c += 3
+        if (safeShape.warmth > 0.001f) c += 1
+        if (eqLowF != null) c += 1
+        if (eqMidF != null) c += 1
+        if (eqHighF != null) c += 1
+        if (voiceComp != null) c += 3
+        if (sendDelay > 0f) c += 1
+        if (sendReverb > 0f) c += 1
+        if (sendChorus > 0f) c += 1
+        return c
+    }
+
     /** Effective pitch offset: channel shape + this block. */
     private val pitchOffset: Double = safeShape.pitchOffset() + safeBlockPitch
     private val pitchRatio: Double = Math.pow(2.0, pitchOffset / 12.0)
@@ -131,11 +173,13 @@ class Voice(
     }
 
     private val filter = Biquad(sampleRate)
-    private val filter2 = Biquad(sampleRate)
-    private val filter3 = Biquad(sampleRate)
-    private val hp = Biquad(sampleRate)
-    private val toneLp = Biquad(sampleRate)
-    private val toneHp = Biquad(sampleRate)
+    // Built only for recipes/tones that use them (v3.36): six
+    // biquads per note onset was allocation churn in bursts.
+    private var filter2: Biquad? = null
+    private var filter3: Biquad? = null
+    private var hp: Biquad? = null
+    private var toneLp: Biquad? = null
+    private var toneHp: Biquad? = null
     // Crash fix (Dec 17 2026): these five processors were built
     // for EVERY note even when EQ/comp/warmth were off — pure
     // allocation churn. Build them only when actually used.
@@ -159,6 +203,8 @@ class Voice(
             attackMs = 3.0; releaseMs = 120.0
         }
     } else null
+    /** Dense-mix tail fade (v3.36): -1 = not fading. */
+    private var tailFadeRemaining: Int = -1
     private var stutterHold = 0f
     private var stutterCount = 0
     private val crush = Bitcrush()
@@ -168,6 +214,12 @@ class Voice(
     private val effectiveDistortion: Float =
         (if (safeBlockDistortion >= 0f) safeBlockDistortion
          else safeShape.distortion).coerceIn(0f, 1f)
+    private val shapeActive: Boolean =
+        safeShape.warmth > 0.001f || effectiveDistortion > 0.001f ||
+        effectiveTone != 0f || eqLowF != null || eqMidF != null ||
+        eqHighF != null || voiceComp != null ||
+        safeShape.lfoAmount > 0.001f || safeShape.gateAmount > 0.001f ||
+        safeShape.stutterAmount > 0.001f
     private val lengthScale: Double =
         (safeShape.lengthScale * safeBlockLength).coerceIn(0.03, 8.0)
     private val resonanceQ: Double = 0.5 + safeShape.resonance.coerceIn(0f, 1f) * 2.0
@@ -196,7 +248,7 @@ class Voice(
     private var sampleRateRatio: Double =
         Math.pow(2.0, (midi + pitchOffset - sampleRootMidi) / 12.0)
     private val sampleTargetRatio: Double = sampleRateRatio
-    private val sampleFilter = Biquad(sampleRate)
+    private var sampleFilter: Biquad? = null
     private var sampleGateGain = 1f
     // Held Tone state: current smoothed bend + cached envelope coeffs.
     private var heldBendSemis: Double = Dsp.fin(
@@ -204,6 +256,8 @@ class Voice(
         .coerceIn(-24.0, 24.0)
     private var heldBendRatio: Double = HeldTone.ratio(heldBendSemis)
     private var heldSpecSeen: HeldToneSpec? = null
+    private var heldClamped: HeldToneSpec? = null
+    private var heldClampedFor: HeldToneSpec? = null
     private var heldAttackInc = 0f
     private var heldReleaseCoeff = 1f
     val isHeldTone: Boolean get() = heldNote?.heldTone?.enabled == true
@@ -247,11 +301,14 @@ class Voice(
         // Tone stage: dark = lowpass sweeping down, bright = high shelf lift.
         if (effectiveTone < 0f) {
             val hz = 14000.0 * Math.pow(250.0 / 14000.0, -effectiveTone.toDouble())
-            toneLp.setLowpass(hz, 0.707)
+            toneLp = Biquad(sampleRate).apply { setLowpass(hz, 0.707) }
         } else if (effectiveTone > 0f) {
-            toneHp.setHighpass(3200.0, 0.707)
+            toneHp = Biquad(sampleRate).apply { setHighpass(3200.0, 0.707) }
         }
-        sampleFilter.setLowpass(cutoffHz(400.0, 16000.0), 0.707)
+        if (sampleData != null) {
+            sampleFilter = Biquad(sampleRate).apply {
+                setLowpass(cutoffHz(400.0, 16000.0), 0.707) }
+        }
         crush.bits = (14 - effectiveDistortion * 10).toInt().coerceIn(3, 14)
         crush.holdSamples = (1 + effectiveDistortion * 7).toInt().coerceIn(1, 8)
     }
@@ -319,14 +376,18 @@ class Voice(
     private fun setupFilters() {
         val q = resonanceQ
         when (recipe) {
-            Recipe.HAT, Recipe.NOISE -> hp.setHighpass(6800.0 * tweak.pitchMult.coerceIn(0.4, 1.6))
-            Recipe.SNARE -> { hp.setHighpass(1400.0); filter.setBandpass(190.0 * pitchRatio, 1.2) }
+            Recipe.HAT, Recipe.NOISE -> hp = Biquad(sampleRate).apply {
+                setHighpass(6800.0 * tweak.pitchMult.coerceIn(0.4, 1.6)) }
+            Recipe.SNARE -> {
+                hp = Biquad(sampleRate).apply { setHighpass(1400.0) }
+                filter.setBandpass(190.0 * pitchRatio, 1.2) }
             Recipe.CLAP -> filter.setBandpass(1150.0 * pitchRatio * tweak.pitchMult, 1.1)
             Recipe.CHOIR -> {
                 filter.setBandpass(730.0, 4.0)
-                filter2.setBandpass(1090.0, 6.0)
-                filter3.setBandpass(2440.0, 8.0)
-                hp.setLowpass(cutoffHz(900.0, 9000.0), 0.707)
+                filter2 = Biquad(sampleRate).apply { setBandpass(1090.0, 6.0) }
+                filter3 = Biquad(sampleRate).apply { setBandpass(2440.0, 8.0) }
+                hp = Biquad(sampleRate).apply {
+                    setLowpass(cutoffHz(900.0, 9000.0), 0.707) }
             }
             Recipe.PAD, Recipe.DRONE -> filter.setLowpass(cutoffHz(400.0, 5200.0), 0.8 * q)
             Recipe.LEAD -> filter.setLowpass(cutoffHz(600.0, 11000.0), 1.1 * q)
@@ -417,6 +478,13 @@ class Voice(
         return v
     }
 
+    /** Advance a thinned oscillator's phase without sounding it,
+     *  so quality changes never jump its pitch/phase. */
+    private fun skipOsc(i: Int) {
+        phases[i] += phaseInc[i]
+        if (phases[i] >= 1.0) phases[i] -= 1.0
+    }
+
     private fun envelope(): Float {
         val held = heldNote?.heldTone?.takeIf { it.enabled }
         if (held != null) {
@@ -505,7 +573,7 @@ class Voice(
                 (if (isHeldTone) heldBendRatio else 1.0)
             val edge = minOf(samplePos, data.size - samplePos)
             val edgeGain = if (edge < 96.0) (edge / 96.0).toFloat().coerceIn(0f, 1f) else 1f
-            val shaped = sampleFilter.process(Dsp.drive(v, drive * 0.5f))
+            val shaped = sampleFilter!!.process(Dsp.drive(v, drive * 0.5f))
             // Shape attack/length on samples: fade in / fade out earlier or later.
             if (sampleAttackGain < 1f) {
                 sampleAttackGain = minOf(1f, sampleAttackGain + attackInc)
@@ -549,13 +617,14 @@ class Voice(
                 phaseInc[0] = 192.0 * pitchRatio * tweak.pitchMult * heldBendRatio / sampleRate
                 val body = filter.process(sine(0)) * 1.6f * bodyEnv
                 bodyEnv *= 0.999537f
-                val snap = hp.process(noise()) * (0.8f * tweak.noiseMix)
+                val snap = hp!!.process(noise()) * (0.8f * tweak.noiseMix)
                 Dsp.drive((body + snap) * env, driveAmt * 0.5f)
             }
             Recipe.HAT -> {
                 var v = 0f
-                for (i in 0..5) v += square(i)
-                hp.process(v * 0.16f + noise() * tweak.noiseMix * 0.10f) * env
+                val n = when (quality) { 0 -> 6; 1 -> 4; 2 -> 3; else -> 2 }
+                for (i in 0..5) if (i < n) v += square(i) else skipOsc(i)
+                hp!!.process(v * (if (n == 6) 0.16f else 0.96f / n) + noise() * tweak.noiseMix * 0.10f) * env
             }
             Recipe.NOISE -> {
                 // Noise sweep / shaker / chain / wind-ish: filtered noise,
@@ -569,8 +638,9 @@ class Voice(
                 }
                 val metallic = if (tweak.metalMix > 0f) {
                     var m = 0f
-                    for (i in 0..5) m += square(i)
-                    hp.process(m * 0.10f) * tweak.metalMix
+                    val n = when (quality) { 0 -> 6; 1 -> 4; 2 -> 3; else -> 2 }
+                    for (i in 0..5) if (i < n) m += square(i) else skipOsc(i)
+                    hp!!.process(m * (if (n == 6) 0.10f else 0.6f / n)) * tweak.metalMix
                 } else 0f
                 (filter.process(noise()) * 1.8f * tweak.noiseMix + metallic) * env
             }
@@ -643,17 +713,40 @@ class Voice(
                     }
                     Wave.SINE -> v = sine(3) * 0.9f + sine(2) * 0.12f * env
                     else -> {
-                        for (i in 0..6) v += saw(i)
-                        v *= 0.22f
+                        // Thinned unison under load (v3.36): the
+                        // centre saws keep the pitch and body.
+                        val keep = LEAD_KEEP[quality.coerceIn(0, 3)]
+                        for (i in 0..6) {
+                            if (i in keep) v += saw(i) else skipOsc(i)
+                        }
+                        v *= if (quality == 0) 0.22f else 1.54f / keep.size
                     }
                 }
                 val driven = Dsp.drive(v, driveAmt * 0.55f)
                 filter.process(driven) * env * 1.5f
             }
             Recipe.PAD, Recipe.DRONE -> {
-                val v = (saw(0) + saw(1) + saw(2) + saw(4) * tweak.extraMix +
-                    saw(5) * tweak.extraMix) * 0.26f + sine(3) * 0.25f +
-                    noise() * tweak.noiseMix * 0.02f
+                val v = when {
+                    quality >= 3 -> {
+                        skipOsc(0); skipOsc(2); skipOsc(4); skipOsc(5)
+                        saw(1) * 0.80f + sine(3) * 0.30f +
+                            noise() * tweak.noiseMix * 0.02f
+                    }
+                    quality >= 2 -> {
+                        skipOsc(4); skipOsc(5)
+                        (saw(0) + saw(1) + saw(2)) * 0.40f + sine(3) * 0.28f +
+                            noise() * tweak.noiseMix * 0.02f
+                    }
+                    quality >= 1 -> {
+                        skipOsc(5)
+                        (saw(0) + saw(1) + saw(2) + saw(4) * tweak.extraMix) *
+                            0.30f + sine(3) * 0.25f +
+                            noise() * tweak.noiseMix * 0.02f
+                    }
+                    else -> (saw(0) + saw(1) + saw(2) + saw(4) * tweak.extraMix +
+                        saw(5) * tweak.extraMix) * 0.26f + sine(3) * 0.25f +
+                        noise() * tweak.noiseMix * 0.02f
+                }
                 filter.process(Dsp.drive(v, driveAmt * 0.35f)) * env
             }
             Recipe.PLUCK -> {
@@ -661,25 +754,59 @@ class Voice(
                 filter.process(Dsp.drive(v, driveAmt * 0.4f)) * env
             }
             Recipe.CHOIR -> {
-                val src = (saw(0) + saw(1) + saw(2)) * 0.34f + noise() * 0.015f
-                val v = filter.process(src) * 1.9f + filter2.process(src) * 1.2f +
-                    filter3.process(src) * 0.55f
-                hp.process(v) * env
+                val src = if (quality >= 3) saw(1) * 0.90f + noise() * 0.015f
+                    else (saw(0) + saw(1) + saw(2)) * 0.34f + noise() * 0.015f
+                if (quality >= 3) { skipOsc(0); skipOsc(2) }
+                var v = filter.process(src) * 1.9f
+                if (quality < 2) v += filter2!!.process(src) * 1.2f
+                else v += filter2!!.process(src) * 0.9f
+                if (quality < 1) v += filter3!!.process(src) * 0.55f
+                hp!!.process(v) * env
             }
             Recipe.GUITAR -> {
                 // Power chord / chug / clean picked, all synth.
-                val v = saw(0) * 0.5f + saw(1) * 0.42f + saw(2) * 0.3f +
-                    sine(3) * tweak.subMix + saw(4) * 0.16f +
-                    noise() * tweak.noiseMix * 0.05f * env
+                val v = if (quality >= 2) {
+                    skipOsc(4)
+                    saw(0) * 0.5f + saw(1) * 0.42f + saw(2) * 0.3f +
+                        sine(3) * tweak.subMix +
+                        noise() * tweak.noiseMix * 0.05f * env
+                } else {
+                    saw(0) * 0.5f + saw(1) * 0.42f + saw(2) * 0.3f +
+                        sine(3) * tweak.subMix + saw(4) * 0.16f +
+                        noise() * tweak.noiseMix * 0.05f * env
+                }
                 filter.process(Dsp.drive(v, 0.15f + driveAmt * 0.8f)) * env
             }
             Recipe.KEYS -> {
                 // Harmonic stack with decaying brightness: piano/organ/Rhodes-ish.
                 val bright = 0.25f + 0.75f * env
-                val v = sine(0) * 0.8f + sine(1) * 0.35f * bright +
-                    sine(2) * tweak.extraMix * bright + sine(3) * 0.10f * bright +
-                    sine(4) * tweak.subMix + sine(5) * 0.05f * env +
-                    noise() * tweak.noiseMix * 0.03f * env
+                val v = when {
+                    quality >= 3 -> {
+                        skipOsc(2); skipOsc(3); skipOsc(5)
+                        sine(0) * 0.8f + sine(1) * 0.35f * bright +
+                            sine(4) * tweak.subMix +
+                            noise() * tweak.noiseMix * 0.03f * env
+                    }
+                    quality >= 2 -> {
+                        skipOsc(3); skipOsc(5)
+                        sine(0) * 0.8f + sine(1) * 0.35f * bright +
+                            sine(2) * tweak.extraMix * bright +
+                            sine(4) * tweak.subMix +
+                            noise() * tweak.noiseMix * 0.03f * env
+                    }
+                    quality >= 1 -> {
+                        skipOsc(5)
+                        sine(0) * 0.8f + sine(1) * 0.35f * bright +
+                            sine(2) * tweak.extraMix * bright +
+                            sine(3) * 0.10f * bright +
+                            sine(4) * tweak.subMix +
+                            noise() * tweak.noiseMix * 0.03f * env
+                    }
+                    else -> sine(0) * 0.8f + sine(1) * 0.35f * bright +
+                        sine(2) * tweak.extraMix * bright + sine(3) * 0.10f * bright +
+                        sine(4) * tweak.subMix + sine(5) * 0.05f * env +
+                        noise() * tweak.noiseMix * 0.03f * env
+                }
                 filter.process(Dsp.drive(v, driveAmt * 0.3f)) * env
             }
             Recipe.FX_SWEEP -> {
@@ -732,6 +859,7 @@ class Voice(
      * pass the sample through untouched (exact original sound).
      */
     private fun shapeStage(x: Float): Float {
+        if (!shapeActive) return x
         var s = x
         if (safeShape.warmth > 0.001f && warmthLp != null) {
             val low = warmthLp.process(s)
@@ -739,12 +867,14 @@ class Voice(
                 Dsp.drive(low, safeShape.warmth * 0.6f) * safeShape.warmth * 0.8f
         }
         if (effectiveDistortion > 0.001f) {
-            s = distortOversampled(s)
+            // Under load the 2x oversampling thins to one
+            // sample (v3.36); the distortion itself stays.
+            s = if (quality >= 1) distortSample(s) else distortOversampled(s)
         }
         if (effectiveTone < -0.001f) {
-            s = toneLp.process(s)
+            s = toneLp!!.process(s)
         } else if (effectiveTone > 0.001f) {
-            s += toneHp.process(s) * effectiveTone * 1.4f
+            s += toneHp!!.process(s) * effectiveTone * 1.4f
         }
         if (eqLowF != null) s = eqLowF.process(s)
         if (eqMidF != null) s = eqMidF.process(s)
@@ -753,7 +883,9 @@ class Voice(
         val tSec = age.toDouble() / sampleRate
         if (safeShape.lfoAmount > 0.001f) {
             val rateHz = 0.2 + safeShape.lfoRate * 11.8
-            val lfo = 0.5 + 0.5 * sin(2.0 * PI * rateHz * tSec)
+            val lfo = if (quality >= 1) {
+                0.5 + 0.5 * Dsp.sinPhase(rateHz * tSec)
+            } else 0.5 + 0.5 * sin(2.0 * PI * rateHz * tSec)
             s *= (1f - safeShape.lfoAmount * 0.75f * lfo.toFloat())
         }
         if (safeShape.gateAmount > 0.001f) {
@@ -846,9 +978,11 @@ class Voice(
             safeShape.sidechain > 0.001f
         val filterEnv = recipe == Recipe.BASS || recipe == Recipe.PLUCK ||
             recipe == Recipe.GUITAR
+        var holdSample = 0f
+        var holdCount = 0
         for (i in 0 until frames) {
             val env = envelope()
-            if (filterEnv && i % 64 == 0) {
+            if (filterEnv && i % (if (quality >= 1) 256 else 64) == 0) {
                 filter.setLowpass(cutoffHz(180.0, 6500.0) * (0.30 + 0.70 * env), 2.2 * resonanceQ)
             }
             // Held Tone bend: pitch follows the shape over the gate,
@@ -857,11 +991,18 @@ class Voice(
             // scale by the ratio change, so every recipe bends.
             val heldSpec = heldNote?.heldTone?.takeIf { it.enabled }
             if (heldSpec != null) {
+                // clamped() copies the spec: cache it by identity
+                // instead of allocating one per sample (v3.36).
+                if (heldSpec !== heldClampedFor || heldClamped == null) {
+                    heldClamped = heldSpec.clamped()
+                    heldClampedFor = heldSpec
+                }
+                val spec = heldClamped!!
                 val frac = if (gate == Long.MAX_VALUE || gate <= 0) 0.0
                     else age.toDouble() / gate.toDouble()
-                val target = HeldTone.pitchAt(heldSpec.clamped(), frac)
+                val target = HeldTone.pitchAt(spec, frac)
                 val smoothed = HeldTone.smoothPitch(
-                    heldBendSemis, target, heldSpec.glideSec, sampleRate)
+                    heldBendSemis, target, spec.glideSec, sampleRate)
                 if (smoothed != heldBendSemis) {
                     val newRatio = HeldTone.ratio(smoothed)
                     val delta = newRatio / heldBendRatio
@@ -879,7 +1020,49 @@ class Voice(
                 }
             }
             if (finished) return
-            var s = Dsp.fin(shapeStage(sample(env)), 0f)
+            // Dense mix (v3.36): a dying tail below -16 dB
+            // renders every 4th sample and holds, and below
+            // -24 dB fades out over ~5 ms instead of rendering
+            // seconds of near-silence at full cost. The note
+            // has sounded its pitch and body; sparse quality
+            // (0/1) never does this, so tails there are exact.
+            if (quality >= 2 && dying && env < (if (quality >= 3) 0.10f else 0.06f) &&
+                tailFadeRemaining < 0) {
+                tailFadeRemaining = 256
+            }
+            // Stride rendering under a huge stack: dying tails
+            // every 4th sample, and at the thinnest quality
+            // every voice past its attack every 2nd sample.
+            // Oscillator phases advance by the full stride on
+            // the computed sample, so pitch/timing stay exact;
+            // only the waveform steps coarser inside a dense
+            // mix. Every note still sounds.
+            val stride = when {
+                sampleData != null || heldNote != null -> 1
+                quality >= 2 && dying && env < 0.15f -> 4
+                quality >= 3 && age > 2048 -> 4
+                quality >= 3 && age > 1024 -> 2
+                else -> 1
+            }
+            var s: Float
+            if (stride > 1 && holdCount % stride != 0) {
+                s = holdSample
+            } else {
+                s = Dsp.fin(shapeStage(sample(env)), 0f)
+                if (stride > 1) {
+                    for (o in phases.indices) {
+                        phases[o] += phaseInc[o] * (stride - 1)
+                        phases[o] -= kotlin.math.floor(phases[o])
+                    }
+                }
+                holdSample = s
+            }
+            holdCount++
+            if (tailFadeRemaining >= 0) {
+                s *= tailFadeRemaining / 256f
+                tailFadeRemaining--
+                if (tailFadeRemaining < 0) finished = true
+            }
             if (ducked && offsetSamples + i < duckEnv!!.size)
                 s *= 1f - safeShape.sidechain.coerceIn(0f, 1f) *
                     Dsp.fin(duckEnv[offsetSamples + i], 0f).coerceIn(0f, 1f)
@@ -888,7 +1071,9 @@ class Voice(
             val r = s * gainR
             mix[idx] += l
             mix[idx + 1] += r
-            if (sendDelay > 0f) {
+            // At the thinnest quality the reverb send (the
+            // glue) stays; delay/chorus sends thin out.
+            if (sendDelay > 0f && quality < 3) {
                 delayBus[idx] += l * sendDelay
                 delayBus[idx + 1] += r * sendDelay
             }
@@ -896,7 +1081,7 @@ class Voice(
                 reverbBus[idx] += l * sendReverb
                 reverbBus[idx + 1] += r * sendReverb
             }
-            if (sendChorus > 0f) {
+            if (sendChorus > 0f && quality < 3) {
                 chorusBus[idx] += l * sendChorus
                 chorusBus[idx + 1] += r * sendChorus
             }
@@ -932,6 +1117,12 @@ class Voice(
     )
 
     companion object {
+        private val LEAD_KEEP = arrayOf(
+            intArrayOf(0, 1, 2, 3, 4, 5, 6),
+            intArrayOf(1, 2, 3, 4, 5),
+            intArrayOf(2, 3, 4),
+            intArrayOf(3)
+        )
         private val seedCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
         /** Reset deterministic noise seeding (offline renders call this). */
